@@ -1,0 +1,186 @@
+export const REQUEST_STATUSES = [
+  "Submitted",
+  "Under review",
+  "Backlog",
+  "Planned",
+  "In progress",
+  "Done",
+  "Declined",
+  "Withdrawn",
+] as const;
+
+export type RequestStatus = (typeof REQUEST_STATUSES)[number];
+
+export const OPEN_STATUSES: readonly RequestStatus[] = [
+  "Submitted",
+  "Under review",
+  "Backlog",
+  "Planned",
+  "In progress",
+];
+
+export const CLOSED_STATUSES: readonly RequestStatus[] = [
+  "Done",
+  "Declined",
+  "Withdrawn",
+];
+
+export const TEAMS = [
+  "Ops",
+  "Logistics",
+  "Finance",
+  "BD",
+  "Not stated",
+] as const;
+
+export type TeamName = (typeof TEAMS)[number];
+
+export const TIMING_TYPES = [
+  "not_estimated",
+  "estimate",
+  "committed",
+  "delivered",
+] as const;
+
+export type TimingType = (typeof TIMING_TYPES)[number];
+
+export const COMPLIANCE_STATUSES = [
+  "none",
+  "review",
+  "cleared",
+  "blocked",
+] as const;
+
+export type ComplianceStatus = (typeof COMPLIANCE_STATUSES)[number];
+
+export const PRIORITIES = [
+  "Not yet assigned",
+  "Requester scored P1",
+  "P1 — Critical",
+  "P2 — High",
+  "P3 — Normal",
+  "P4 — Low",
+] as const;
+
+export type PriorityLevel = (typeof PRIORITIES)[number];
+
+export type PersonaRole = "requester" | "product" | "stakeholder";
+
+export interface Persona {
+  id: string;
+  name: string;
+  role: PersonaRole;
+  roleLabel: string;
+  team: string;
+  description: string;
+}
+
+export const DEMO_PERSONAS: readonly Persona[] = [
+  {
+    id: "ops-rashida",
+    name: "Rashida",
+    role: "requester",
+    roleLabel: "Ops Requester",
+    team: "Ops",
+    description:
+      "Submit requests, track progress, and withdraw your own open requests.",
+  },
+  {
+    id: "logistics-michael",
+    name: "Michael Kyei",
+    role: "requester",
+    roleLabel: "Logistics Requester",
+    team: "Logistics",
+    description: "View and manage Logistics requests you submitted.",
+  },
+  {
+    id: "product-sarah",
+    name: "Sarah Chen",
+    role: "product",
+    roleLabel: "Product Team",
+    team: "Product",
+    description:
+      "Triage requests, update status/estimates/next review dates, and log decisions.",
+  },
+  {
+    id: "stakeholder-david",
+    name: "David Osei",
+    role: "stakeholder",
+    roleLabel: "Stakeholder / Lead",
+    team: "Ops",
+    description:
+      "Read-only view of what is planned vs. backlog or under review.",
+  },
+];
+
+export interface FieldChange {
+  field: string;
+  from: string;
+  to: string;
+}
+
+export interface RequestUpdateRecord {
+  id: number;
+  requestId: string;
+  editorName: string;
+  editorRole: string;
+  actionType: "submitted" | "updated" | "declined" | "withdrawn";
+  changes: FieldChange[];
+  reason: string;
+  createdAt: string;
+}
+
+export interface RequestRecord {
+  id: string;
+  title: string;
+  problem: string;
+  team: TeamName;
+  requesterName: string;
+  requesterId: string;
+  source: string;
+  status: RequestStatus;
+  priority: string;
+  roadmapLink: string | null;
+  timingType: TimingType;
+  timingLabel: string | null;
+  timingEndDate: string | null;
+  nextReviewLabel: string | null;
+  nextReviewDate: string | null;
+  complianceStatus: ComplianceStatus;
+  complianceNote: string | null;
+  latestUpdateSummary: string;
+  latestUpdateAt: string;
+  submittedAt: string;
+  updatedAt: string;
+  needsUpdate: boolean;
+  needsUpdateReason: string | null;
+  updates: RequestUpdateRecord[];
+}
+
+export interface RequestCounts {
+  all: number;
+  byStatus: Record<RequestStatus, number>;
+  needsUpdate: number;
+  compliance: number;
+}
+
+export interface RequestsApiResponse {
+  requests: RequestRecord[];
+  counts: RequestCounts;
+  today: string;
+}
+
+export interface NotificationRecord {
+  id: number;
+  requestId: string;
+  recipientId: string;
+  title: string;
+  message: string;
+  isRead: boolean;
+  createdAt: string;
+}
+
+export interface NotificationsApiResponse {
+  notifications: NotificationRecord[];
+  unreadCount: number;
+}

@@ -1,0 +1,958 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  CalendarRange,
+  CheckCircle2,
+  Kanban,
+  List,
+  Search,
+  X,
+} from "lucide-react";
+import { isOpenStatus, sortRequests } from "@/lib/rules";
+import {
+  DEMO_PERSONAS,
+  REQUEST_STATUSES,
+  TEAMS,
+  type NotificationRecord,
+  type Persona,
+  type RequestCounts,
+  type RequestRecord,
+  type RequestStatus,
+  type TeamName,
+} from "@/lib/types";
+import { KpiCards } from "./KpiCards";
+import { RequestBoardView } from "./RequestBoardView";
+import { RequestDetailDrawer } from "./RequestDetailDrawer";
+import { RequestListView } from "./RequestListView";
+import { RequestTimelineView } from "./RequestTimelineView";
+import { Sidebar, type NavSection } from "./Sidebar";
+import { StatusGuideView } from "./StatusGuideView";
+import { SubmitRequestModal } from "./SubmitRequestModal";
+import { WithdrawModal } from "./WithdrawModal";
+import { WorkspaceHeader } from "./WorkspaceHeader";
+
+type ViewMode = "list" | "board" | "timeline";
+type SortOption = "active" | "updated" | "newest" | "id";
+type StatusFilter = "All" | "Open" | "Unscheduled" | RequestStatus;
+
+interface RequestTrackerAppProps {
+  initialRequests: RequestRecord[];
+  initialCounts: RequestCounts;
+  initialToday: string;
+}
+
+const SECTION_HEADINGS: Record<
+  NavSection,
+  { title: string; subtitle: string }
+> = {
+  all: {
+    title: "All Requests",
+    subtitle:
+      "Every submitted request across teams — see what is committed, estimated, or waiting for review.",
+  },
+  mine: {
+    title: "My Requests",
+    subtitle:
+      "Requests you submitted. Track status changes, timing updates, or withdraw open items.",
+  },
+  attention: {
+    title: "Needs Attention",
+    subtitle:
+      "Open requests whose estimate or review date has passed, or that still need a next review cycle.",
+  },
+  compliance: {
+    title: "Compliance Queue",
+    subtitle:
+      "Requests flagged for data-handling or compliance screening, including blocked items.",
+  },
+  guide: {
+    title: "Status & Timing Guide",
+    subtitle:
+      "Reference for how lifecycle statuses and honest timing labels work.",
+  },
+};
+
+export function RequestTrackerApp({
+  initialRequests,
+  initialCounts,
+  initialToday,
+}: RequestTrackerAppProps) {
+  const [requests, setRequests] = useState<RequestRecord[]>(initialRequests);
+  const [counts, setCounts] = useState<RequestCounts>(initialCounts);
+  const [today, setToday] = useState<string>(initialToday);
+
+  const [activePersona, setActivePersona] = useState<Persona>(DEMO_PERSONAS[0]);
+  const [theme, setTheme] = useState<"light" | "dark">("light");
+
+  const [activeNav, setActiveNav] = useState<NavSection>("all");
+  const [viewMode, setViewMode] = useState<ViewMode>("list");
+  const [selectedTeam, setSelectedTeam] = useState<"All" | TeamName>("All");
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("All");
+  const [hideClosed, setHideClosed] = useState(false);
+  const [sortBy, setSortBy] = useState<SortOption>("active");
+  const [searchQuery, setSearchQuery] = useState("");
+
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [submitOpen, setSubmitOpen] = useState(false);
+
+  const [activeRequestId, setActiveRequestId] = useState<string | null>(null);
+  const [drawerMode, setDrawerMode] = useState<"overview" | "triage">(
+    "overview"
+  );
+  const [withdrawingRequest, setWithdrawingRequest] =
+    useState<RequestRecord | null>(null);
+
+  const [notifications, setNotifications] = useState<NotificationRecord[]>([]);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [toast, setToast] = useState<string | null>(null);
+  const [hydrated, setHydrated] = useState(false);
+
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  const showToast = useCallback((message: string) => {
+    setToast(message);
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 3500);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  // Hydrate theme, sidebar, persona, view, and filters from URL + localStorage on mount
+  useEffect(() => {
+    const current = document.documentElement.dataset.theme;
+    if (current === "light" || current === "dark") {
+      setTheme(current);
+    }
+    try {
+      const savedSidebar = localStorage.getItem("vi-sidebar-collapsed");
+      if (savedSidebar === "1") setSidebarCollapsed(true);
+
+      const savedPersonaId = localStorage.getItem("vi-persona-id");
+      if (savedPersonaId) {
+        const match = DEMO_PERSONAS.find((p) => p.id === savedPersonaId);
+        if (match) setActivePersona(match);
+      }
+    } catch {
+      // ignore storage errors
+    }
+
+    const params = new URLSearchParams(window.location.search);
+
+    const validViews: readonly ViewMode[] = ["list", "board", "timeline"];
+    const viewParam = params.get("view") as ViewMode | null;
+    if (viewParam && validViews.includes(viewParam)) {
+      setViewMode(viewParam);
+    } else {
+      try {
+        const savedView = localStorage.getItem("vi-view-mode") as ViewMode | null;
+        if (savedView && validViews.includes(savedView)) {
+          setViewMode(savedView);
+        }
+      } catch {
+        // ignore storage errors
+      }
+    }
+
+    const validNavs: readonly NavSection[] = [
+      "all",
+      "mine",
+      "attention",
+      "compliance",
+      "guide",
+    ];
+    const navParam = params.get("nav") as NavSection | null;
+    if (navParam && validNavs.includes(navParam)) {
+      setActiveNav(navParam);
+    }
+
+    const statusParam = params.get("status") as StatusFilter | null;
+    const validStatuses: readonly string[] = [
+      "All",
+      "Open",
+      "Unscheduled",
+      ...REQUEST_STATUSES,
+    ];
+    if (statusParam && validStatuses.includes(statusParam)) {
+      setStatusFilter(statusParam);
+    }
+
+    const teamParam = params.get("team") as ("All" | TeamName) | null;
+    const validTeams: readonly string[] = ["All", ...TEAMS];
+    if (teamParam && validTeams.includes(teamParam)) {
+      setSelectedTeam(teamParam);
+    }
+
+    const sortParam = params.get("sort") as SortOption | null;
+    const validSorts: readonly SortOption[] = [
+      "active",
+      "updated",
+      "newest",
+      "id",
+    ];
+    if (sortParam && validSorts.includes(sortParam)) {
+      setSortBy(sortParam);
+    }
+
+    if (params.get("closed") === "hide") {
+      setHideClosed(true);
+    }
+
+    const qParam = params.get("q");
+    if (qParam) {
+      setSearchQuery(qParam);
+    }
+
+    const reqParam = params.get("request");
+    if (reqParam) {
+      setActiveRequestId(reqParam);
+      setDrawerMode("overview");
+    }
+
+    setHydrated(true);
+  }, []);
+
+  // Sync active view and filters back to URL + localStorage after hydration
+  useEffect(() => {
+    if (!hydrated) return;
+
+    try {
+      localStorage.setItem("vi-view-mode", viewMode);
+    } catch {
+      // ignore storage errors
+    }
+
+    try {
+      const url = new URL(window.location.href);
+      const setOrDelete = (key: string, value: string | null) => {
+        if (value) url.searchParams.set(key, value);
+        else url.searchParams.delete(key);
+      };
+
+      setOrDelete("view", viewMode !== "list" ? viewMode : null);
+      setOrDelete("nav", activeNav !== "all" ? activeNav : null);
+      setOrDelete("status", statusFilter !== "All" ? statusFilter : null);
+      setOrDelete("team", selectedTeam !== "All" ? selectedTeam : null);
+      setOrDelete("sort", sortBy !== "active" ? sortBy : null);
+      setOrDelete("closed", hideClosed ? "hide" : null);
+      setOrDelete("q", searchQuery.trim() ? searchQuery.trim() : null);
+      setOrDelete("request", activeRequestId);
+
+      window.history.replaceState({}, "", url.toString());
+    } catch {
+      // ignore history errors
+    }
+  }, [
+    hydrated,
+    viewMode,
+    activeNav,
+    statusFilter,
+    selectedTeam,
+    sortBy,
+    hideClosed,
+    searchQuery,
+    activeRequestId,
+  ]);
+
+  const toggleSidebar = useCallback(() => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("vi-sidebar-collapsed", next ? "1" : "0");
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, []);
+
+  // Global keyboard shortcuts (/, N, ?, Esc)
+  useEffect(() => {
+    function handleKeyDown(e: KeyboardEvent) {
+      const target = e.target as HTMLElement | null;
+      const isTyping =
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable);
+
+      if (e.key === "Escape") {
+        setMobileMenuOpen(false);
+        return;
+      }
+
+      if (isTyping || e.metaKey || e.ctrlKey || e.altKey) return;
+
+      const anyDialogOpen =
+        submitOpen || Boolean(activeRequestId) || Boolean(withdrawingRequest);
+
+      if (e.key === "[") {
+        e.preventDefault();
+        toggleSidebar();
+      } else if (e.key === "/") {
+        e.preventDefault();
+        e.stopPropagation();
+        requestAnimationFrame(() => {
+          searchInputRef.current?.focus();
+        });
+      } else if (
+        (e.key === "n" || e.key === "N") &&
+        !anyDialogOpen &&
+        activePersona.role !== "stakeholder"
+      ) {
+        e.preventDefault();
+        setSubmitOpen(true);
+      }
+    }
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [
+    activePersona.role,
+    activeRequestId,
+    submitOpen,
+    withdrawingRequest,
+    toggleSidebar,
+  ]);
+
+  const toggleTheme = useCallback(() => {
+    setTheme((prev) => {
+      const next = prev === "light" ? "dark" : "light";
+      document.documentElement.dataset.theme = next;
+      try {
+        localStorage.setItem("vi-theme", next);
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, []);
+
+  const refreshRequests = useCallback(async () => {
+    const res = await fetch("/api/requests", { cache: "no-store" });
+    if (!res.ok) return;
+    const data = await res.json();
+    setRequests(data.requests);
+    setCounts(data.counts);
+    setToday(data.today);
+  }, []);
+
+  const refreshNotifications = useCallback(async (recipientId: string) => {
+    const res = await fetch(
+      `/api/notifications?recipientId=${encodeURIComponent(recipientId)}`,
+      { cache: "no-store" }
+    );
+    if (!res.ok) return;
+    const data = await res.json();
+    setNotifications(data.notifications);
+    setUnreadCount(data.unreadCount);
+  }, []);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    refreshNotifications(activePersona.id);
+    if (activePersona.role !== "requester" && activeNav === "mine") {
+      setActiveNav("all");
+    }
+  }, [hydrated, activePersona, activeNav, refreshNotifications]);
+
+  const openRequest = useCallback(
+    (req: RequestRecord, openTriage = false) => {
+      setActiveRequestId(req.id);
+      setDrawerMode(
+        openTriage && activePersona.role === "product" ? "triage" : "overview"
+      );
+    },
+    [activePersona.role]
+  );
+
+  const closeRequest = useCallback(() => {
+    setActiveRequestId(null);
+    setDrawerMode("overview");
+  }, []);
+
+  const clearFilters = useCallback(() => {
+    setStatusFilter("All");
+    setSelectedTeam("All");
+    setHideClosed(false);
+    setSearchQuery("");
+    if (activeNav === "attention" || activeNav === "compliance") {
+      setActiveNav("all");
+    }
+  }, [activeNav]);
+
+  const handleOpenNotification = useCallback(
+    async (notification: NotificationRecord) => {
+      if (!notification.isRead) {
+        await fetch("/api/notifications", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            id: notification.id,
+            recipientId: activePersona.id,
+          }),
+        });
+        await refreshNotifications(activePersona.id);
+      }
+      setActiveNav("all");
+      setActiveRequestId(notification.requestId);
+      setDrawerMode("overview");
+    },
+    [activePersona.id, refreshNotifications]
+  );
+
+  const handleMarkAllRead = useCallback(async () => {
+    await fetch("/api/notifications", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        recipientId: activePersona.id,
+        markAllRead: true,
+      }),
+    });
+    await refreshNotifications(activePersona.id);
+  }, [activePersona.id, refreshNotifications]);
+
+  const handleCreated = useCallback(
+    async (created: RequestRecord) => {
+      await refreshRequests();
+      setActiveNav("all");
+      setStatusFilter("All");
+      setSelectedTeam("All");
+      setSearchQuery("");
+      setActiveRequestId(created.id);
+      setDrawerMode("overview");
+      showToast(
+        `Submitted ${created.id} — queued for the next weekly Product Team review.`
+      );
+    },
+    [refreshRequests, showToast]
+  );
+
+  const handleUpdated = useCallback(
+    async (updated: RequestRecord) => {
+      await refreshRequests();
+      await refreshNotifications(activePersona.id);
+      setActiveRequestId(updated.id);
+      showToast(`Updated ${updated.id} — change logged to audit history.`);
+    },
+    [activePersona.id, refreshNotifications, refreshRequests, showToast]
+  );
+
+  const handleWithdrawn = useCallback(
+    async (updated: RequestRecord) => {
+      await refreshRequests();
+      setActiveRequestId(updated.id);
+      setDrawerMode("overview");
+      showToast(`Withdrew ${updated.id} — history retained.`);
+    },
+    [refreshRequests, showToast]
+  );
+
+  const handleResetDemo = useCallback(async () => {
+    const res = await fetch("/api/reset", { method: "POST" });
+    if (!res.ok) {
+      showToast("Failed to reset demo data.");
+      return;
+    }
+    setActiveNav("all");
+    setStatusFilter("All");
+    setSelectedTeam("All");
+    setSearchQuery("");
+    closeRequest();
+    await refreshRequests();
+    await refreshNotifications(activePersona.id);
+    showToast("Sample data restored to 15 requests.");
+  }, [
+    activePersona.id,
+    closeRequest,
+    refreshNotifications,
+    refreshRequests,
+    showToast,
+  ]);
+
+  const teamCounts = useMemo(() => {
+    const map = {} as Record<TeamName, number>;
+    for (const t of TEAMS) map[t] = 0;
+    for (const r of requests) {
+      map[r.team] = (map[r.team] ?? 0) + 1;
+    }
+    return map;
+  }, [requests]);
+
+  const myRequestsCount = useMemo(
+    () => requests.filter((r) => r.requesterId === activePersona.id).length,
+    [requests, activePersona.id]
+  );
+
+  const closedCount = useMemo(
+    () => requests.filter((r) => !isOpenStatus(r.status)).length,
+    [requests]
+  );
+
+  const filteredRequests = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const explicitClosedStatus =
+      statusFilter === "Done" ||
+      statusFilter === "Declined" ||
+      statusFilter === "Withdrawn";
+
+    const list = requests.filter((r) => {
+      if (hideClosed && !explicitClosedStatus && !isOpenStatus(r.status)) {
+        return false;
+      }
+      if (activeNav === "mine" && r.requesterId !== activePersona.id) {
+        return false;
+      }
+      if (activeNav === "attention" && !r.needsUpdate) {
+        return false;
+      }
+      if (
+        activeNav === "compliance" &&
+        r.complianceStatus !== "review" &&
+        r.complianceStatus !== "blocked"
+      ) {
+        return false;
+      }
+      if (selectedTeam !== "All" && r.team !== selectedTeam) {
+        return false;
+      }
+      if (statusFilter === "Open" && !isOpenStatus(r.status)) {
+        return false;
+      }
+      if (
+        statusFilter === "Unscheduled" &&
+        r.status !== "Submitted" &&
+        r.status !== "Under review" &&
+        r.status !== "Backlog"
+      ) {
+        return false;
+      }
+      if (
+        statusFilter !== "All" &&
+        statusFilter !== "Open" &&
+        statusFilter !== "Unscheduled" &&
+        r.status !== statusFilter
+      ) {
+        return false;
+      }
+      if (q) {
+        const hay =
+          `${r.id} ${r.title} ${r.problem} ${r.requesterName} ${r.team}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+    return sortRequests(list, sortBy);
+  }, [
+    requests,
+    activeNav,
+    activePersona.id,
+    selectedTeam,
+    statusFilter,
+    hideClosed,
+    searchQuery,
+    sortBy,
+  ]);
+
+  const activeRequest = useMemo(
+    () =>
+      activeRequestId
+        ? requests.find((r) => r.id === activeRequestId) ?? null
+        : null,
+    [activeRequestId, requests]
+  );
+
+  // Freeze dedicated workspace scroll pane while any drawer, modal, or mobile menu is open
+  const hasOpenOverlay =
+    Boolean(activeRequest) ||
+    submitOpen ||
+    Boolean(withdrawingRequest) ||
+    mobileMenuOpen;
+
+  const hasActiveFilters =
+    statusFilter !== "All" ||
+    selectedTeam !== "All" ||
+    hideClosed ||
+    searchQuery.trim().length > 0 ||
+    activeNav === "attention" ||
+    activeNav === "compliance";
+
+  const heading = SECTION_HEADINGS[activeNav];
+
+  return (
+    <div className="flex h-dvh overflow-hidden">
+      {/* Persistent Left Sidebar (Desktop) + Slide-over (Mobile) */}
+      <Sidebar
+        activeNav={activeNav}
+        onSelectNav={(nav) => {
+          setActiveNav(nav);
+          if (nav !== "guide") {
+            setStatusFilter("All");
+          }
+        }}
+        selectedTeam={selectedTeam}
+        onSelectTeam={setSelectedTeam}
+        counts={counts}
+        myRequestsCount={myRequestsCount}
+        teamCounts={teamCounts}
+        activePersona={activePersona}
+        onSelectPersona={(persona) => {
+          setActivePersona(persona);
+          try {
+            localStorage.setItem("vi-persona-id", persona.id);
+          } catch {
+            // ignore storage errors
+          }
+          showToast(`Viewing as ${persona.name} (${persona.roleLabel})`);
+        }}
+        onOpenSubmit={() => setSubmitOpen(true)}
+        onResetDemo={handleResetDemo}
+        collapsed={sidebarCollapsed}
+        mobileOpen={mobileMenuOpen}
+        onCloseMobile={() => setMobileMenuOpen(false)}
+      />
+
+      {/* Main Content Area */}
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        <WorkspaceHeader
+          activeNav={activeNav}
+          today={today}
+          activePersona={activePersona}
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+          searchInputRef={searchInputRef}
+          theme={theme}
+          onToggleTheme={toggleTheme}
+          notifications={notifications}
+          unreadCount={unreadCount}
+          onOpenNotification={handleOpenNotification}
+          onMarkAllRead={handleMarkAllRead}
+          sidebarCollapsed={sidebarCollapsed}
+          onToggleSidebar={toggleSidebar}
+          onOpenMobileMenu={() => setMobileMenuOpen(true)}
+        />
+
+        <div
+          data-workspace-scroll
+          className={`flex-1 [scrollbar-gutter:stable] ${
+            hasOpenOverlay ? "overflow-hidden" : "overflow-y-auto"
+          }`}
+        >
+          <main className="mx-auto w-full max-w-[1440px] space-y-5 px-4 py-6 sm:px-6">
+          {/* Page Heading */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h1
+              className="font-display text-2xl font-bold tracking-tight"
+              style={{ color: "var(--text-primary)" }}
+            >
+              {heading.title}
+              {selectedTeam !== "All" && activeNav !== "guide" && (
+                <span
+                  className="ml-2 text-base font-medium"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  · {selectedTeam}
+                </span>
+              )}
+            </h1>
+
+            {activeNav !== "guide" && (
+              <div
+                className="inline-flex rounded-lg border p-0.5"
+                style={{
+                  backgroundColor: "var(--bg-surface)",
+                  borderColor: "var(--border-hairline)",
+                  boxShadow: "var(--shadow-card)",
+                }}
+                role="tablist"
+                aria-label="Request view mode"
+              >
+                {(
+                  [
+                    { id: "list", label: "List", icon: List },
+                    { id: "board", label: "Board", icon: Kanban },
+                    { id: "timeline", label: "Timeline", icon: CalendarRange },
+                  ] as const
+                ).map((tab) => {
+                  const Icon = tab.icon;
+                  const active = viewMode === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setViewMode(tab.id)}
+                      className={`inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-xs font-medium transition-colors ${
+                        active
+                          ? "bg-[var(--accent-soft)] text-[var(--accent-text)]"
+                          : "text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>{tab.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {activeNav === "guide" ? (
+            <StatusGuideView />
+          ) : (
+            <>
+              {/* Mobile Search Input */}
+              <div className="relative sm:hidden">
+                <Search
+                  className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2"
+                  style={{ color: "var(--text-muted)" }}
+                  aria-hidden="true"
+                />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search ID, title, requester..."
+                  aria-label="Search requests"
+                  className="h-10 w-full rounded-lg border pl-9 pr-9 text-sm outline-none"
+                  style={{
+                    backgroundColor: "var(--bg-surface)",
+                    borderColor: "var(--border-hairline)",
+                    color: "var(--text-primary)",
+                  }}
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery("")}
+                    aria-label="Clear search"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                )}
+              </div>
+
+              {/* 4 KPI Summary Cards */}
+              <KpiCards
+                requests={requests}
+                onFilterOpen={() => {
+                  setActiveNav("all");
+                  setStatusFilter("Open");
+                }}
+                onFilterUnscheduled={() => {
+                  setActiveNav("all");
+                  setStatusFilter("Unscheduled");
+                }}
+                onFilterAttention={() => {
+                  setActiveNav("attention");
+                  setStatusFilter("All");
+                }}
+                onOpenTimeline={() => {
+                  setActiveNav("all");
+                  setStatusFilter("All");
+                  setViewMode("timeline");
+                }}
+              />
+
+              {/* Compact Filter & Sort Toolbar */}
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={statusFilter}
+                    onChange={(e) => {
+                      const next = e.target.value as StatusFilter;
+                      setStatusFilter(next);
+                      if (
+                        next === "Done" ||
+                        next === "Declined" ||
+                        next === "Withdrawn"
+                      ) {
+                        setHideClosed(false);
+                      }
+                    }}
+                    aria-label="Filter by status"
+                    className="h-9 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-0 text-xs font-medium text-[var(--text-primary)] outline-none transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] focus:border-[var(--accent)]"
+                  >
+                    <option value="All">Status: All</option>
+                    <option value="Open">Status: Open only</option>
+                    <option value="Unscheduled">
+                      Status: Unscheduled (Review / Backlog)
+                    </option>
+                    {REQUEST_STATUSES.map((s) => (
+                      <option key={s} value={s}>
+                        {s} ({counts.byStatus[s] ?? 0})
+                      </option>
+                    ))}
+                  </select>
+
+                  <select
+                    value={selectedTeam}
+                    onChange={(e) =>
+                      setSelectedTeam(e.target.value as "All" | TeamName)
+                    }
+                    aria-label="Filter by team"
+                    className="h-9 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-0 text-xs font-medium text-[var(--text-primary)] outline-none transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] focus:border-[var(--accent)]"
+                  >
+                    <option value="All">Team: All</option>
+                    {TEAMS.map((t) => (
+                      <option key={t} value={t}>
+                        {t} ({teamCounts[t] ?? 0})
+                      </option>
+                    ))}
+                  </select>
+
+                  <select
+                    value={sortBy}
+                    onChange={(e) => setSortBy(e.target.value as SortOption)}
+                    aria-label="Sort requests"
+                    className="h-9 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-0 text-xs font-medium text-[var(--text-secondary)] outline-none transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] focus:border-[var(--accent)]"
+                  >
+                    <option value="active">Sort: Priority & active</option>
+                    <option value="updated">Sort: Recently updated</option>
+                    <option value="newest">Sort: Newest submitted</option>
+                    <option value="id">Sort: Request ID</option>
+                  </select>
+
+                  <button
+                    type="button"
+                    aria-pressed={hideClosed}
+                    onClick={() => setHideClosed((v) => !v)}
+                    className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors ${
+                      hideClosed
+                        ? "border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-text)]"
+                        : "border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                    }`}
+                  >
+                    <span>Hide closed ({closedCount})</span>
+                  </button>
+
+                  {hasActiveFilters && (
+                    <button
+                      type="button"
+                      onClick={clearFilters}
+                      className="inline-flex h-9 items-center gap-1 rounded-lg px-2.5 text-xs font-medium text-[var(--accent-text)] transition-colors hover:bg-[var(--accent-soft)]"
+                    >
+                      <X className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Clear filters</span>
+                    </button>
+                  )}
+                </div>
+
+                <div
+                  className="text-xs"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  Showing{" "}
+                  <strong
+                    className="font-semibold tabular-nums"
+                    style={{ color: "var(--text-primary)" }}
+                  >
+                    {filteredRequests.length}
+                  </strong>{" "}
+                  of {counts.all} requests
+                </div>
+              </div>
+
+              {/* Active View */}
+              {viewMode === "list" && (
+                <RequestListView
+                  requests={filteredRequests}
+                  selectedId={activeRequestId}
+                  activePersona={activePersona}
+                  onSelectRequest={openRequest}
+                  hasActiveFilters={hasActiveFilters}
+                  onClearFilters={clearFilters}
+                />
+              )}
+
+              {viewMode === "board" && (
+                <RequestBoardView
+                  requests={filteredRequests}
+                  selectedId={activeRequestId}
+                  activePersona={activePersona}
+                  onSelectRequest={openRequest}
+                  hasActiveFilters={hasActiveFilters}
+                  onClearFilters={clearFilters}
+                />
+              )}
+
+              {viewMode === "timeline" && (
+                <RequestTimelineView
+                  requests={filteredRequests}
+                  selectedId={activeRequestId}
+                  today={today}
+                  activePersona={activePersona}
+                  onSelectRequest={openRequest}
+                />
+              )}
+            </>
+          )}
+          </main>
+        </div>
+      </div>
+
+      {/* Request Detail & Triage Slide-Over Workspace */}
+      <RequestDetailDrawer
+        request={activeRequest}
+        initialMode={drawerMode}
+        activePersona={activePersona}
+        onClose={closeRequest}
+        onUpdated={handleUpdated}
+        onOpenWithdraw={(req) => setWithdrawingRequest(req)}
+      />
+
+      {/* New Request Modal */}
+      <SubmitRequestModal
+        open={submitOpen}
+        onClose={() => setSubmitOpen(false)}
+        activePersona={activePersona}
+        onCreated={handleCreated}
+      />
+
+      {/* Withdraw Confirmation Modal */}
+      <WithdrawModal
+        request={withdrawingRequest}
+        activePersona={activePersona}
+        onClose={() => setWithdrawingRequest(null)}
+        onWithdrawn={handleWithdrawn}
+      />
+
+      {/* Toast Notification */}
+      {toast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="animate-scale-in fixed bottom-5 right-5 z-[70] flex items-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-medium"
+          style={{
+            backgroundColor: "var(--bg-surface-elevated)",
+            borderColor: "var(--border-strong)",
+            color: "var(--text-primary)",
+            boxShadow: "var(--shadow-popover)",
+          }}
+        >
+          <CheckCircle2
+            className="h-4 w-4 shrink-0"
+            style={{ color: "var(--committed-text)" }}
+          />
+          <span>{toast}</span>
+          <button
+            type="button"
+            onClick={() => setToast(null)}
+            aria-label="Dismiss notification"
+            className="ml-1 opacity-60 hover:opacity-100"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

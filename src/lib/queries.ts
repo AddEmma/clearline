@@ -1,0 +1,235 @@
+import type { DatabaseSync } from "node:sqlite";
+import { getDb } from "./db";
+import { computeNeedsUpdate, getTodayIso } from "./rules";
+import {
+  REQUEST_STATUSES,
+  type ComplianceStatus,
+  type FieldChange,
+  type NotificationRecord,
+  type RequestCounts,
+  type RequestRecord,
+  type RequestStatus,
+  type RequestUpdateRecord,
+  type TeamName,
+  type TimingType,
+} from "./types";
+
+interface RawRequestRow {
+  id: string;
+  title: string;
+  problem: string;
+  team: string;
+  requester_name: string;
+  requester_id: string;
+  source: string;
+  status: string;
+  priority: string;
+  roadmap_link: string | null;
+  timing_type: string;
+  timing_label: string | null;
+  timing_end_date: string | null;
+  next_review_label: string | null;
+  next_review_date: string | null;
+  compliance_status: string;
+  compliance_note: string | null;
+  latest_update_summary: string;
+  latest_update_at: string;
+  submitted_at: string;
+  updated_at: string;
+}
+
+interface RawUpdateRow {
+  id: number;
+  request_id: string;
+  editor_name: string;
+  editor_role: string;
+  action_type: string;
+  changes_json: string;
+  reason: string;
+  created_at: string;
+}
+
+interface RawNotificationRow {
+  id: number;
+  request_id: string;
+  recipient_id: string;
+  title: string;
+  message: string;
+  is_read: number;
+  created_at: string;
+}
+
+function mapUpdateRow(row: RawUpdateRow): RequestUpdateRecord {
+  let changes: FieldChange[] = [];
+  try {
+    changes = JSON.parse(row.changes_json) as FieldChange[];
+  } catch {
+    changes = [];
+  }
+  return {
+    id: row.id,
+    requestId: row.request_id,
+    editorName: row.editor_name,
+    editorRole: row.editor_role,
+    actionType: row.action_type as RequestUpdateRecord["actionType"],
+    changes,
+    reason: row.reason,
+    createdAt: row.created_at,
+  };
+}
+
+function mapRequestRow(
+  row: RawRequestRow,
+  updates: RequestUpdateRecord[],
+  todayIso: string
+): RequestRecord {
+  const status = row.status as RequestStatus;
+  const timingType = row.timing_type as TimingType;
+  const complianceStatus = row.compliance_status as ComplianceStatus;
+  const { needsUpdate, reason } = computeNeedsUpdate(
+    {
+      status,
+      timingType,
+      timingEndDate: row.timing_end_date,
+      nextReviewLabel: row.next_review_label,
+      nextReviewDate: row.next_review_date,
+    },
+    todayIso
+  );
+
+  return {
+    id: row.id,
+    title: row.title,
+    problem: row.problem,
+    team: row.team as TeamName,
+    requesterName: row.requester_name,
+    requesterId: row.requester_id,
+    source: row.source,
+    status,
+    priority: row.priority,
+    roadmapLink: row.roadmap_link,
+    timingType,
+    timingLabel: row.timing_label,
+    timingEndDate: row.timing_end_date,
+    nextReviewLabel: row.next_review_label,
+    nextReviewDate: row.next_review_date,
+    complianceStatus,
+    complianceNote: row.compliance_note,
+    latestUpdateSummary: row.latest_update_summary,
+    latestUpdateAt: row.latest_update_at,
+    submittedAt: row.submitted_at,
+    updatedAt: row.updated_at,
+    needsUpdate,
+    needsUpdateReason: reason,
+    updates,
+  };
+}
+
+export function buildCounts(requests: RequestRecord[]): RequestCounts {
+  const byStatus = Object.fromEntries(
+    REQUEST_STATUSES.map((s) => [s, 0])
+  ) as Record<RequestStatus, number>;
+
+  let needsUpdate = 0;
+  let compliance = 0;
+
+  for (const r of requests) {
+    byStatus[r.status] = (byStatus[r.status] ?? 0) + 1;
+    if (r.needsUpdate) needsUpdate += 1;
+    if (r.complianceStatus === "review" || r.complianceStatus === "blocked") {
+      compliance += 1;
+    }
+  }
+
+  return {
+    all: requests.length,
+    byStatus,
+    needsUpdate,
+    compliance,
+  };
+}
+
+export function getAllRequestsData(dbOverride?: DatabaseSync): {
+  requests: RequestRecord[];
+  counts: RequestCounts;
+  today: string;
+} {
+  const db = dbOverride ?? getDb();
+  const today = getTodayIso();
+
+  const reqRows = db
+    .prepare("SELECT * FROM requests ORDER BY updated_at DESC, id ASC")
+    .all() as unknown as RawRequestRow[];
+
+  const updateRows = db
+    .prepare(
+      "SELECT * FROM request_updates ORDER BY created_at DESC, id DESC"
+    )
+    .all() as unknown as RawUpdateRow[];
+
+  const updatesByReq = new Map<string, RequestUpdateRecord[]>();
+  for (const u of updateRows) {
+    const mapped = mapUpdateRow(u);
+    const list = updatesByReq.get(u.request_id) ?? [];
+    list.push(mapped);
+    updatesByReq.set(u.request_id, list);
+  }
+
+  const requests = reqRows.map((row) =>
+    mapRequestRow(row, updatesByReq.get(row.id) ?? [], today)
+  );
+
+  return {
+    requests,
+    counts: buildCounts(requests),
+    today,
+  };
+}
+
+export function getRequestById(
+  id: string,
+  dbOverride?: DatabaseSync
+): RequestRecord | null {
+  const db = dbOverride ?? getDb();
+  const today = getTodayIso();
+
+  const row = db
+    .prepare("SELECT * FROM requests WHERE id = ?")
+    .get(id) as unknown as RawRequestRow | undefined;
+
+  if (!row) return null;
+
+  const updateRows = db
+    .prepare(
+      "SELECT * FROM request_updates WHERE request_id = ? ORDER BY created_at DESC, id DESC"
+    )
+    .all(id) as unknown as RawUpdateRow[];
+
+  return mapRequestRow(row, updateRows.map(mapUpdateRow), today);
+}
+
+export function getNotificationsForRecipient(
+  recipientId: string,
+  dbOverride?: DatabaseSync
+): { notifications: NotificationRecord[]; unreadCount: number } {
+  const db = dbOverride ?? getDb();
+
+  const rows = db
+    .prepare(
+      "SELECT * FROM notifications WHERE recipient_id = ? ORDER BY created_at DESC, id DESC LIMIT 30"
+    )
+    .all(recipientId) as unknown as RawNotificationRow[];
+
+  const notifications: NotificationRecord[] = rows.map((row) => ({
+    id: row.id,
+    requestId: row.request_id,
+    recipientId: row.recipient_id,
+    title: row.title,
+    message: row.message,
+    isRead: row.is_read === 1,
+    createdAt: row.created_at,
+  }));
+
+  const unreadCount = notifications.filter((n) => !n.isRead).length;
+  return { notifications, unreadCount };
+}

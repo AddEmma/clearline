@@ -1,0 +1,268 @@
+"use client";
+
+import { useEffect, useRef, useState, type RefObject } from "react";
+import {
+  Bell,
+  Calendar,
+  Menu,
+  Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Search,
+  Sun,
+  X,
+} from "lucide-react";
+import { formatShortDate } from "@/lib/rules";
+import type { NotificationRecord, Persona } from "@/lib/types";
+import type { NavSection } from "./Sidebar";
+
+interface WorkspaceHeaderProps {
+  activeNav: NavSection;
+  today: string;
+  activePersona: Persona;
+  searchQuery: string;
+  onSearchChange: (q: string) => void;
+  searchInputRef: RefObject<HTMLInputElement | null>;
+  theme: "dark" | "light";
+  onToggleTheme: () => void;
+  notifications: NotificationRecord[];
+  unreadCount: number;
+  onOpenNotification: (n: NotificationRecord) => void;
+  onMarkAllRead: () => void;
+  sidebarCollapsed: boolean;
+  onToggleSidebar: () => void;
+  onOpenMobileMenu: () => void;
+}
+
+const BREADCRUMB_MAP: Record<NavSection, { section: string; page: string }> = {
+  all: { section: "Requests", page: "All Requests" },
+  mine: { section: "Requests", page: "My Requests" },
+  attention: { section: "Queue", page: "Needs Attention" },
+  compliance: { section: "Queue", page: "Compliance Queue" },
+  guide: { section: "Documentation", page: "Status & Timing Guide" },
+};
+
+export function WorkspaceHeader({
+  activeNav,
+  today,
+  activePersona,
+  searchQuery,
+  onSearchChange,
+  searchInputRef,
+  theme,
+  onToggleTheme,
+  notifications,
+  unreadCount,
+  onOpenNotification,
+  onMarkAllRead,
+  sidebarCollapsed,
+  onToggleSidebar,
+  onOpenMobileMenu,
+}: WorkspaceHeaderProps) {
+  const [notifOpen, setNotifOpen] = useState(false);
+  const notifRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    function handleOutside(e: MouseEvent) {
+      if (notifRef.current && !notifRef.current.contains(e.target as Node)) {
+        setNotifOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", handleOutside);
+    return () => document.removeEventListener("mousedown", handleOutside);
+  }, []);
+
+  const crumb = BREADCRUMB_MAP[activeNav];
+
+  return (
+    <header
+      className="z-30 flex h-14 shrink-0 items-center justify-between gap-3 border-b border-[var(--border-hairline)] px-4 backdrop-blur-md sm:px-6"
+      style={{
+        backgroundColor:
+          theme === "light"
+            ? "rgba(255, 255, 255, 0.88)"
+            : "rgba(15, 22, 36, 0.88)",
+      }}
+    >
+      {/* Left: Sidebar Toggle + Mobile Menu + Breadcrumb + Date */}
+      <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
+        {/* Mobile drawer trigger */}
+        <button
+          type="button"
+          onClick={onOpenMobileMenu}
+          aria-label="Open navigation menu"
+          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] lg:hidden"
+        >
+          <Menu className="h-4 w-4" aria-hidden="true" />
+        </button>
+
+        {/* Desktop Mini-Rail toggle */}
+        <button
+          type="button"
+          onClick={onToggleSidebar}
+          aria-expanded={!sidebarCollapsed}
+          aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+          title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+          className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] lg:inline-flex"
+        >
+          {sidebarCollapsed ? (
+            <PanelLeftOpen className="h-4 w-4" strokeWidth={1.85} aria-hidden="true" />
+          ) : (
+            <PanelLeftClose className="h-4 w-4" strokeWidth={1.85} aria-hidden="true" />
+          )}
+        </button>
+
+        <div className="flex min-w-0 items-center gap-2 text-xs sm:text-sm">
+          <span className="hidden font-medium text-[var(--text-muted)] sm:inline">
+            {crumb.section}
+          </span>
+          <span
+            className="hidden text-[var(--border-strong)] sm:inline"
+            aria-hidden="true"
+          >
+            /
+          </span>
+          <span className="truncate font-display font-semibold text-[var(--text-primary)]">
+            {crumb.page}
+          </span>
+        </div>
+
+        <span className="hidden items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] xl:inline-flex">
+          <Calendar className="h-3 w-3 text-[var(--text-muted)]" aria-hidden="true" />
+          <span>As of {formatShortDate(today)}</span>
+        </span>
+      </div>
+
+      {/* Right: Search + Utility buttons */}
+      <div className="flex items-center gap-2">
+        {/* Global Search */}
+        <div className="relative hidden w-56 sm:block md:w-72 lg:w-80">
+          <Search
+            className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]"
+            aria-hidden="true"
+          />
+          <input
+            ref={searchInputRef}
+            type="text"
+            value={searchQuery}
+            onChange={(e) => onSearchChange(e.target.value)}
+            placeholder="Search ID, title, requester..."
+            aria-label="Search requests by ID, title, problem or requester"
+            className={`h-8 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] pl-8 text-xs text-[var(--text-primary)] outline-none transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)] ${
+              searchQuery ? "pr-8" : "pr-3"
+            }`}
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => onSearchChange("")}
+              aria-label="Clear search"
+              className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+
+        {/* Notifications */}
+        <div className="relative" ref={notifRef}>
+          <button
+            type="button"
+            onClick={() => setNotifOpen((v) => !v)}
+            aria-expanded={notifOpen}
+            aria-label={`Notifications (${unreadCount} unread)`}
+            title="Notifications"
+            className="relative inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+          >
+            <Bell className="h-4 w-4" strokeWidth={1.85} aria-hidden="true" />
+            {unreadCount > 0 && (
+              <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--accent)] px-1 text-[10px] font-semibold leading-none text-[var(--accent-fg)]">
+                {unreadCount}
+              </span>
+            )}
+          </button>
+
+          {notifOpen && (
+            <div
+              className="animate-scale-in absolute right-0 mt-2 w-80 overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] sm:w-96"
+              style={{ boxShadow: "var(--shadow-popover)" }}
+            >
+              <div className="flex items-center justify-between border-b border-[var(--border-hairline)] px-4 py-2.5">
+                <span className="text-xs font-semibold text-[var(--text-primary)]">
+                  Updates for {activePersona.name}
+                </span>
+                {unreadCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={onMarkAllRead}
+                    className="text-xs font-medium text-[var(--accent-text)] hover:underline"
+                  >
+                    Mark all read
+                  </button>
+                )}
+              </div>
+
+              {notifications.length === 0 ? (
+                <div className="px-4 py-6 text-center text-xs leading-[18px] text-[var(--text-muted)]">
+                  No notifications for {activePersona.name} yet.
+                </div>
+              ) : (
+                <div className="max-h-80 divide-y divide-[var(--border-hairline)] overflow-y-auto overscroll-contain">
+                  {notifications.map((n) => (
+                    <button
+                      key={n.id}
+                      type="button"
+                      onClick={() => {
+                        onOpenNotification(n);
+                        setNotifOpen(false);
+                      }}
+                      className={`flex w-full flex-col gap-1 px-4 py-3 text-left transition-colors ${
+                        n.isRead
+                          ? "hover:bg-[var(--bg-subtle)]"
+                          : "bg-[var(--accent-soft)] hover:brightness-95"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
+                          {!n.isRead && (
+                            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent)]" />
+                          )}
+                          {n.title}
+                        </span>
+                        <span className="shrink-0 text-[11px] text-[var(--text-muted)]">
+                          {formatShortDate(n.createdAt)}
+                        </span>
+                      </div>
+                      <p className="text-xs leading-[18px] text-[var(--text-secondary)]">
+                        {n.message}
+                      </p>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Theme toggle */}
+        <button
+          type="button"
+          onClick={onToggleTheme}
+          aria-label={
+            theme === "light" ? "Switch to dark mode" : "Switch to light mode"
+          }
+          title={
+            theme === "light" ? "Switch to dark mode" : "Switch to light mode"
+          }
+          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+        >
+          {theme === "light" ? (
+            <Moon className="h-4 w-4" strokeWidth={1.85} aria-hidden="true" />
+          ) : (
+            <Sun className="h-4 w-4" strokeWidth={1.85} aria-hidden="true" />
+          )}
+        </button>
+      </div>
+    </header>
+  );
+}

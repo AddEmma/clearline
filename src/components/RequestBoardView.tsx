@@ -1,0 +1,473 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ChevronLeft, ChevronRight, Edit3, SearchX } from "lucide-react";
+import { formatShortDate } from "@/lib/rules";
+import type { Persona, RequestRecord, RequestStatus } from "@/lib/types";
+import {
+  AvatarInitials,
+  ComplianceBadge,
+  TeamTag,
+  TimingBadge,
+  UpdateNeededBadge,
+} from "./StatusBadges";
+
+interface RequestBoardViewProps {
+  requests: RequestRecord[];
+  selectedId: string | null;
+  activePersona: Persona;
+  onSelectRequest: (req: RequestRecord, openTriage?: boolean) => void;
+  hasActiveFilters: boolean;
+  onClearFilters: () => void;
+}
+
+const COLUMNS: Array<{
+  id: string;
+  label: string;
+  subtitle: string;
+  dotColor: string;
+  statuses: RequestStatus[];
+}> = [
+  {
+    id: "submitted",
+    label: "Submitted",
+    subtitle: "Received; not yet reviewed",
+    dotColor: "#94a3b8",
+    statuses: ["Submitted"],
+  },
+  {
+    id: "review",
+    label: "Under review",
+    subtitle: "Being assessed or clarified",
+    dotColor: "#f59e0b",
+    statuses: ["Under review"],
+  },
+  {
+    id: "backlog",
+    label: "Backlog",
+    subtitle: "Valid — no commitment",
+    dotColor: "#64748b",
+    statuses: ["Backlog"],
+  },
+  {
+    id: "planned",
+    label: "Planned",
+    subtitle: "Selected for upcoming period",
+    dotColor: "#6366f1",
+    statuses: ["Planned"],
+  },
+  {
+    id: "progress",
+    label: "In progress",
+    subtitle: "Work has started",
+    dotColor: "#3b82f6",
+    statuses: ["In progress"],
+  },
+  {
+    id: "closed",
+    label: "Closed",
+    subtitle: "Done, declined, withdrawn",
+    dotColor: "#10b981",
+    statuses: ["Done", "Declined", "Withdrawn"],
+  },
+];
+
+const DEFAULT_COLUMN_LIMIT = 10;
+
+export function RequestBoardView({
+  requests,
+  selectedId,
+  activePersona,
+  onSelectRequest,
+  hasActiveFilters,
+  onClearFilters,
+}: RequestBoardViewProps) {
+  const isProduct = activePersona.role === "product";
+  const [columnLimits, setColumnLimits] = useState<Record<string, number>>({});
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const [canScrollLeft, setCanScrollLeft] = useState(false);
+  const [canScrollRight, setCanScrollRight] = useState(false);
+  const dragStateRef = useRef<{
+    active: boolean;
+    startX: number;
+    startScrollLeft: number;
+  }>({ active: false, startX: 0, startScrollLeft: 0 });
+  const [isDragging, setIsDragging] = useState(false);
+
+  const updateScrollEdges = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    setCanScrollLeft(el.scrollLeft > 4);
+    setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
+  }, []);
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    updateScrollEdges();
+
+    const ro = new ResizeObserver(updateScrollEdges);
+    ro.observe(el);
+    window.addEventListener("resize", updateScrollEdges);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", updateScrollEdges);
+    };
+  }, [updateScrollEdges, requests.length]);
+
+  // Strict axis-locked wheel handling:
+  // - Shift + wheel or primarily horizontal gesture (|deltaX| > |deltaY|) scrolls the board horizontally over any column.
+  // - Primarily vertical gesture (|deltaY| >= |deltaX|) NEVER moves the board horizontally — even with slight trackpad
+  //   deltaX wobble or after reaching the top/bottom end of a status column.
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+
+    function handleWheel(e: WheelEvent) {
+      if (!el) return;
+
+      // Case 1: Explicit Shift + wheel horizontal scroll
+      if (e.shiftKey && e.deltaY !== 0) {
+        if (el.scrollWidth <= el.clientWidth) return;
+        e.preventDefault();
+        el.scrollLeft += e.deltaY;
+        return;
+      }
+
+      const absX = Math.abs(e.deltaX);
+      const absY = Math.abs(e.deltaY);
+
+      // Case 2: Intentional horizontal gesture anywhere over the board or any column
+      if (absX > absY) {
+        if (el.scrollWidth <= el.clientWidth) return;
+        e.preventDefault();
+        el.scrollLeft += e.deltaX;
+        return;
+      }
+
+      // Case 3: Primarily vertical gesture — never allow horizontal board drift
+      if (e.deltaY === 0) return;
+      e.preventDefault();
+
+      const target = e.target as HTMLElement | null;
+      const colScroll = target?.closest(
+        "[data-board-col-scroll]"
+      ) as HTMLElement | null;
+
+      if (colScroll && colScroll.scrollHeight > colScroll.clientHeight + 1) {
+        const canColScrollDown =
+          e.deltaY > 0 &&
+          colScroll.scrollTop + colScroll.clientHeight <
+            colScroll.scrollHeight - 1;
+        const canColScrollUp = e.deltaY < 0 && colScroll.scrollTop > 0;
+
+        if (canColScrollDown || canColScrollUp) {
+          colScroll.scrollTop += e.deltaY;
+          return;
+        }
+      }
+
+      // At column top/bottom end (or over header/gap), scroll the workspace vertically instead
+      const workspaceScroll = el.closest(
+        "[data-workspace-scroll]"
+      ) as HTMLElement | null;
+      if (workspaceScroll) {
+        workspaceScroll.scrollTop += e.deltaY;
+      }
+    }
+
+    el.addEventListener("wheel", handleWheel, { passive: false });
+    return () => el.removeEventListener("wheel", handleWheel);
+  }, [requests.length]);
+
+  const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    if (
+      target?.closest(
+        "button, a, input, select, textarea, article, [role='button']"
+      )
+    ) {
+      return;
+    }
+    const el = scrollRef.current;
+    if (!el) return;
+    dragStateRef.current = {
+      active: true,
+      startX: e.clientX,
+      startScrollLeft: el.scrollLeft,
+    };
+    setIsDragging(true);
+  };
+
+  useEffect(() => {
+    if (!isDragging) return;
+    const onMove = (e: MouseEvent) => {
+      const el = scrollRef.current;
+      if (!el || !dragStateRef.current.active) return;
+      const dx = e.clientX - dragStateRef.current.startX;
+      el.scrollLeft = dragStateRef.current.startScrollLeft - dx;
+    };
+    const onUp = () => {
+      dragStateRef.current.active = false;
+      setIsDragging(false);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+    return () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+  }, [isDragging]);
+
+  const scrollBoardBy = (delta: number) => {
+    scrollRef.current?.scrollBy({ left: delta, behavior: "smooth" });
+  };
+
+  if (requests.length === 0) {
+    return (
+      <div
+        className="rounded-xl border px-6 py-16 text-center"
+        style={{
+          backgroundColor: "var(--bg-surface)",
+          borderColor: "var(--border-hairline)",
+        }}
+      >
+        <SearchX
+          className="mx-auto mb-3 h-7 w-7"
+          style={{ color: "var(--text-muted)" }}
+          aria-hidden="true"
+        />
+        <p
+          className="font-display text-sm font-semibold"
+          style={{ color: "var(--text-primary)" }}
+        >
+          No requests match these filters
+        </p>
+        {hasActiveFilters && (
+          <button
+            type="button"
+            onClick={onClearFilters}
+            className="mt-4 inline-flex h-8 items-center rounded-lg px-3.5 text-xs font-semibold"
+            style={{
+              backgroundColor: "var(--accent)",
+              color: "var(--accent-fg)",
+            }}
+          >
+            Reset filters
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="relative">
+      {/* Floating Left Scroll Button */}
+      {canScrollLeft && (
+        <button
+          type="button"
+          onClick={() => scrollBoardBy(-480)}
+          aria-label="Scroll board left"
+          title="Scroll board left"
+          className="absolute left-2 top-1/2 z-20 hidden h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)]/95 text-[var(--text-primary)] shadow-md backdrop-blur transition-all hover:scale-105 hover:border-[var(--accent)] hover:text-[var(--accent)] md:inline-flex"
+        >
+          <ChevronLeft className="h-5 w-5" aria-hidden="true" />
+        </button>
+      )}
+
+      {/* Floating Right Scroll Button */}
+      {canScrollRight && (
+        <button
+          type="button"
+          onClick={() => scrollBoardBy(480)}
+          aria-label="Scroll board right"
+          title="Scroll board right"
+          className="absolute right-2 top-1/2 z-20 hidden h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)]/95 text-[var(--text-primary)] shadow-md backdrop-blur transition-all hover:scale-105 hover:border-[var(--accent)] hover:text-[var(--accent)] md:inline-flex"
+        >
+          <ChevronRight className="h-5 w-5" aria-hidden="true" />
+        </button>
+      )}
+
+      <div
+        ref={scrollRef}
+        onScroll={updateScrollEdges}
+        onMouseDown={handleMouseDown}
+        className={`board-scroll -mx-4 overflow-x-auto px-4 pb-3 sm:-mx-6 sm:px-6 ${
+          isDragging ? "cursor-grabbing select-none" : ""
+        }`}
+      >
+        <div className="grid min-w-[1440px] grid-cols-6 gap-3.5">
+        {COLUMNS.map((col) => {
+          const items = requests.filter((r) => col.statuses.includes(r.status));
+          const limit = columnLimits[col.id] ?? DEFAULT_COLUMN_LIMIT;
+          const visibleItems = items.slice(0, limit);
+          const remaining = items.length - visibleItems.length;
+
+          return (
+            <section
+              key={col.id}
+              aria-label={`${col.label} column`}
+              className="flex h-[560px] max-h-[calc(100dvh-260px)] min-h-[420px] flex-col overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]"
+            >
+              {/* Sticky Column Header */}
+              <div className="flex shrink-0 items-start justify-between gap-2 border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3 py-2.5">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span
+                      className="h-2 w-2 shrink-0 rounded-full"
+                      style={{ backgroundColor: col.dotColor }}
+                      aria-hidden="true"
+                    />
+                    <h3
+                      className="truncate font-display text-xs font-semibold"
+                      style={{ color: "var(--text-primary)" }}
+                    >
+                      {col.label}
+                    </h3>
+                  </div>
+                  <p
+                    className="mt-0.5 truncate pl-4 text-[10px]"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    {col.subtitle}
+                  </p>
+                </div>
+                <span
+                  className="inline-flex h-5 min-w-5 items-center justify-center rounded-full border px-1.5 text-[10px] font-semibold tabular-nums"
+                  style={{
+                    backgroundColor: "var(--bg-surface)",
+                    borderColor: "var(--border-hairline)",
+                    color: "var(--text-secondary)",
+                  }}
+                >
+                  {items.length}
+                </span>
+              </div>
+
+              {/* Independently Scrollable Cards Container (only contain Y so horizontal deltaX chains straight to the board) */}
+              <div
+                data-board-col-scroll
+                className="board-scroll flex flex-1 flex-col gap-2.5 overflow-y-auto overflow-x-hidden overscroll-y-contain p-2.5"
+              >
+                {items.length === 0 ? (
+                  <div
+                    className="rounded-lg border border-dashed px-3 py-6 text-center text-[11px]"
+                    style={{
+                      borderColor: "var(--border-strong)",
+                      color: "var(--text-muted)",
+                    }}
+                  >
+                    No items
+                  </div>
+                ) : (
+                  <>
+                    {visibleItems.map((req) => {
+                      const isSelected = selectedId === req.id;
+                      return (
+                        <article
+                          key={req.id}
+                          role="button"
+                          tabIndex={0}
+                          onClick={() => onSelectRequest(req, false)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              onSelectRequest(req, false);
+                            }
+                          }}
+                          className={`group flex h-[244px] shrink-0 cursor-pointer flex-col rounded-lg border p-3 text-left transition-all duration-150 ${
+                          isSelected
+                            ? "border-[var(--accent)] bg-[var(--bg-row-active)] shadow-[var(--shadow-card)]"
+                            : "border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-[var(--shadow-card)] hover:-translate-y-0.5 hover:border-[var(--accent-border)] hover:shadow-[var(--shadow-card-hover)] active:translate-y-0"
+                        }`}
+                      >
+                        <div className="flex shrink-0 items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-mono text-[11px] font-semibold text-[var(--text-muted)] transition-colors group-hover:text-[var(--accent-text)]">
+                              {req.id}
+                            </span>
+                            <TeamTag team={req.team} />
+                          </div>
+                          {isProduct && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onSelectRequest(req, true);
+                              }}
+                              aria-label={`Triage ${req.id}`}
+                              title={`Triage ${req.id}`}
+                              className="inline-flex h-6 w-6 items-center justify-center rounded-md text-[var(--accent-text)] opacity-70 transition-colors hover:bg-[var(--accent-soft)] hover:opacity-100"
+                            >
+                              <Edit3 className="h-3 w-3" />
+                            </button>
+                          )}
+                        </div>
+
+                        <h4 className="mt-2 line-clamp-2 min-h-[36px] shrink-0 text-xs font-medium leading-[18px] text-[var(--text-primary)] transition-colors group-hover:text-[var(--accent-text)]">
+                          {req.title}
+                        </h4>
+
+                        <div className="mt-2.5 flex min-h-0 flex-1 flex-col gap-1.5 overflow-hidden">
+                          <TimingBadge
+                            status={req.status}
+                            timingType={req.timingType}
+                            timingLabel={req.timingLabel}
+                            nextReviewLabel={req.nextReviewLabel}
+                            variant="card"
+                          />
+
+                          {(req.needsUpdate ||
+                            req.complianceStatus !== "none") && (
+                            <div className="flex flex-wrap gap-1">
+                              {req.needsUpdate && <UpdateNeededBadge compact />}
+                              <ComplianceBadge status={req.complianceStatus} />
+                            </div>
+                          )}
+                        </div>
+
+                        <div
+                          className="mt-auto flex shrink-0 items-center justify-between gap-2 border-t pt-2.5 text-[10px]"
+                          style={{
+                            borderColor: "var(--border-hairline)",
+                            color: "var(--text-muted)",
+                          }}
+                        >
+                          <span className="flex items-center gap-1.5 truncate">
+                            <AvatarInitials name={req.requesterName} size="xs" />
+                            <span className="truncate">{req.requesterName}</span>
+                          </span>
+                          <span className="shrink-0">
+                            {formatShortDate(req.latestUpdateAt)}
+                          </span>
+                        </div>
+                      </article>
+                      );
+                    })}
+                    {remaining > 0 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setColumnLimits((prev) => ({
+                            ...prev,
+                            [col.id]: limit + DEFAULT_COLUMN_LIMIT,
+                          }))
+                        }
+                        className="shrink-0 rounded-lg border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-2 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--accent-border)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent-text)]"
+                      >
+                        Show {Math.min(DEFAULT_COLUMN_LIMIT, remaining)} more (
+                        {remaining} remaining)
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
+            </section>
+          );
+        })}
+        </div>
+      </div>
+    </div>
+  );
+}

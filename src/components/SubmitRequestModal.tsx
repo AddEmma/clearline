@@ -1,0 +1,490 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { Info, X } from "lucide-react";
+import {
+  PRIORITIES,
+  TEAMS,
+  type Persona,
+  type PriorityLevel,
+  type RequestRecord,
+  type TeamName,
+} from "@/lib/types";
+
+interface SubmitRequestModalProps {
+  open: boolean;
+  onClose: () => void;
+  activePersona: Persona;
+  onCreated: (created: RequestRecord) => void;
+}
+
+export function SubmitRequestModal({
+  open,
+  onClose,
+  activePersona,
+  onCreated,
+}: SubmitRequestModalProps) {
+  const defaultTeam: TeamName = TEAMS.includes(activePersona.team as TeamName)
+    ? (activePersona.team as TeamName)
+    : "Ops";
+
+  const [title, setTitle] = useState("");
+  const [problem, setProblem] = useState("");
+  const [team, setTeam] = useState<TeamName>(defaultTeam);
+  const [requesterName, setRequesterName] = useState(activePersona.name);
+  const [priority, setPriority] = useState<PriorityLevel>("Not yet assigned");
+  const [flagCompliance, setFlagCompliance] = useState(false);
+  const [complianceNote, setComplianceNote] = useState("");
+  const [titleTouched, setTitleTouched] = useState(false);
+  const [problemTouched, setProblemTouched] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (open) {
+      setTitle("");
+      setProblem("");
+      setTeam(
+        TEAMS.includes(activePersona.team as TeamName)
+          ? (activePersona.team as TeamName)
+          : "Ops"
+      );
+      setRequesterName(activePersona.name);
+      setPriority("Not yet assigned");
+      setFlagCompliance(false);
+      setComplianceNote("");
+      setTitleTouched(false);
+      setProblemTouched(false);
+      setError(null);
+    }
+  }, [open, activePersona]);
+
+  useEffect(() => {
+    if (!open) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") onClose();
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  const titleTrimmed = title.trim();
+  const problemTrimmed = problem.trim();
+  const titleValid = titleTrimmed.length >= 4;
+  const problemValid = problemTrimmed.length >= 10;
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setTitleTouched(true);
+    setProblemTouched(true);
+    setError(null);
+
+    if (!titleValid) {
+      setError("Please enter a concise title (at least 4 characters).");
+      return;
+    }
+    if (!problemValid) {
+      setError(
+        "Please describe the problem or need in at least 10 characters."
+      );
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await fetch("/api/requests", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: titleTrimmed,
+          problem: problemTrimmed,
+          team,
+          requesterName: requesterName.trim() || activePersona.name,
+          requesterId: activePersona.id,
+          requesterRole: activePersona.roleLabel,
+          priority,
+          flagCompliance,
+          complianceNote: flagCompliance ? complianceNote.trim() : undefined,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data?.error || "Could not submit request. Please try again.");
+        return;
+      }
+      onCreated(data as RequestRecord);
+      onClose();
+    } catch {
+      setError("Network error while submitting request.");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <div
+      className="animate-fade-in fixed inset-0 z-50 flex items-center justify-center overflow-hidden overscroll-contain p-4"
+      style={{ backgroundColor: "var(--backdrop)" }}
+      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="submit-request-title"
+    >
+      <div
+        className="animate-scale-in flex max-h-[calc(100vh-2rem)] w-full max-w-[520px] flex-col overflow-hidden rounded-2xl border"
+        style={{
+          backgroundColor: "var(--bg-surface-elevated)",
+          borderColor: "var(--border-strong)",
+          boxShadow: "var(--shadow-popover)",
+        }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div
+          className="flex shrink-0 items-start justify-between border-b px-6 py-4"
+          style={{
+            backgroundColor: "var(--bg-surface)",
+            borderColor: "var(--border-hairline)",
+          }}
+        >
+          <div>
+            <h2
+              id="submit-request-title"
+              className="font-display text-lg font-semibold tracking-tight"
+              style={{ color: "var(--text-primary)" }}
+            >
+              New Request
+            </h2>
+            <p
+              className="mt-0.5 text-xs"
+              style={{ color: "var(--text-muted)" }}
+            >
+              Log a business need for Product Team review and tracking.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close modal"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border transition hover:bg-[var(--bg-subtle)]"
+            style={{
+              borderColor: "var(--border-hairline)",
+              color: "var(--text-muted)",
+            }}
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <form
+          onSubmit={handleSubmit}
+          className="flex min-h-0 flex-1 flex-col"
+        >
+          <div className="flex-1 space-y-4 overflow-y-auto overscroll-contain px-6 py-5">
+          <div
+            className="flex items-start gap-2.5 rounded-lg border px-3.5 py-2.5 text-xs leading-[18px]"
+            style={{
+              backgroundColor: "var(--accent-soft)",
+              borderColor: "var(--accent-border)",
+              color: "var(--accent-text)",
+            }}
+          >
+            <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>
+              Your request will enter <strong>Submitted</strong> for the next
+              weekly Product Team review. Timing is added once the request has
+              been assessed.
+            </span>
+          </div>
+
+          {error && (
+            <div
+              className="rounded-lg border px-3.5 py-2.5 text-xs leading-[18px]"
+              style={{
+                backgroundColor: "var(--rose-bg)",
+                borderColor: "var(--rose-border)",
+                color: "var(--rose-text)",
+              }}
+            >
+              {error}
+            </div>
+          )}
+
+          {/* What do you need? */}
+          <fieldset className="space-y-3">
+            <legend
+              className="text-[11px] font-semibold uppercase tracking-[0.07em]"
+              style={{ color: "var(--text-muted)" }}
+            >
+              What do you need?
+            </legend>
+
+            <div>
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <label
+                  htmlFor="req-title"
+                  className="text-xs font-medium"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  Title
+                </label>
+                <span
+                  className="text-[11px] tabular-nums"
+                  style={{
+                    color: titleValid
+                      ? "var(--committed-text)"
+                      : "var(--text-muted)",
+                  }}
+                >
+                  {titleTrimmed.length}/180
+                </span>
+              </div>
+              <input
+                id="req-title"
+                type="text"
+                maxLength={180}
+                value={title}
+                onBlur={() => setTitleTouched(true)}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="e.g., Export monthly warehouse losses to CSV"
+                className="h-10 w-full rounded-lg border px-3 text-sm outline-none"
+                style={{
+                  backgroundColor: "var(--bg-subtle)",
+                  borderColor:
+                    titleTouched && !titleValid
+                      ? "var(--rose-border)"
+                      : titleValid
+                        ? "var(--committed-border)"
+                        : "var(--border-hairline)",
+                  color: "var(--text-primary)",
+                }}
+              />
+              {titleTouched && !titleValid && (
+                <p
+                  className="mt-1 text-xs"
+                  style={{ color: "var(--rose-text)" }}
+                >
+                  Enter at least 4 characters for the title.
+                </p>
+              )}
+            </div>
+
+            <div>
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <label
+                  htmlFor="req-problem"
+                  className="text-xs font-medium"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  Problem or need
+                </label>
+                <span
+                  className="text-[11px] tabular-nums"
+                  style={{
+                    color: problemValid
+                      ? "var(--committed-text)"
+                      : "var(--text-muted)",
+                  }}
+                >
+                  {problemValid
+                    ? `${problemTrimmed.length} chars`
+                    : `${problemTrimmed.length}/10 min`}
+                </span>
+              </div>
+              <textarea
+                id="req-problem"
+                rows={3}
+                value={problem}
+                onBlur={() => setProblemTouched(true)}
+                onChange={(e) => setProblem(e.target.value)}
+                placeholder="Explain what happens today, who it affects, and why it matters."
+                className="w-full rounded-lg border px-3 py-2 text-sm outline-none"
+                style={{
+                  backgroundColor: "var(--bg-subtle)",
+                  borderColor:
+                    problemTouched && !problemValid
+                      ? "var(--rose-border)"
+                      : problemValid
+                        ? "var(--committed-border)"
+                        : "var(--border-hairline)",
+                  color: "var(--text-primary)",
+                }}
+              />
+              {problemTouched && !problemValid && (
+                <p
+                  className="mt-1 text-xs"
+                  style={{ color: "var(--rose-text)" }}
+                >
+                  Add a brief description (at least 10 characters).
+                </p>
+              )}
+            </div>
+          </fieldset>
+
+          {/* Team & ownership */}
+          <fieldset className="space-y-3">
+            <legend
+              className="text-[11px] font-semibold uppercase tracking-[0.07em]"
+              style={{ color: "var(--text-muted)" }}
+            >
+              Team & ownership
+            </legend>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label
+                  htmlFor="req-team"
+                  className="mb-1.5 block text-xs font-medium"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  Requesting team
+                </label>
+                <select
+                  id="req-team"
+                  value={team}
+                  onChange={(e) => setTeam(e.target.value as TeamName)}
+                  className="h-10 w-full cursor-pointer rounded-lg border px-3 py-0 text-sm outline-none"
+                  style={{
+                    backgroundColor: "var(--bg-subtle)",
+                    borderColor: "var(--border-hairline)",
+                    color: "var(--text-primary)",
+                  }}
+                >
+                  {TEAMS.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label
+                  htmlFor="req-requester"
+                  className="mb-1.5 block text-xs font-medium"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  Requester name
+                </label>
+                <input
+                  id="req-requester"
+                  type="text"
+                  value={requesterName}
+                  onChange={(e) => setRequesterName(e.target.value)}
+                  className="h-10 w-full rounded-lg border px-3 text-sm outline-none"
+                  style={{
+                    backgroundColor: "var(--bg-subtle)",
+                    borderColor: "var(--border-hairline)",
+                    color: "var(--text-primary)",
+                  }}
+                />
+              </div>
+            </div>
+
+            <div>
+              <label
+                htmlFor="req-priority"
+                className="mb-1.5 block text-xs font-medium"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                Suggested priority{" "}
+                <span style={{ color: "var(--text-muted)" }}>(optional)</span>
+              </label>
+              <select
+                id="req-priority"
+                value={priority}
+                onChange={(e) => setPriority(e.target.value as PriorityLevel)}
+                className="h-10 w-full cursor-pointer rounded-lg border px-3 py-0 text-sm outline-none"
+                style={{
+                  backgroundColor: "var(--bg-subtle)",
+                  borderColor: "var(--border-hairline)",
+                  color: "var(--text-primary)",
+                }}
+              >
+                {PRIORITIES.map((p) => (
+                  <option key={p} value={p}>
+                    {p}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </fieldset>
+
+          {/* Compliance screening */}
+          <fieldset
+            className="rounded-xl border p-3.5"
+            style={{
+              backgroundColor: "var(--bg-subtle)",
+              borderColor: "var(--border-hairline)",
+            }}
+          >
+            <legend
+              className="px-1 text-[11px] font-semibold uppercase tracking-[0.07em]"
+              style={{ color: "var(--text-muted)" }}
+            >
+              Compliance screening (optional)
+            </legend>
+            <label className="flex cursor-pointer items-start gap-2.5 text-xs leading-[18px]">
+              <input
+                type="checkbox"
+                checked={flagCompliance}
+                onChange={(e) => setFlagCompliance(e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded accent-[#4f46e5]"
+              />
+              <span style={{ color: "var(--text-primary)" }}>
+                Flag for compliance check (data handling, warehouse transfers,
+                or external exports)
+              </span>
+            </label>
+            {flagCompliance && (
+              <textarea
+                rows={2}
+                value={complianceNote}
+                onChange={(e) => setComplianceNote(e.target.value)}
+                placeholder="Note which part may need screening (optional)..."
+                className="mt-2.5 w-full rounded-lg border px-3 py-2 text-sm outline-none"
+                style={{
+                  backgroundColor: "var(--bg-surface)",
+                  borderColor: "var(--border-hairline)",
+                  color: "var(--text-primary)",
+                }}
+              />
+            )}
+          </fieldset>
+
+          </div>
+
+          <div
+            className="flex shrink-0 items-center justify-end gap-2.5 border-t px-6 py-4"
+            style={{
+              backgroundColor: "var(--bg-surface)",
+              borderColor: "var(--border-hairline)",
+            }}
+          >
+            <button
+              type="button"
+              onClick={onClose}
+              className="h-9 rounded-lg border px-4 text-xs font-medium"
+              style={{
+                borderColor: "var(--border-hairline)",
+                color: "var(--text-secondary)",
+              }}
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={submitting}
+              className="h-9 rounded-lg px-5 text-xs font-semibold transition hover:opacity-95 disabled:opacity-60"
+              style={{
+                backgroundColor: "var(--accent)",
+                color: "var(--accent-fg)",
+              }}
+            >
+              {submitting ? "Submitting..." : "Submit request"}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}

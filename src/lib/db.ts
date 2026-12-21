@@ -1,0 +1,212 @@
+import fs from "node:fs";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { getTeamPrefix } from "./rules";
+import { SEED_NOTIFICATIONS, SEED_REQUESTS } from "./seed";
+import type { TeamName } from "./types";
+
+const globalForDb = globalThis as unknown as {
+  __requestTrackerDb?: DatabaseSync;
+};
+
+const DB_DIR = path.join(process.cwd(), "data");
+const DB_PATH = path.join(DB_DIR, "request-tracker.db");
+
+function initSchema(db: DatabaseSync): void {
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    PRAGMA foreign_keys = ON;
+
+    CREATE TABLE IF NOT EXISTS requests (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      problem TEXT NOT NULL,
+      team TEXT NOT NULL,
+      requester_name TEXT NOT NULL,
+      requester_id TEXT NOT NULL,
+      source TEXT NOT NULL DEFAULT 'Team request form',
+      status TEXT NOT NULL,
+      priority TEXT NOT NULL DEFAULT 'Not yet assigned',
+      roadmap_link TEXT,
+      timing_type TEXT NOT NULL DEFAULT 'not_estimated',
+      timing_label TEXT,
+      timing_end_date TEXT,
+      next_review_label TEXT,
+      next_review_date TEXT,
+      compliance_status TEXT NOT NULL DEFAULT 'none',
+      compliance_note TEXT,
+      latest_update_summary TEXT NOT NULL,
+      latest_update_at TEXT NOT NULL,
+      submitted_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS request_updates (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      request_id TEXT NOT NULL,
+      editor_name TEXT NOT NULL,
+      editor_role TEXT NOT NULL,
+      action_type TEXT NOT NULL,
+      changes_json TEXT NOT NULL,
+      reason TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (request_id) REFERENCES requests(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_request_updates_request_id
+      ON request_updates(request_id);
+
+    CREATE TABLE IF NOT EXISTS notifications (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      request_id TEXT NOT NULL,
+      recipient_id TEXT NOT NULL,
+      title TEXT NOT NULL,
+      message TEXT NOT NULL,
+      is_read INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (request_id) REFERENCES requests(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_notifications_recipient_id
+      ON notifications(recipient_id);
+  `);
+}
+
+function seedData(db: DatabaseSync): void {
+  const insertRequest = db.prepare(`
+    INSERT INTO requests (
+      id, title, problem, team, requester_name, requester_id, source,
+      status, priority, roadmap_link, timing_type, timing_label, timing_end_date,
+      next_review_label, next_review_date, compliance_status, compliance_note,
+      latest_update_summary, latest_update_at, submitted_at, updated_at
+    ) VALUES (
+      ?, ?, ?, ?, ?, ?, ?,
+      ?, ?, ?, ?, ?, ?,
+      ?, ?, ?, ?,
+      ?, ?, ?, ?
+    )
+  `);
+
+  const insertUpdate = db.prepare(`
+    INSERT INTO request_updates (
+      request_id, editor_name, editor_role, action_type, changes_json, reason, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  const insertNotification = db.prepare(`
+    INSERT INTO notifications (
+      request_id, recipient_id, title, message, is_read, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?)
+  `);
+
+  db.exec("BEGIN TRANSACTION;");
+  try {
+    for (const req of SEED_REQUESTS) {
+      insertRequest.run(
+        req.id,
+        req.title,
+        req.problem,
+        req.team,
+        req.requesterName,
+        req.requesterId,
+        req.source,
+        req.status,
+        req.priority,
+        req.roadmapLink,
+        req.timingType,
+        req.timingLabel,
+        req.timingEndDate,
+        req.nextReviewLabel,
+        req.nextReviewDate,
+        req.complianceStatus,
+        req.complianceNote,
+        req.latestUpdateSummary,
+        req.latestUpdateAt,
+        req.submittedAt,
+        req.updatedAt
+      );
+
+      for (const update of req.updates) {
+        insertUpdate.run(
+          req.id,
+          update.editorName,
+          update.editorRole,
+          update.actionType,
+          JSON.stringify(update.changes),
+          update.reason,
+          update.createdAt
+        );
+      }
+    }
+
+    for (const note of SEED_NOTIFICATIONS) {
+      insertNotification.run(
+        note.requestId,
+        note.recipientId,
+        note.title,
+        note.message,
+        note.isRead,
+        note.createdAt
+      );
+    }
+
+    db.exec("COMMIT;");
+  } catch (err) {
+    db.exec("ROLLBACK;");
+    throw err;
+  }
+}
+
+export function getDb(): DatabaseSync {
+  if (globalForDb.__requestTrackerDb) {
+    return globalForDb.__requestTrackerDb;
+  }
+
+  fs.mkdirSync(DB_DIR, { recursive: true });
+  const db = new DatabaseSync(DB_PATH);
+  initSchema(db);
+
+  const countRow = db
+    .prepare("SELECT COUNT(*) as count FROM requests")
+    .get() as { count: number } | undefined;
+
+  if (!countRow || countRow.count === 0) {
+    seedData(db);
+  }
+
+  globalForDb.__requestTrackerDb = db;
+  return db;
+}
+
+export function resetDatabase(): void {
+  const db = getDb();
+  db.exec("BEGIN TRANSACTION;");
+  try {
+    db.exec("DELETE FROM notifications;");
+    db.exec("DELETE FROM request_updates;");
+    db.exec("DELETE FROM requests;");
+    db.exec("DELETE FROM sqlite_sequence;");
+    db.exec("COMMIT;");
+  } catch (err) {
+    db.exec("ROLLBACK;");
+    throw err;
+  }
+  seedData(db);
+}
+
+export function generateNextId(db: DatabaseSync, team: TeamName): string {
+  const prefix = getTeamPrefix(team);
+  const rows = db
+    .prepare("SELECT id FROM requests WHERE id LIKE ?")
+    .all(`${prefix}%`) as Array<{ id: string }>;
+
+  let maxNum = 0;
+  for (const row of rows) {
+    const match = row.id.slice(prefix.length).match(/^(\d+)$/);
+    if (match) {
+      const n = Number.parseInt(match[1], 10);
+      if (n > maxNum) maxNum = n;
+    }
+  }
+  return `${prefix}${maxNum + 1}`;
+}

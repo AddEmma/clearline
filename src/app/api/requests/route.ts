@@ -1,0 +1,154 @@
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { generateNextId, getDb } from "@/lib/db";
+import { getAllRequestsData, getRequestById } from "@/lib/queries";
+import { getTodayIso } from "@/lib/rules";
+import { PRIORITIES, TEAMS, type FieldChange } from "@/lib/types";
+
+export const dynamic = "force-dynamic";
+
+const createRequestSchema = z.object({
+  title: z
+    .string()
+    .trim()
+    .min(4, "Title must be at least 4 characters.")
+    .max(180, "Title must be 180 characters or fewer."),
+  problem: z
+    .string()
+    .trim()
+    .min(10, "Please describe the problem or need in at least 10 characters.")
+    .max(2000, "Problem description must be 2000 characters or fewer."),
+  team: z.enum(TEAMS),
+  requesterName: z
+    .string()
+    .trim()
+    .min(2, "Requester name is required.")
+    .max(80),
+  requesterId: z.string().trim().min(2).max(80),
+  requesterRole: z.string().trim().min(2).max(60).optional(),
+  priority: z.enum(PRIORITIES).optional(),
+  source: z.string().trim().min(2).max(80).optional(),
+  flagCompliance: z.boolean().optional(),
+  complianceNote: z.string().trim().max(600).optional(),
+});
+
+export async function GET() {
+  try {
+    const data = getAllRequestsData();
+    return NextResponse.json(data);
+  } catch (err) {
+    console.error("GET /api/requests failed:", err);
+    return NextResponse.json(
+      { error: "Failed to load requests." },
+      { status: 500 }
+    );
+  }
+}
+
+export async function POST(request: Request) {
+  try {
+    const body = await request.json();
+    const parsed = createRequestSchema.safeParse(body);
+
+    if (!parsed.success) {
+      return NextResponse.json(
+        {
+          error:
+            parsed.error.issues[0]?.message ?? "Invalid request submission.",
+          issues: parsed.error.issues,
+        },
+        { status: 400 }
+      );
+    }
+
+    const input = parsed.data;
+    const db = getDb();
+    const today = getTodayIso();
+    const id = generateNextId(db, input.team);
+    const priority = input.priority ?? "Not yet assigned";
+    const source = input.source?.trim() || "Team request form";
+    const complianceStatus = input.flagCompliance ? "review" : "none";
+    const complianceNote = input.flagCompliance
+      ? input.complianceNote?.trim() ||
+        "Flagged by requester for compliance screening during intake."
+      : null;
+    const nextReviewLabel = "Next weekly product intake";
+    const latestSummary =
+      "Received; queued for the next weekly intake review.";
+
+    const changes: FieldChange[] = [
+      { field: "Status", from: "—", to: "Submitted" },
+      { field: "Next review", from: "—", to: nextReviewLabel },
+    ];
+    if (priority !== "Not yet assigned") {
+      changes.push({ field: "Priority", from: "—", to: priority });
+    }
+    if (complianceStatus === "review") {
+      changes.push({
+        field: "Compliance check",
+        from: "—",
+        to: "Review needed",
+      });
+    }
+
+    db.exec("BEGIN TRANSACTION;");
+    try {
+      db.prepare(
+        `INSERT INTO requests (
+          id, title, problem, team, requester_name, requester_id, source,
+          status, priority, roadmap_link, timing_type, timing_label, timing_end_date,
+          next_review_label, next_review_date, compliance_status, compliance_note,
+          latest_update_summary, latest_update_at, submitted_at, updated_at
+        ) VALUES (
+          ?, ?, ?, ?, ?, ?, ?,
+          'Submitted', ?, NULL, 'not_estimated', NULL, NULL,
+          ?, NULL, ?, ?,
+          ?, ?, ?, ?
+        )`
+      ).run(
+        id,
+        input.title,
+        input.problem,
+        input.team,
+        input.requesterName,
+        input.requesterId,
+        source,
+        priority,
+        nextReviewLabel,
+        complianceStatus,
+        complianceNote,
+        latestSummary,
+        today,
+        today,
+        today
+      );
+
+      db.prepare(
+        `INSERT INTO request_updates (
+          request_id, editor_name, editor_role, action_type, changes_json, reason, created_at
+        ) VALUES (?, ?, ?, 'submitted', ?, ?, ?)`
+      ).run(
+        id,
+        input.requesterName,
+        input.requesterRole?.trim() || `${input.team} Requester`,
+        JSON.stringify(changes),
+        "New request submitted via Request Tracker.",
+        today
+      );
+
+      db.exec("COMMIT;");
+    } catch (txErr) {
+      db.exec("ROLLBACK;");
+      throw txErr;
+    }
+
+    const created = getRequestById(id, db);
+    return NextResponse.json(created, { status: 201 });
+  } catch (err) {
+    console.error("POST /api/requests failed:", err);
+    return NextResponse.json(
+      { error: "Failed to submit request." },
+      { status: 500 }
+    );
+  }
+}
