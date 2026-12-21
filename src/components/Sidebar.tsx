@@ -6,14 +6,19 @@ import {
   BookOpen,
   Check,
   ChevronsUpDown,
+  DownloadCloud,
   Inbox,
+  Loader2,
   Lock,
   Plus,
   RotateCcw,
   ShieldAlert,
+  Sparkles,
+  UploadCloud,
   User,
   X,
 } from "lucide-react";
+import { canViewAllTeams } from "@/lib/rules";
 import {
   DEMO_PERSONAS,
   TEAMS,
@@ -29,6 +34,7 @@ export type NavSection =
   | "mine"
   | "attention"
   | "compliance"
+  | "assistant"
   | "guide";
 
 interface SidebarProps {
@@ -43,6 +49,10 @@ interface SidebarProps {
   onSelectPersona: (persona: Persona) => void;
   onOpenSubmit: () => void;
   onResetDemo: () => Promise<void>;
+  sheetsConfigured?: boolean;
+  sheetsSyncing?: "push" | "pull" | null;
+  onPushToSheet?: () => void;
+  onPullFromSheet?: () => void;
   collapsed: boolean;
   mobileOpen: boolean;
   onCloseMobile: () => void;
@@ -68,6 +78,10 @@ function SidebarContent({
   onSelectPersona,
   onOpenSubmit,
   onResetDemo,
+  sheetsConfigured = false,
+  sheetsSyncing = null,
+  onPushToSheet,
+  onPullFromSheet,
   collapsed,
   onCloseMobile,
 }: Omit<SidebarProps, "mobileOpen">) {
@@ -88,17 +102,20 @@ function SidebarContent({
   }, []);
 
   const canSubmit = activePersona.role !== "stakeholder";
+  const canSeeAllTeams = canViewAllTeams(activePersona.role);
 
   const navItems: Array<{
     id: NavSection;
     label: string;
     icon: React.ReactNode;
-    badge?: number;
-    badgeTone?: "neutral" | "amber" | "rose";
+    badge?: number | string;
+    badgeTone?: "neutral" | "amber" | "rose" | "accent";
   }> = [
     {
       id: "all",
-      label: "All Requests",
+      label: canSeeAllTeams
+        ? "All Requests"
+        : `${activePersona.team} Requests`,
       icon: (
         <Inbox className="h-4 w-4 shrink-0" strokeWidth={1.85} aria-hidden="true" />
       ),
@@ -147,6 +164,19 @@ function SidebarContent({
       ),
       badge: counts.compliance,
       badgeTone: "rose",
+    },
+    {
+      id: "assistant",
+      label: "AI Assistant",
+      icon: (
+        <Sparkles
+          className="h-4 w-4 shrink-0"
+          strokeWidth={1.85}
+          aria-hidden="true"
+        />
+      ),
+      badge: "AI",
+      badgeTone: "accent",
     },
     {
       id: "guide",
@@ -258,18 +288,20 @@ function SidebarContent({
             const tooltip =
               item.badge !== undefined ? `${item.label} (${item.badge})` : item.label;
             const badgeClass =
-              item.badgeTone === "amber" && (item.badge ?? 0) > 0
+              item.badgeTone === "amber" && Number(item.badge ?? 0) > 0
                 ? "border-[var(--amber-border)] bg-[var(--amber-bg)] text-[var(--amber-text)]"
-                : item.badgeTone === "rose" && (item.badge ?? 0) > 0
+                : item.badgeTone === "rose" && Number(item.badge ?? 0) > 0
                   ? "border-[var(--rose-border)] bg-[var(--rose-bg)] text-[var(--rose-text)]"
-                  : active
-                    ? "border-[var(--accent-border)] bg-[var(--bg-surface)] text-[var(--accent-text)]"
-                    : "border-transparent bg-[var(--bg-subtle)] text-[var(--text-muted)]";
+                  : item.badgeTone === "accent"
+                    ? "border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-text)]"
+                    : active
+                      ? "border-[var(--accent-border)] bg-[var(--bg-surface)] text-[var(--accent-text)]"
+                      : "border-transparent bg-[var(--bg-subtle)] text-[var(--text-muted)]";
 
             const dotClass =
-              item.badgeTone === "amber" && (item.badge ?? 0) > 0
+              item.badgeTone === "amber" && Number(item.badge ?? 0) > 0
                 ? "bg-[var(--amber-text)]"
-                : item.badgeTone === "rose" && (item.badge ?? 0) > 0
+                : item.badgeTone === "rose" && Number(item.badge ?? 0) > 0
                   ? "bg-[var(--rose-text)]"
                   : null;
 
@@ -326,105 +358,268 @@ function SidebarContent({
         </ul>
 
         {/* Teams Section */}
-        {collapsed ? (
-          <div className="my-3 border-t border-[var(--border-hairline)]" />
-        ) : (
-          <div className="mb-1.5 mt-6 px-2.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--text-muted)]">
-            Teams
-          </div>
-        )}
-        <ul className="space-y-0.5">
-          <li>
-            <button
-              type="button"
-              onClick={() => {
-                onSelectTeam("All");
-                if (activeNav === "guide") onSelectNav("all");
-                onCloseMobile();
-              }}
-              title={collapsed ? `All teams (${counts.all})` : undefined}
-              aria-label={collapsed ? `All teams (${counts.all})` : undefined}
-              className={`flex h-8 items-center rounded-lg text-xs font-medium transition-colors ${
-                collapsed
-                  ? "mx-auto w-9 justify-center px-0"
-                  : "w-full justify-between px-2.5"
-              } ${
-                selectedTeam === "All" && activeNav !== "guide"
-                  ? "bg-[var(--bg-subtle)] text-[var(--text-primary)] ring-1 ring-inset ring-[var(--border-hairline)]"
-                  : "text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
-              }`}
-            >
-              {collapsed ? (
-                <span
-                  className="h-2.5 w-2.5 rounded-full border-2 border-[var(--text-muted)]"
-                  aria-hidden="true"
-                />
-              ) : (
-                <>
-                  <span>All teams</span>
-                  <span className="text-[11px] tabular-nums text-[var(--text-muted)]">
-                    {counts.all}
-                  </span>
-                </>
-              )}
-            </button>
-          </li>
-          {TEAMS.map((team) => {
-            const active = selectedTeam === team && activeNav !== "guide";
-            const count = teamCounts[team] ?? 0;
-            return (
-              <li key={team}>
+        {canSeeAllTeams ? (
+          <>
+            {collapsed ? (
+              <div className="my-3 border-t border-[var(--border-hairline)]" />
+            ) : (
+              <div className="mb-1.5 mt-6 px-2.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--text-muted)]">
+                Teams
+              </div>
+            )}
+            <ul className="space-y-0.5">
+              <li>
                 <button
                   type="button"
                   onClick={() => {
-                    onSelectTeam(team);
-                    if (activeNav === "guide") onSelectNav("all");
+                    onSelectTeam("All");
+                    if (activeNav === "guide" || activeNav === "assistant") {
+                      onSelectNav("all");
+                    }
                     onCloseMobile();
                   }}
-                  title={collapsed ? `${team} (${count})` : undefined}
-                  aria-label={collapsed ? `${team} (${count})` : undefined}
+                  title={collapsed ? `All teams (${counts.all})` : undefined}
+                  aria-label={collapsed ? `All teams (${counts.all})` : undefined}
                   className={`flex h-8 items-center rounded-lg text-xs font-medium transition-colors ${
                     collapsed
                       ? "mx-auto w-9 justify-center px-0"
                       : "w-full justify-between px-2.5"
                   } ${
-                    active
-                      ? "bg-[var(--accent-soft)] text-[var(--accent-text)] ring-1 ring-inset ring-[var(--accent-border)]"
+                    selectedTeam === "All" &&
+                    activeNav !== "guide" &&
+                    activeNav !== "assistant"
+                      ? "bg-[var(--bg-subtle)] text-[var(--text-primary)] ring-1 ring-inset ring-[var(--border-hairline)]"
                       : "text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
                   }`}
                 >
                   {collapsed ? (
                     <span
-                      className="h-2.5 w-2.5 rounded-full"
-                      style={{ backgroundColor: TEAM_DOT_COLORS[team] }}
+                      className="h-2.5 w-2.5 rounded-full border-2 border-[var(--text-muted)]"
                       aria-hidden="true"
                     />
                   ) : (
                     <>
-                      <span className="flex items-center gap-2">
-                        <span
-                          className="h-2 w-2 rounded-full"
-                          style={{ backgroundColor: TEAM_DOT_COLORS[team] }}
-                          aria-hidden="true"
-                        />
-                        <span>{team}</span>
-                      </span>
-                      <span
-                        className={`text-[11px] tabular-nums ${
-                          active
-                            ? "text-[var(--accent-text)]"
-                            : "text-[var(--text-muted)]"
-                        }`}
-                      >
-                        {count}
+                      <span>All teams</span>
+                      <span className="text-[11px] tabular-nums text-[var(--text-muted)]">
+                        {counts.all}
                       </span>
                     </>
                   )}
                 </button>
               </li>
-            );
-          })}
-        </ul>
+              {TEAMS.map((team) => {
+                const active =
+                  selectedTeam === team &&
+                  activeNav !== "guide" &&
+                  activeNav !== "assistant";
+                const count = teamCounts[team] ?? 0;
+                return (
+                  <li key={team}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSelectTeam(team);
+                        if (activeNav === "guide" || activeNav === "assistant") {
+                          onSelectNav("all");
+                        }
+                        onCloseMobile();
+                      }}
+                      title={collapsed ? `${team} (${count})` : undefined}
+                      aria-label={collapsed ? `${team} (${count})` : undefined}
+                      className={`flex h-8 items-center rounded-lg text-xs font-medium transition-colors ${
+                        collapsed
+                          ? "mx-auto w-9 justify-center px-0"
+                          : "w-full justify-between px-2.5"
+                      } ${
+                        active
+                          ? "bg-[var(--accent-soft)] text-[var(--accent-text)] ring-1 ring-inset ring-[var(--accent-border)]"
+                          : "text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      {collapsed ? (
+                        <span
+                          className="h-2.5 w-2.5 rounded-full"
+                          style={{ backgroundColor: TEAM_DOT_COLORS[team] }}
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <>
+                          <span className="flex items-center gap-2">
+                            <span
+                              className="h-2 w-2 rounded-full"
+                              style={{ backgroundColor: TEAM_DOT_COLORS[team] }}
+                              aria-hidden="true"
+                            />
+                            <span>{team}</span>
+                          </span>
+                          <span
+                            className={`text-[11px] tabular-nums ${
+                              active
+                                ? "text-[var(--accent-text)]"
+                                : "text-[var(--text-muted)]"
+                            }`}
+                          >
+                            {count}
+                          </span>
+                        </>
+                      )}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </>
+        ) : (
+          <div className="mt-5 border-t border-[var(--border-hairline)] pt-4">
+            {!collapsed && (
+              <div className="mb-1.5 px-2.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--text-muted)]">
+                Team scope
+              </div>
+            )}
+            <div
+              title={
+                collapsed
+                  ? `${activePersona.team} only (${counts.all}) — Only requests for your team are visible`
+                  : "Only requests for your team are visible"
+              }
+              className={`flex h-8 items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-primary)] ${
+                collapsed
+                  ? "mx-auto w-9 justify-center px-0"
+                  : "w-full justify-between px-2.5"
+              }`}
+            >
+              {collapsed ? (
+                <span
+                  className="h-2.5 w-2.5 rounded-full"
+                  style={{
+                    backgroundColor:
+                      TEAM_DOT_COLORS[activePersona.team as TeamName] ??
+                      "#64748b",
+                  }}
+                  aria-hidden="true"
+                />
+              ) : (
+                <>
+                  <span className="flex min-w-0 items-center gap-2">
+                    <span
+                      className="h-2 w-2 shrink-0 rounded-full"
+                      style={{
+                        backgroundColor:
+                          TEAM_DOT_COLORS[activePersona.team as TeamName] ??
+                          "#64748b",
+                      }}
+                      aria-hidden="true"
+                    />
+                    <span className="truncate">{activePersona.team}</span>
+                    <Lock
+                      className="h-3 w-3 shrink-0 text-[var(--text-muted)]"
+                      aria-hidden="true"
+                    />
+                  </span>
+                  <span className="text-[11px] tabular-nums text-[var(--text-muted)]">
+                    {counts.all}
+                  </span>
+                </>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Product Team Google Sheets Sync Controls */}
+        {activePersona.role === "product" &&
+          onPushToSheet &&
+          onPullFromSheet && (
+            <div className="mt-5 border-t border-[var(--border-hairline)] pt-4">
+              {!collapsed && (
+                <div className="mb-1.5 flex items-center justify-between px-2.5">
+                  <span className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--text-muted)]">
+                    Google Sheets
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-[10px] font-medium text-[var(--text-muted)]">
+                    <span
+                      className="h-1.5 w-1.5 rounded-full"
+                      style={{
+                        backgroundColor: sheetsConfigured
+                          ? "var(--committed-text)"
+                          : "var(--amber-text)",
+                      }}
+                    />
+                    {sheetsConfigured ? "Synced" : "Setup"}
+                  </span>
+                </div>
+              )}
+              <div className="space-y-1">
+                <button
+                  type="button"
+                  disabled={Boolean(sheetsSyncing)}
+                  onClick={() => {
+                    onPushToSheet();
+                    onCloseMobile();
+                  }}
+                  title={collapsed ? "Push all to Sheet" : undefined}
+                  aria-label="Push all to Sheet"
+                  className={`flex h-8 items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] disabled:opacity-60 ${
+                    collapsed
+                      ? "mx-auto w-9 justify-center px-0"
+                      : "w-full gap-2 px-2.5"
+                  }`}
+                >
+                  {sheetsSyncing === "push" ? (
+                    <Loader2
+                      className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--accent)]"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <UploadCloud
+                      className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]"
+                      aria-hidden="true"
+                    />
+                  )}
+                  {!collapsed && (
+                    <span className="truncate">
+                      {sheetsSyncing === "push"
+                        ? "Pushing..."
+                        : "Push all to Sheet"}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  disabled={Boolean(sheetsSyncing)}
+                  onClick={() => {
+                    onPullFromSheet();
+                    onCloseMobile();
+                  }}
+                  title={collapsed ? "Pull from Sheet" : undefined}
+                  aria-label="Pull from Sheet"
+                  className={`flex h-8 items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] disabled:opacity-60 ${
+                    collapsed
+                      ? "mx-auto w-9 justify-center px-0"
+                      : "w-full gap-2 px-2.5"
+                  }`}
+                >
+                  {sheetsSyncing === "pull" ? (
+                    <Loader2
+                      className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--accent)]"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <DownloadCloud
+                      className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]"
+                      aria-hidden="true"
+                    />
+                  )}
+                  {!collapsed && (
+                    <span className="truncate">
+                      {sheetsSyncing === "pull"
+                        ? "Pulling..."
+                        : "Pull from Sheet"}
+                    </span>
+                  )}
+                </button>
+              </div>
+            </div>
+          )}
       </nav>
 
       {/* Bottom Persona Switcher */}

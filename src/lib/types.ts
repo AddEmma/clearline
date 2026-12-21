@@ -11,6 +11,28 @@ export const REQUEST_STATUSES = [
 
 export type RequestStatus = (typeof REQUEST_STATUSES)[number];
 
+export const DEV_STAGES = [
+  "none",
+  "user_engagement",
+  "in_development",
+  "testing",
+  "live",
+] as const;
+
+export type DevStage = (typeof DEV_STAGES)[number];
+
+export const REQUESTER_STAGES = [
+  "Queued",
+  "Submitted",
+  "User Engagement",
+  "In Development",
+  "Testing",
+  "Live / Production",
+] as const;
+
+export type RequesterStage = (typeof REQUESTER_STAGES)[number];
+export type RequesterDisplayStatus = RequesterStage | "Declined" | "Withdrawn";
+
 export const OPEN_STATUSES: readonly RequestStatus[] = [
   "Submitted",
   "Under review",
@@ -83,7 +105,7 @@ export const DEMO_PERSONAS: readonly Persona[] = [
     roleLabel: "Ops Requester",
     team: "Ops",
     description:
-      "Submit requests, track progress, and withdraw your own open requests.",
+      "Submit and track Ops requests, and withdraw your own open requests.",
   },
   {
     id: "logistics-michael",
@@ -91,7 +113,15 @@ export const DEMO_PERSONAS: readonly Persona[] = [
     role: "requester",
     roleLabel: "Logistics Requester",
     team: "Logistics",
-    description: "View and manage Logistics requests you submitted.",
+    description: "Submit, view, and manage Logistics team requests only.",
+  },
+  {
+    id: "finance-senyo",
+    name: "Senyo Dordzi",
+    role: "requester",
+    roleLabel: "Finance Requester",
+    team: "Finance",
+    description: "Submit and track Finance team requests only.",
   },
   {
     id: "product-sarah",
@@ -100,7 +130,7 @@ export const DEMO_PERSONAS: readonly Persona[] = [
     roleLabel: "Product Team",
     team: "Product",
     description:
-      "Triage requests, update status/estimates/next review dates, and log decisions.",
+      "Full cross-team backlog visibility. Triage requests, update status/timing, and log decisions.",
   },
   {
     id: "stakeholder-david",
@@ -109,7 +139,7 @@ export const DEMO_PERSONAS: readonly Persona[] = [
     roleLabel: "Stakeholder / Lead",
     team: "Ops",
     description:
-      "Read-only view of what is planned vs. backlog or under review.",
+      "Read-only view of Ops requests — planned vs. backlog or under review.",
   },
 ];
 
@@ -128,6 +158,18 @@ export interface RequestUpdateRecord {
   changes: FieldChange[];
   reason: string;
   createdAt: string;
+}
+
+export interface DiscoveryDetails {
+  intended_users?: string;
+  current_workaround?: string;
+  business_impact?: string;
+  desired_outcome?: string;
+  urgency?: string;
+  target_date?: string;
+  platform?: string;
+  constraints?: string;
+  open_questions?: string;
 }
 
 export interface RequestRecord {
@@ -152,6 +194,12 @@ export interface RequestRecord {
   latestUpdateAt: string;
   submittedAt: string;
   updatedAt: string;
+  conversationId: string | null;
+  submissionToken: string | null;
+  discoveryDetails: DiscoveryDetails | null;
+  devStage: DevStage;
+  releasedAt: string | null;
+  releaseNote: string | null;
   needsUpdate: boolean;
   needsUpdateReason: string | null;
   updates: RequestUpdateRecord[];

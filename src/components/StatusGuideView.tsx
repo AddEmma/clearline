@@ -7,9 +7,13 @@ import {
   HelpCircle,
   ShieldCheck,
 } from "lucide-react";
-import { STATUS_META } from "@/lib/rules";
-import { CLOSED_STATUSES, OPEN_STATUSES } from "@/lib/types";
-import { StatusPill } from "./StatusBadges";
+import { REQUESTER_STAGE_META, STATUS_META } from "@/lib/rules";
+import {
+  CLOSED_STATUSES,
+  OPEN_STATUSES,
+  REQUESTER_STAGES,
+} from "@/lib/types";
+import { RequesterStageIcon, StatusPill } from "./StatusBadges";
 
 export function StatusGuideView() {
   return (
@@ -37,6 +41,16 @@ export function StatusGuideView() {
           chasing the Product Team. Every open request either carries an honest
           timing label or explicitly states when it will next be reviewed.
         </p>
+
+        <div className="mt-3 flex items-start gap-2 rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3.5 py-2.5 text-xs leading-[18px] text-[var(--accent-text)]">
+          <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>
+            <strong>Team visibility:</strong> Requesters and Team Leads only see
+            requests belonging to their own team (e.g., Finance sees only
+            Finance; Ops sees only Ops). The Product Team retains visibility
+            across all teams to manage prioritization and backlog health.
+          </span>
+        </div>
 
         {/* 3 Questions */}
         <div className="mt-5 grid grid-cols-1 gap-3 md:grid-cols-3">
@@ -199,6 +213,84 @@ export function StatusGuideView() {
 
       {/* Status Definitions */}
       <section aria-label="Status definitions" className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        {/* Business Team 6-Stage View */}
+        <div
+          className="overflow-hidden rounded-xl border lg:col-span-2"
+          style={{
+            backgroundColor: "var(--bg-surface)",
+            borderColor: "var(--border-hairline)",
+            boxShadow: "var(--shadow-card)",
+          }}
+        >
+          <div
+            className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3"
+            style={{
+              backgroundColor: "var(--bg-subtle)",
+              borderColor: "var(--border-hairline)",
+            }}
+          >
+            <h3
+              className="font-display text-xs font-semibold uppercase tracking-[0.06em]"
+              style={{ color: "var(--text-primary)" }}
+            >
+              Business Team View — 6 Plain-English Stages
+            </h3>
+            <span
+              className="text-[11px]"
+              style={{ color: "var(--text-muted)" }}
+            >
+              Derived automatically from Product Team &amp; Developer progress
+            </span>
+          </div>
+          <div className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 lg:grid-cols-3">
+            {REQUESTER_STAGES.map((stage) => (
+              <div
+                key={stage}
+                className="rounded-lg border p-3"
+                style={{
+                  backgroundColor:
+                    stage === "Live / Production"
+                      ? "var(--committed-bg)"
+                      : "var(--bg-subtle)",
+                  borderColor:
+                    stage === "Live / Production"
+                      ? "var(--committed-border)"
+                      : "var(--border-hairline)",
+                }}
+              >
+                <div className="flex items-center gap-2">
+                  <RequesterStageIcon
+                    stage={stage}
+                    color={
+                      stage === "Live / Production"
+                        ? "var(--committed-text)"
+                        : REQUESTER_STAGE_META[stage].dotColor
+                    }
+                    className="h-3.5 w-3.5 shrink-0"
+                  />
+                  <span
+                    className="text-xs font-semibold"
+                    style={{
+                      color:
+                        stage === "Live / Production"
+                          ? "var(--committed-text)"
+                          : "var(--text-primary)",
+                    }}
+                  >
+                    {stage}
+                  </span>
+                </div>
+                <p
+                  className="mt-1 text-xs leading-[17px]"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  {REQUESTER_STAGE_META[stage].description}
+                </p>
+              </div>
+            ))}
+          </div>
+        </div>
+
         <div
           className="overflow-hidden rounded-xl border"
           style={{
@@ -223,7 +315,7 @@ export function StatusGuideView() {
               className="font-display text-xs font-semibold uppercase tracking-[0.06em]"
               style={{ color: "var(--text-primary)" }}
             >
-              Active Lifecycle (5)
+              Product Team Lifecycle (5 Active)
             </h3>
           </div>
           <div

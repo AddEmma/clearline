@@ -1,12 +1,30 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, Edit3, SearchX } from "lucide-react";
-import { formatShortDate } from "@/lib/rules";
-import type { Persona, RequestRecord, RequestStatus } from "@/lib/types";
+import {
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Edit3,
+  Rocket,
+  SearchX,
+} from "lucide-react";
+import {
+  REQUESTER_STAGE_META,
+  formatShortDate,
+  getRequesterStage,
+} from "@/lib/rules";
+import type {
+  Persona,
+  RequestRecord,
+  RequestStatus,
+  RequesterStage,
+} from "@/lib/types";
 import {
   AvatarInitials,
   ComplianceBadge,
+  DevStageBadge,
+  StatusPill,
   TeamTag,
   TimingBadge,
   UpdateNeededBadge,
@@ -21,13 +39,20 @@ interface RequestBoardViewProps {
   onClearFilters: () => void;
 }
 
-const COLUMNS: Array<{
+const PRODUCT_COLUMNS: Array<{
   id: string;
   label: string;
   subtitle: string;
   dotColor: string;
   statuses: RequestStatus[];
 }> = [
+  {
+    id: "backlog",
+    label: "Backlog",
+    subtitle: "Valid — no commitment",
+    dotColor: "#64748b",
+    statuses: ["Backlog"],
+  },
   {
     id: "submitted",
     label: "Submitted",
@@ -41,13 +66,6 @@ const COLUMNS: Array<{
     subtitle: "Being assessed or clarified",
     dotColor: "#f59e0b",
     statuses: ["Under review"],
-  },
-  {
-    id: "backlog",
-    label: "Backlog",
-    subtitle: "Valid — no commitment",
-    dotColor: "#64748b",
-    statuses: ["Backlog"],
   },
   {
     id: "planned",
@@ -72,6 +90,24 @@ const COLUMNS: Array<{
   },
 ];
 
+// Exact requested 6-column order for Business Teams
+const BUSINESS_COLUMN_STAGES: RequesterStage[] = [
+  "Queued",
+  "Submitted",
+  "User Engagement",
+  "In Development",
+  "Testing",
+  "Live / Production",
+];
+
+const BUSINESS_COLUMNS = BUSINESS_COLUMN_STAGES.map((stage) => ({
+  id: `biz-${stage.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
+  label: stage,
+  subtitle: REQUESTER_STAGE_META[stage].subtitle,
+  dotColor: REQUESTER_STAGE_META[stage].dotColor,
+  stage,
+}));
+
 const DEFAULT_COLUMN_LIMIT = 10;
 
 export function RequestBoardView({
@@ -84,6 +120,7 @@ export function RequestBoardView({
 }: RequestBoardViewProps) {
   const isProduct = activePersona.role === "product";
   const [columnLimits, setColumnLimits] = useState<Record<string, number>>({});
+  const [closedStripOpen, setClosedStripOpen] = useState(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
@@ -298,8 +335,18 @@ export function RequestBoardView({
         }`}
       >
         <div className="grid min-w-[1440px] grid-cols-6 gap-3.5">
-        {COLUMNS.map((col) => {
-          const items = requests.filter((r) => col.statuses.includes(r.status));
+        {(isProduct ? PRODUCT_COLUMNS : BUSINESS_COLUMNS).map((col) => {
+          const items = isProduct
+            ? requests.filter((r) =>
+                (col as (typeof PRODUCT_COLUMNS)[number]).statuses.includes(
+                  r.status
+                )
+              )
+            : requests.filter(
+                (r) =>
+                  getRequesterStage(r) ===
+                  (col as (typeof BUSINESS_COLUMNS)[number]).stage
+              );
           const limit = columnLimits[col.id] ?? DEFAULT_COLUMN_LIMIT;
           const visibleItems = items.slice(0, limit);
           const remaining = items.length - visibleItems.length;
@@ -410,6 +457,30 @@ export function RequestBoardView({
                         </h4>
 
                         <div className="mt-2.5 flex min-h-0 flex-1 flex-col gap-1.5 overflow-hidden">
+                          {isProduct && req.devStage !== "none" && (
+                            <DevStageBadge
+                              devStage={req.devStage}
+                              releasedAt={req.releasedAt}
+                            />
+                          )}
+                          {!isProduct &&
+                            getRequesterStage(req) === "Live / Production" && (
+                              <span
+                                className="inline-flex w-fit items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-semibold"
+                                style={{
+                                  backgroundColor: "var(--committed-bg)",
+                                  borderColor: "var(--committed-border)",
+                                  color: "var(--committed-text)",
+                                }}
+                              >
+                                <Rocket className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                                <span>
+                                  {req.releasedAt
+                                    ? `Live · ${formatShortDate(req.releasedAt)}`
+                                    : "Live in Production"}
+                                </span>
+                              </span>
+                            )}
                           <TimingBadge
                             status={req.status}
                             timingType={req.timingType}
@@ -468,6 +539,66 @@ export function RequestBoardView({
         })}
         </div>
       </div>
+
+      {/* Collapsible Declined / Withdrawn strip for Business Teams (keeps Board strictly 6 columns) */}
+      {!isProduct && (() => {
+        const closedNonLive = requests.filter(
+          (r) => r.status === "Declined" || r.status === "Withdrawn"
+        );
+        if (closedNonLive.length === 0) return null;
+
+        return (
+          <div className="mt-4 overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
+            <button
+              type="button"
+              aria-expanded={closedStripOpen}
+              onClick={() => setClosedStripOpen((v) => !v)}
+              className="flex w-full items-center justify-between gap-2 px-4 py-2.5 text-left transition-colors hover:bg-[var(--bg-subtle)]"
+            >
+              <span className="flex items-center gap-2 text-xs font-medium text-[var(--text-secondary)]">
+                {closedStripOpen ? (
+                  <ChevronDown className="h-4 w-4 text-[var(--text-muted)]" aria-hidden="true" />
+                ) : (
+                  <ChevronRight className="h-4 w-4 text-[var(--text-muted)]" aria-hidden="true" />
+                )}
+                <span>Declined / Withdrawn</span>
+                <span className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2 py-0.5 text-[10px] font-semibold tabular-nums text-[var(--text-muted)]">
+                  {closedNonLive.length}
+                </span>
+              </span>
+              <span className="text-[11px] text-[var(--text-muted)]">
+                Retained for history — click to {closedStripOpen ? "hide" : "view"}
+              </span>
+            </button>
+
+            {closedStripOpen && (
+              <div className="grid grid-cols-1 gap-2.5 border-t border-[var(--border-hairline)] bg-[var(--bg-subtle)]/50 p-3 sm:grid-cols-2 lg:grid-cols-3">
+                {closedNonLive.map((req) => (
+                  <button
+                    key={req.id}
+                    type="button"
+                    onClick={() => onSelectRequest(req, false)}
+                    className="flex flex-col gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3 text-left transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-row-hover)]"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-[11px] font-semibold text-[var(--text-muted)]">
+                        {req.id}
+                      </span>
+                      <StatusPill status={req.status} size="xs" />
+                    </div>
+                    <div className="line-clamp-2 text-xs font-medium text-[var(--text-primary)]">
+                      {req.title}
+                    </div>
+                    <div className="text-[11px] text-[var(--text-muted)]">
+                      {formatShortDate(req.latestUpdateAt)}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })()}
     </div>
   );
 }

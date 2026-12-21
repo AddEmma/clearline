@@ -2,13 +2,22 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getDb } from "@/lib/db";
 import { getRequestById } from "@/lib/queries";
-import { canUseCommittedTiming, getTodayIso } from "@/lib/rules";
+import {
+  DEV_STAGE_LABELS,
+  canUseCommittedTiming,
+  getTodayIso,
+  isRequestVisibleToPersona,
+} from "@/lib/rules";
+import { mirrorMutationToSheets } from "@/lib/sheetsSync";
 import {
   COMPLIANCE_STATUSES,
+  DEV_STAGES,
   REQUEST_STATUSES,
   TIMING_TYPES,
   type ComplianceStatus,
+  type DevStage,
   type FieldChange,
+  type PersonaRole,
   type RequestRecord,
   type TimingType,
 } from "@/lib/types";
@@ -39,6 +48,14 @@ const updateRequestSchema = z.object({
     .optional(),
   complianceStatus: z.enum(COMPLIANCE_STATUSES),
   complianceNote: z.string().trim().max(600).nullable().optional(),
+  devStage: z.enum(DEV_STAGES).optional(),
+  releasedAt: z
+    .string()
+    .trim()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "Date must use YYYY-MM-DD format.")
+    .nullable()
+    .optional(),
+  releaseNote: z.string().trim().max(600).nullable().optional(),
   reason: z
     .string()
     .trim()
@@ -85,6 +102,9 @@ function buildChanges(
     nextReviewLabel: string | null;
     complianceStatus: ComplianceStatus;
     complianceNote: string | null;
+    devStage: DevStage;
+    releasedAt: string | null;
+    releaseNote: string | null;
   }
 ): { changes: FieldChange[]; hasMaterialChange: boolean } {
   const changes: FieldChange[] = [];
@@ -148,11 +168,33 @@ function buildChanges(
     });
   }
 
+  if (existing.devStage !== next.devStage) {
+    changes.push({
+      field: "Dev stage",
+      from: DEV_STAGE_LABELS[existing.devStage] ?? existing.devStage,
+      to: DEV_STAGE_LABELS[next.devStage] ?? next.devStage,
+    });
+    hasMaterialChange = true;
+  }
+
+  if (
+    next.devStage === "live" &&
+    (existing.releaseNote || "") !== (next.releaseNote || "") &&
+    next.releaseNote
+  ) {
+    changes.push({
+      field: "Production release",
+      from: existing.releasedAt || "—",
+      to: next.releasedAt ? `Live (${next.releasedAt})` : "Live",
+    });
+    hasMaterialChange = true;
+  }
+
   return { changes, hasMaterialChange };
 }
 
 export async function GET(
-  _request: Request,
+  request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
   try {
@@ -164,6 +206,29 @@ export async function GET(
         { status: 404 }
       );
     }
+
+    const url = new URL(request.url);
+    const roleParam = url.searchParams.get("role")?.trim() as
+      | PersonaRole
+      | undefined;
+    const teamParam = url.searchParams.get("team")?.trim() || "";
+    const requesterIdParam = url.searchParams.get("requesterId")?.trim() || "";
+
+    if (
+      roleParam &&
+      roleParam !== "product" &&
+      !isRequestVisibleToPersona(record, {
+        id: requesterIdParam,
+        role: roleParam,
+        team: teamParam,
+      })
+    ) {
+      return NextResponse.json(
+        { error: "You can only view requests belonging to your team." },
+        { status: 403 }
+      );
+    }
+
     return NextResponse.json(record);
   } catch (err) {
     console.error("GET /api/requests/[id] failed:", err);
@@ -197,6 +262,10 @@ export async function PATCH(
         body?.nextReviewDate === "" ? null : body?.nextReviewDate ?? null,
       complianceNote:
         body?.complianceNote === "" ? null : body?.complianceNote ?? null,
+      releasedAt:
+        body?.releasedAt === "" ? null : body?.releasedAt ?? null,
+      releaseNote:
+        body?.releaseNote === "" ? null : body?.releaseNote ?? null,
     };
 
     const parsed = updateRequestSchema.safeParse(normalizedBody);
@@ -231,6 +300,46 @@ export async function PATCH(
       );
     }
 
+    const today = getTodayIso();
+
+    // Auto-sync PRD lifecycle status and Developer / Release Stage
+    let nextStatus = input.status;
+    let nextDevStage: DevStage = input.devStage ?? existing.devStage;
+    let nextReleasedAt: string | null =
+      input.releasedAt !== undefined ? input.releasedAt : existing.releasedAt;
+    let nextReleaseNote: string | null =
+      input.releaseNote !== undefined ? input.releaseNote : existing.releaseNote;
+
+    if (
+      nextDevStage === "live" &&
+      nextStatus !== "Declined" &&
+      nextStatus !== "Withdrawn"
+    ) {
+      nextStatus = "Done";
+    }
+
+    if (nextStatus === "Done") {
+      nextDevStage = "live";
+      nextReleasedAt = nextReleasedAt || today;
+    } else if (nextStatus === "Declined" || nextStatus === "Withdrawn") {
+      nextDevStage = "none";
+      nextReleasedAt = null;
+      nextReleaseNote = null;
+    } else {
+      nextReleasedAt = null;
+      nextReleaseNote = null;
+      if (
+        (nextDevStage === "in_development" || nextDevStage === "testing") &&
+        nextStatus !== "In progress"
+      ) {
+        nextStatus = "In progress";
+      } else if (nextDevStage === "none" && nextStatus === "In progress") {
+        nextDevStage = "in_development";
+      } else if (nextDevStage === "none" && nextStatus === "Under review") {
+        nextDevStage = "user_engagement";
+      }
+    }
+
     // Enforce honest-timing constraints (PRD §5.2 & §5.3)
     let timingType: TimingType = input.timingType;
     let timingLabel: string | null = input.timingLabel ?? null;
@@ -238,20 +347,20 @@ export async function PATCH(
     let nextReviewLabel: string | null = input.nextReviewLabel ?? null;
     let nextReviewDate: string | null = input.nextReviewDate ?? null;
 
-    if (input.status === "Done") {
+    if (nextStatus === "Done") {
       timingType = "delivered";
       timingLabel = "Delivered";
       timingEndDate = null;
       nextReviewLabel = null;
       nextReviewDate = null;
-    } else if (input.status === "Declined" || input.status === "Withdrawn") {
+    } else if (nextStatus === "Declined" || nextStatus === "Withdrawn") {
       timingType = "not_estimated";
       timingLabel = null;
       timingEndDate = null;
       nextReviewLabel = null;
       nextReviewDate = null;
     } else {
-      if (timingType === "committed" && !canUseCommittedTiming(input.status)) {
+      if (timingType === "committed" && !canUseCommittedTiming(nextStatus)) {
         return NextResponse.json(
           {
             error:
@@ -296,7 +405,7 @@ export async function PATCH(
         : input.complianceNote?.trim() || null;
 
     const { changes, hasMaterialChange } = buildChanges(existing, {
-      status: input.status,
+      status: nextStatus,
       priority: input.priority,
       roadmapLink,
       timingType,
@@ -304,13 +413,15 @@ export async function PATCH(
       nextReviewLabel,
       complianceStatus: input.complianceStatus,
       complianceNote,
+      devStage: nextDevStage,
+      releasedAt: nextReleasedAt,
+      releaseNote: nextReleaseNote,
     });
 
-    const today = getTodayIso();
     const actionType =
-      input.status === "Declined" && existing.status !== "Declined"
+      nextStatus === "Declined" && existing.status !== "Declined"
         ? "declined"
-        : input.status === "Withdrawn" && existing.status !== "Withdrawn"
+        : nextStatus === "Withdrawn" && existing.status !== "Withdrawn"
           ? "withdrawn"
           : "updated";
 
@@ -328,12 +439,15 @@ export async function PATCH(
           next_review_date = ?,
           compliance_status = ?,
           compliance_note = ?,
+          dev_stage = ?,
+          released_at = ?,
+          release_note = ?,
           latest_update_summary = ?,
           latest_update_at = ?,
           updated_at = ?
         WHERE id = ?`
       ).run(
-        input.status,
+        nextStatus,
         input.priority,
         roadmapLink,
         timingType,
@@ -343,6 +457,9 @@ export async function PATCH(
         nextReviewDate,
         input.complianceStatus,
         complianceNote,
+        nextDevStage,
+        nextReleasedAt,
+        nextReleaseNote,
         input.reason,
         today,
         today,
@@ -368,25 +485,29 @@ export async function PATCH(
       );
 
       if (hasMaterialChange) {
-        const titleSummary =
-          existing.status !== input.status
-            ? `${id} moved to ${input.status}`
-            : timingType !== existing.timingType ||
-                timingLabel !== existing.timingLabel
-              ? `${id} timing updated`
-              : `${id} updated`;
+        const wentLive =
+          nextStatus === "Done" && existing.status !== "Done";
+        const titleSummary = wentLive
+          ? `${id} is now Live in Production!`
+          : existing.devStage !== nextDevStage
+            ? `${id} moved to ${DEV_STAGE_LABELS[nextDevStage]}`
+            : existing.status !== nextStatus
+              ? `${id} moved to ${nextStatus}`
+              : timingType !== existing.timingType ||
+                  timingLabel !== existing.timingLabel
+                ? `${id} timing updated`
+                : `${id} updated`;
+
+        const messageBody =
+          wentLive && nextReleaseNote
+            ? `${input.actorName}: ${nextReleaseNote}`
+            : `${input.actorName}: ${input.reason}`;
 
         db.prepare(
           `INSERT INTO notifications (
             request_id, recipient_id, title, message, is_read, created_at
           ) VALUES (?, ?, ?, ?, 0, ?)`
-        ).run(
-          id,
-          existing.requesterId,
-          titleSummary,
-          `${input.actorName}: ${input.reason}`,
-          today
-        );
+        ).run(id, existing.requesterId, titleSummary, messageBody, today);
       }
 
       db.exec("COMMIT;");
@@ -396,6 +517,53 @@ export async function PATCH(
     }
 
     const updated = getRequestById(id, db);
+    if (updated) {
+      let notificationsToMirror: Array<{
+        id: number;
+        requestId: string;
+        recipientId: string;
+        title: string;
+        message: string;
+        isRead: boolean;
+        createdAt: string;
+      }> = [];
+      if (hasMaterialChange) {
+        const latestNote = db
+          .prepare(
+            "SELECT * FROM notifications WHERE request_id = ? ORDER BY id DESC LIMIT 1"
+          )
+          .get(id) as
+          | {
+              id: number;
+              request_id: string;
+              recipient_id: string;
+              title: string;
+              message: string;
+              is_read: number;
+              created_at: string;
+            }
+          | undefined;
+        if (latestNote) {
+          notificationsToMirror = [
+            {
+              id: latestNote.id,
+              requestId: latestNote.request_id,
+              recipientId: latestNote.recipient_id,
+              title: latestNote.title,
+              message: latestNote.message,
+              isRead: latestNote.is_read === 1,
+              createdAt: latestNote.created_at,
+            },
+          ];
+        }
+      }
+      void mirrorMutationToSheets({
+        action: "update",
+        request: updated,
+        updates: updated.updates.slice(0, 1),
+        notifications: notificationsToMirror,
+      });
+    }
     return NextResponse.json(updated);
   } catch (err) {
     console.error("PATCH /api/requests/[id] failed:", err);

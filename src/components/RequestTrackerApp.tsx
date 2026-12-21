@@ -9,9 +9,17 @@ import {
   Search,
   X,
 } from "lucide-react";
-import { isOpenStatus, sortRequests } from "@/lib/rules";
+import {
+  canViewAllTeams,
+  computeRequestCounts,
+  getRequesterStage,
+  isOpenStatus,
+  isRequestVisibleToPersona,
+  sortRequests,
+} from "@/lib/rules";
 import {
   DEMO_PERSONAS,
+  REQUESTER_STAGES,
   REQUEST_STATUSES,
   TEAMS,
   type NotificationRecord,
@@ -19,8 +27,10 @@ import {
   type RequestCounts,
   type RequestRecord,
   type RequestStatus,
+  type RequesterDisplayStatus,
   type TeamName,
 } from "@/lib/types";
+import { FeatureChatAssistant } from "./FeatureChatAssistant";
 import { KpiCards } from "./KpiCards";
 import { RequestBoardView } from "./RequestBoardView";
 import { RequestDetailDrawer } from "./RequestDetailDrawer";
@@ -34,7 +44,12 @@ import { WorkspaceHeader } from "./WorkspaceHeader";
 
 type ViewMode = "list" | "board" | "timeline";
 type SortOption = "active" | "updated" | "newest" | "id";
-type StatusFilter = "All" | "Open" | "Unscheduled" | RequestStatus;
+type StatusFilter =
+  | "All"
+  | "Open"
+  | "Unscheduled"
+  | RequestStatus
+  | RequesterDisplayStatus;
 
 interface RequestTrackerAppProps {
   initialRequests: RequestRecord[];
@@ -65,6 +80,11 @@ const SECTION_HEADINGS: Record<
     title: "Compliance Queue",
     subtitle:
       "Requests flagged for data-handling or compliance screening, including blocked items.",
+  },
+  assistant: {
+    title: "AI Discovery Assistant",
+    subtitle:
+      "Frame a complete request through a guided 8-area conversation before submitting.",
   },
   guide: {
     title: "Status & Timing Guide",
@@ -107,7 +127,13 @@ export function RequestTrackerApp({
   const [notifications, setNotifications] = useState<NotificationRecord[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
+  const [sheetsConfigured, setSheetsConfigured] = useState(false);
+  const [sheetsSyncing, setSheetsSyncing] = useState<"push" | "pull" | null>(
+    null
+  );
   const [hydrated, setHydrated] = useState(false);
+  const [loadedScopeKey, setLoadedScopeKey] = useState<string | null>(null);
+  const requestFetchSeqRef = useRef(0);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -162,6 +188,7 @@ export function RequestTrackerApp({
       "mine",
       "attention",
       "compliance",
+      "assistant",
       "guide",
     ];
     const navParam = params.get("nav") as NavSection | null;
@@ -175,6 +202,7 @@ export function RequestTrackerApp({
       "Open",
       "Unscheduled",
       ...REQUEST_STATUSES,
+      ...REQUESTER_STAGES,
     ];
     if (statusParam && validStatuses.includes(statusParam)) {
       setStatusFilter(statusParam);
@@ -332,14 +360,29 @@ export function RequestTrackerApp({
     });
   }, []);
 
-  const refreshRequests = useCallback(async () => {
-    const res = await fetch("/api/requests", { cache: "no-store" });
-    if (!res.ok) return;
-    const data = await res.json();
-    setRequests(data.requests);
-    setCounts(data.counts);
-    setToday(data.today);
-  }, []);
+  const refreshRequests = useCallback(
+    async (personaOverride?: Persona) => {
+      const target = personaOverride ?? activePersona;
+      const scopeKey = `${target.role}:${target.team}:${target.id}`;
+      const seq = ++requestFetchSeqRef.current;
+      const params = new URLSearchParams({
+        role: target.role,
+        team: target.team,
+        requesterId: target.id,
+      });
+      const res = await fetch(`/api/requests?${params.toString()}`, {
+        cache: "no-store",
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (seq !== requestFetchSeqRef.current) return;
+      setRequests(data.requests);
+      setCounts(data.counts);
+      setToday(data.today);
+      setLoadedScopeKey(scopeKey);
+    },
+    [activePersona]
+  );
 
   const refreshNotifications = useCallback(async (recipientId: string) => {
     const res = await fetch(
@@ -354,11 +397,36 @@ export function RequestTrackerApp({
 
   useEffect(() => {
     if (!hydrated) return;
-    refreshNotifications(activePersona.id);
+    void refreshRequests(activePersona);
+    void refreshNotifications(activePersona.id);
     if (activePersona.role !== "requester" && activeNav === "mine") {
       setActiveNav("all");
     }
-  }, [hydrated, activePersona, activeNav, refreshNotifications]);
+    if (!canViewAllTeams(activePersona.role) && selectedTeam !== "All") {
+      setSelectedTeam("All");
+    }
+  }, [
+    hydrated,
+    activePersona,
+    activeNav,
+    selectedTeam,
+    refreshRequests,
+    refreshNotifications,
+  ]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    fetch("/api/sync/sheets", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data && typeof data.configured === "boolean") {
+          setSheetsConfigured(data.configured);
+        }
+      })
+      .catch(() => {
+        // ignore status check error
+      });
+  }, [hydrated]);
 
   const openRequest = useCallback(
     (req: RequestRecord, openTriage = false) => {
@@ -475,33 +543,123 @@ export function RequestTrackerApp({
     showToast,
   ]);
 
+  const handleSheetsSync = useCallback(
+    async (action: "push" | "pull") => {
+      if (sheetsSyncing) return;
+      setSheetsSyncing(action);
+      try {
+        const res = await fetch("/api/sync/sheets", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action,
+            actorRole: activePersona.role,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data?.ok) {
+          showToast(
+            data?.error ||
+              "Google Sheets sync failed. Check .env.local configuration."
+          );
+          return;
+        }
+        setSheetsConfigured(true);
+        if (action === "push") {
+          showToast(
+            `Pushed ${data.pushedRequests} requests, ${data.pushedUpdates} history entries, and ${data.pushedNotifications} notifications to Google Sheets.`
+          );
+        } else {
+          await refreshRequests();
+          showToast(
+            `Pulled ${data.imported} new request${data.imported === 1 ? "" : "s"} from Google Sheets (${data.skipped} already synced or skipped).`
+          );
+        }
+      } catch {
+        showToast("Network error while syncing with Google Sheets.");
+      } finally {
+        setSheetsSyncing(null);
+      }
+    },
+    [activePersona.role, refreshRequests, sheetsSyncing, showToast]
+  );
+
+  const handleChatSubmitted = useCallback(
+    async (created: RequestRecord) => {
+      await refreshRequests();
+      showToast(
+        `Submitted ${created.id} via AI Discovery Assistant — queued for weekly review.`
+      );
+    },
+    [refreshRequests, showToast]
+  );
+
+  const handleOpenChatRequest = useCallback((requestId: string) => {
+    setActiveNav("all");
+    setStatusFilter("All");
+    setSelectedTeam("All");
+    setSearchQuery("");
+    setActiveRequestId(requestId);
+    setDrawerMode("overview");
+  }, []);
+
+  const canSeeAllTeams = canViewAllTeams(activePersona.role);
+  const currentScopeKey = `${activePersona.role}:${activePersona.team}:${activePersona.id}`;
+
+  const scopedRequests = useMemo(
+    () =>
+      canSeeAllTeams
+        ? requests
+        : requests.filter((r) => isRequestVisibleToPersona(r, activePersona)),
+    [requests, canSeeAllTeams, activePersona]
+  );
+
+  const scopedCounts = useMemo(
+    () => computeRequestCounts(scopedRequests),
+    [scopedRequests]
+  );
+
   const teamCounts = useMemo(() => {
     const map = {} as Record<TeamName, number>;
     for (const t of TEAMS) map[t] = 0;
-    for (const r of requests) {
+    for (const r of scopedRequests) {
       map[r.team] = (map[r.team] ?? 0) + 1;
     }
     return map;
-  }, [requests]);
+  }, [scopedRequests]);
 
   const myRequestsCount = useMemo(
-    () => requests.filter((r) => r.requesterId === activePersona.id).length,
-    [requests, activePersona.id]
+    () =>
+      scopedRequests.filter((r) => r.requesterId === activePersona.id).length,
+    [scopedRequests, activePersona.id]
   );
 
   const closedCount = useMemo(
-    () => requests.filter((r) => !isOpenStatus(r.status)).length,
-    [requests]
+    () => scopedRequests.filter((r) => !isOpenStatus(r.status)).length,
+    [scopedRequests]
   );
+
+  const businessStageCounts = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const s of REQUESTER_STAGES) map[s] = 0;
+    map.Declined = 0;
+    map.Withdrawn = 0;
+    for (const r of scopedRequests) {
+      const st = getRequesterStage(r);
+      map[st] = (map[st] ?? 0) + 1;
+    }
+    return map;
+  }, [scopedRequests]);
 
   const filteredRequests = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const explicitClosedStatus =
       statusFilter === "Done" ||
       statusFilter === "Declined" ||
-      statusFilter === "Withdrawn";
+      statusFilter === "Withdrawn" ||
+      statusFilter === "Live / Production";
 
-    const list = requests.filter((r) => {
+    const list = scopedRequests.filter((r) => {
       if (hideClosed && !explicitClosedStatus && !isOpenStatus(r.status)) {
         return false;
       }
@@ -518,7 +676,7 @@ export function RequestTrackerApp({
       ) {
         return false;
       }
-      if (selectedTeam !== "All" && r.team !== selectedTeam) {
+      if (canSeeAllTeams && selectedTeam !== "All" && r.team !== selectedTeam) {
         return false;
       }
       if (statusFilter === "Open" && !isOpenStatus(r.status)) {
@@ -535,10 +693,13 @@ export function RequestTrackerApp({
       if (
         statusFilter !== "All" &&
         statusFilter !== "Open" &&
-        statusFilter !== "Unscheduled" &&
-        r.status !== statusFilter
+        statusFilter !== "Unscheduled"
       ) {
-        return false;
+        if (!canSeeAllTeams) {
+          if (getRequesterStage(r) !== statusFilter) return false;
+        } else {
+          if (r.status !== statusFilter) return false;
+        }
       }
       if (q) {
         const hay =
@@ -549,7 +710,8 @@ export function RequestTrackerApp({
     });
     return sortRequests(list, sortBy);
   }, [
-    requests,
+    scopedRequests,
+    canSeeAllTeams,
     activeNav,
     activePersona.id,
     selectedTeam,
@@ -562,10 +724,35 @@ export function RequestTrackerApp({
   const activeRequest = useMemo(
     () =>
       activeRequestId
-        ? requests.find((r) => r.id === activeRequestId) ?? null
+        ? scopedRequests.find((r) => r.id === activeRequestId) ?? null
         : null,
-    [activeRequestId, requests]
+    [activeRequestId, scopedRequests]
   );
+
+  // Guard deep-linked request IDs outside the active persona's team scope
+  useEffect(() => {
+    if (!hydrated || !activeRequestId) return;
+    if (loadedScopeKey !== currentScopeKey) return;
+    if (scopedRequests.some((r) => r.id === activeRequestId)) return;
+
+    const blockedId = activeRequestId;
+    setActiveRequestId(null);
+    setDrawerMode("overview");
+    if (!canSeeAllTeams) {
+      showToast(
+        `Request ${blockedId} is outside your ${activePersona.team} team workspace.`
+      );
+    }
+  }, [
+    hydrated,
+    activeRequestId,
+    loadedScopeKey,
+    currentScopeKey,
+    scopedRequests,
+    canSeeAllTeams,
+    activePersona.team,
+    showToast,
+  ]);
 
   // Freeze dedicated workspace scroll pane while any drawer, modal, or mobile menu is open
   const hasOpenOverlay =
@@ -597,11 +784,16 @@ export function RequestTrackerApp({
         }}
         selectedTeam={selectedTeam}
         onSelectTeam={setSelectedTeam}
-        counts={counts}
+        counts={scopedCounts}
         myRequestsCount={myRequestsCount}
         teamCounts={teamCounts}
         activePersona={activePersona}
         onSelectPersona={(persona) => {
+          const prevCanSeeAll = canViewAllTeams(activePersona.role);
+          const nextCanSeeAll = canViewAllTeams(persona.role);
+          if (prevCanSeeAll !== nextCanSeeAll) {
+            setStatusFilter("All");
+          }
           setActivePersona(persona);
           try {
             localStorage.setItem("vi-persona-id", persona.id);
@@ -612,6 +804,10 @@ export function RequestTrackerApp({
         }}
         onOpenSubmit={() => setSubmitOpen(true)}
         onResetDemo={handleResetDemo}
+        sheetsConfigured={sheetsConfigured}
+        sheetsSyncing={sheetsSyncing}
+        onPushToSheet={() => void handleSheetsSync("push")}
+        onPullFromSheet={() => void handleSheetsSync("pull")}
         collapsed={sidebarCollapsed}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
@@ -647,21 +843,35 @@ export function RequestTrackerApp({
           {/* Page Heading */}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h1
-              className="font-display text-2xl font-bold tracking-tight"
+              className="flex flex-wrap items-center gap-2 font-display text-2xl font-bold tracking-tight"
               style={{ color: "var(--text-primary)" }}
             >
-              {heading.title}
-              {selectedTeam !== "All" && activeNav !== "guide" && (
-                <span
-                  className="ml-2 text-base font-medium"
-                  style={{ color: "var(--text-muted)" }}
-                >
-                  · {selectedTeam}
-                </span>
-              )}
+              <span>
+                {activeNav === "all" && !canSeeAllTeams
+                  ? `${activePersona.team} Requests`
+                  : heading.title}
+              </span>
+              {!canSeeAllTeams &&
+                activeNav !== "guide" &&
+                activeNav !== "assistant" && (
+                  <span className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2.5 py-0.5 font-sans text-[11px] font-medium text-[var(--text-muted)]">
+                    Team-scoped
+                  </span>
+                )}
+              {canSeeAllTeams &&
+                selectedTeam !== "All" &&
+                activeNav !== "guide" &&
+                activeNav !== "assistant" && (
+                  <span
+                    className="text-base font-medium"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    · {selectedTeam}
+                  </span>
+                )}
             </h1>
 
-            {activeNav !== "guide" && (
+            {activeNav !== "guide" && activeNav !== "assistant" && (
               <div
                 className="inline-flex rounded-lg border p-0.5"
                 style={{
@@ -705,6 +915,12 @@ export function RequestTrackerApp({
 
           {activeNav === "guide" ? (
             <StatusGuideView />
+          ) : activeNav === "assistant" ? (
+            <FeatureChatAssistant
+              activePersona={activePersona}
+              onSubmitted={handleChatSubmitted}
+              onOpenRequest={handleOpenChatRequest}
+            />
           ) : (
             <>
               {/* Mobile Search Input */}
@@ -742,7 +958,7 @@ export function RequestTrackerApp({
 
               {/* 4 KPI Summary Cards */}
               <KpiCards
-                requests={requests}
+                requests={scopedRequests}
                 onFilterOpen={() => {
                   setActiveNav("all");
                   setStatusFilter("Open");
@@ -773,7 +989,8 @@ export function RequestTrackerApp({
                       if (
                         next === "Done" ||
                         next === "Declined" ||
-                        next === "Withdrawn"
+                        next === "Withdrawn" ||
+                        next === "Live / Production"
                       ) {
                         setHideClosed(false);
                       }
@@ -783,31 +1000,51 @@ export function RequestTrackerApp({
                   >
                     <option value="All">Status: All</option>
                     <option value="Open">Status: Open only</option>
-                    <option value="Unscheduled">
-                      Status: Unscheduled (Review / Backlog)
-                    </option>
-                    {REQUEST_STATUSES.map((s) => (
-                      <option key={s} value={s}>
-                        {s} ({counts.byStatus[s] ?? 0})
-                      </option>
-                    ))}
+                    {canSeeAllTeams ? (
+                      <>
+                        <option value="Unscheduled">
+                          Status: Unscheduled (Review / Backlog)
+                        </option>
+                        {REQUEST_STATUSES.map((s) => (
+                          <option key={s} value={s}>
+                            {s} ({scopedCounts.byStatus[s] ?? 0})
+                          </option>
+                        ))}
+                      </>
+                    ) : (
+                      <>
+                        {REQUESTER_STAGES.map((s) => (
+                          <option key={s} value={s}>
+                            {s} ({businessStageCounts[s] ?? 0})
+                          </option>
+                        ))}
+                        <option value="Declined">
+                          Declined ({businessStageCounts.Declined ?? 0})
+                        </option>
+                        <option value="Withdrawn">
+                          Withdrawn ({businessStageCounts.Withdrawn ?? 0})
+                        </option>
+                      </>
+                    )}
                   </select>
 
-                  <select
-                    value={selectedTeam}
-                    onChange={(e) =>
-                      setSelectedTeam(e.target.value as "All" | TeamName)
-                    }
-                    aria-label="Filter by team"
-                    className="h-9 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-0 text-xs font-medium text-[var(--text-primary)] outline-none transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] focus:border-[var(--accent)]"
-                  >
-                    <option value="All">Team: All</option>
-                    {TEAMS.map((t) => (
-                      <option key={t} value={t}>
-                        {t} ({teamCounts[t] ?? 0})
-                      </option>
-                    ))}
-                  </select>
+                  {canSeeAllTeams && (
+                    <select
+                      value={selectedTeam}
+                      onChange={(e) =>
+                        setSelectedTeam(e.target.value as "All" | TeamName)
+                      }
+                      aria-label="Filter by team"
+                      className="h-9 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-0 text-xs font-medium text-[var(--text-primary)] outline-none transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] focus:border-[var(--accent)]"
+                    >
+                      <option value="All">Team: All</option>
+                      {TEAMS.map((t) => (
+                        <option key={t} value={t}>
+                          {t} ({teamCounts[t] ?? 0})
+                        </option>
+                      ))}
+                    </select>
+                  )}
 
                   <select
                     value={sortBy}
@@ -857,7 +1094,7 @@ export function RequestTrackerApp({
                   >
                     {filteredRequests.length}
                   </strong>{" "}
-                  of {counts.all} requests
+                  of {scopedCounts.all} requests
                 </div>
               </div>
 
@@ -915,6 +1152,10 @@ export function RequestTrackerApp({
         onClose={() => setSubmitOpen(false)}
         activePersona={activePersona}
         onCreated={handleCreated}
+        onOpenAssistant={() => {
+          setSubmitOpen(false);
+          setActiveNav("assistant");
+        }}
       />
 
       {/* Withdraw Confirmation Modal */}

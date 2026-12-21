@@ -1,0 +1,270 @@
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import {
+  AiAppError,
+  CHAT_REQUEST_FIELDS,
+  REQUIRED_CHAT_FIELDS,
+  extractDiscoveryDetails,
+  mapDepartmentToTeam,
+  validateConversationId,
+  validateToken,
+  type ChatSummary,
+} from "@/lib/ai";
+import { generateNextId, getDb } from "@/lib/db";
+import { getRequestById } from "@/lib/queries";
+import { getTodayIso } from "@/lib/rules";
+import { mirrorMutationToSheets } from "@/lib/sheetsSync";
+import { TEAMS, type FieldChange, type TeamName } from "@/lib/types";
+
+export const dynamic = "force-dynamic";
+
+const submitSchema = z.object({
+  conversationId: z.string().optional(),
+  submissionToken: z.string(),
+  personaId: z.string().trim().min(1).max(80),
+  personaName: z.string().trim().min(1).max(80),
+  personaTeam: z.string().trim().max(80).optional(),
+  personaRole: z.string().trim().min(1).max(40),
+  personaRoleLabel: z.string().trim().max(60).optional(),
+  fields: z.record(z.string(), z.unknown()),
+});
+
+export async function POST(request: Request) {
+  try {
+    const body = await request.json().catch(() => ({}));
+    const parsed = submitSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: {
+            code: "INVALID_INPUT",
+            message:
+              parsed.error.issues[0]?.message ?? "Invalid submission payload.",
+            retryable: false,
+          },
+        },
+        { status: 400 }
+      );
+    }
+
+    const input = parsed.data;
+    if (input.personaRole === "stakeholder") {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: {
+            code: "FORBIDDEN",
+            message:
+              "Stakeholder accounts have read-only access and cannot submit requests.",
+            retryable: false,
+          },
+        },
+        { status: 403 }
+      );
+    }
+
+    const submissionToken = validateToken(
+      input.submissionToken,
+      "submissionToken"
+    );
+    const conversationId = input.conversationId
+      ? validateConversationId(input.conversationId)
+      : null;
+
+    const cleaned: ChatSummary = {
+      title: "",
+      requester_name: "",
+      department: "",
+      problem_statement: "",
+      intended_users: "",
+      current_workaround: "",
+      business_impact: "",
+      desired_outcome: "",
+      urgency: "",
+      target_date: "",
+      platform: "",
+      constraints: "",
+      open_questions: "",
+    };
+
+    for (const f of CHAT_REQUEST_FIELDS) {
+      const raw = input.fields[f.key];
+      const str = raw === null || raw === undefined ? "" : String(raw).trim();
+      if (str.length > f.max) {
+        throw new AiAppError(
+          "INVALID_INPUT",
+          `${f.label} is too long (limit ${f.max} characters).`,
+          false,
+          400
+        );
+      }
+      cleaned[f.key] = str;
+    }
+
+    const missing = REQUIRED_CHAT_FIELDS.filter((key) => !cleaned[key]);
+    if (missing.length > 0) {
+      const labels = missing.map(
+        (key) => CHAT_REQUEST_FIELDS.find((f) => f.key === key)?.label ?? key
+      );
+      throw new AiAppError(
+        "INVALID_INPUT",
+        `Please fill in: ${labels.join(", ")}.`,
+        false,
+        400
+      );
+    }
+
+    const db = getDb();
+
+    // Idempotent duplicate check per submissionToken or conversationId
+    const existing = db
+      .prepare(
+        conversationId
+          ? "SELECT id FROM requests WHERE submission_token = ? OR conversation_id = ? LIMIT 1"
+          : "SELECT id FROM requests WHERE submission_token = ? LIMIT 1"
+      )
+      .get(
+        ...(conversationId
+          ? [submissionToken, conversationId]
+          : [submissionToken])
+      ) as { id: string } | undefined;
+
+    if (existing) {
+      const existingReq = getRequestById(existing.id, db);
+      return NextResponse.json({
+        ok: true,
+        data: {
+          requestId: existing.id,
+          request: existingReq,
+          duplicate: true,
+        },
+      });
+    }
+
+    const lockedTeam =
+      input.personaRole !== "product" &&
+      input.personaTeam &&
+      TEAMS.includes(input.personaTeam as TeamName)
+        ? (input.personaTeam as TeamName)
+        : null;
+    const team = lockedTeam ?? mapDepartmentToTeam(cleaned.department, input.personaTeam);
+    if (lockedTeam) {
+      cleaned.department = lockedTeam;
+    }
+    const id = generateNextId(db, team);
+    const today = getTodayIso();
+    const nextReviewLabel = "Next weekly product intake";
+    const latestSummary =
+      "Submitted via AI Discovery Assistant; queued for the next weekly intake review.";
+    const discoveryDetails = extractDiscoveryDetails(cleaned);
+    const discoveryJson = discoveryDetails
+      ? JSON.stringify(discoveryDetails)
+      : null;
+
+    const changes: FieldChange[] = [
+      { field: "Status", from: "—", to: "Submitted" },
+      { field: "Source", from: "—", to: "AI Discovery Assistant" },
+      { field: "Next review", from: "—", to: nextReviewLabel },
+    ];
+
+    db.exec("BEGIN TRANSACTION;");
+    try {
+      db.prepare(
+        `INSERT INTO requests (
+          id, title, problem, team, requester_name, requester_id, source,
+          status, priority, roadmap_link, timing_type, timing_label, timing_end_date,
+          next_review_label, next_review_date, compliance_status, compliance_note,
+          latest_update_summary, latest_update_at, submitted_at, updated_at,
+          conversation_id, submission_token, discovery_details_json
+        ) VALUES (
+          ?, ?, ?, ?, ?, ?, 'AI Discovery Assistant',
+          'Submitted', 'Not yet assigned', NULL, 'not_estimated', NULL, NULL,
+          ?, NULL, 'none', NULL,
+          ?, ?, ?, ?,
+          ?, ?, ?
+        )`
+      ).run(
+        id,
+        cleaned.title,
+        cleaned.problem_statement,
+        team,
+        cleaned.requester_name,
+        input.personaId,
+        nextReviewLabel,
+        latestSummary,
+        today,
+        today,
+        today,
+        conversationId,
+        submissionToken,
+        discoveryJson
+      );
+
+      db.prepare(
+        `INSERT INTO request_updates (
+          request_id, editor_name, editor_role, action_type, changes_json, reason, created_at
+        ) VALUES (?, ?, ?, 'submitted', ?, ?, ?)`
+      ).run(
+        id,
+        cleaned.requester_name || input.personaName,
+        input.personaRoleLabel?.trim() || `${team} Requester`,
+        JSON.stringify(changes),
+        "New request submitted via AI Discovery Assistant.",
+        today
+      );
+
+      db.exec("COMMIT;");
+    } catch (txErr) {
+      db.exec("ROLLBACK;");
+      throw txErr;
+    }
+
+    const created = getRequestById(id, db);
+    if (created) {
+      void mirrorMutationToSheets({
+        action: "create",
+        request: created,
+        updates: created.updates.slice(0, 1),
+      });
+    }
+
+    return NextResponse.json(
+      {
+        ok: true,
+        data: {
+          requestId: id,
+          request: created,
+          duplicate: false,
+        },
+      },
+      { status: 201 }
+    );
+  } catch (err) {
+    if (err instanceof AiAppError) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: {
+            code: err.code,
+            message: err.message,
+            retryable: err.retryable,
+          },
+        },
+        { status: err.httpStatus }
+      );
+    }
+    console.error("POST /api/chat/submit failed:", err);
+    return NextResponse.json(
+      {
+        ok: false,
+        error: {
+          code: "UNEXPECTED",
+          message: "Failed to submit request. Please retry.",
+          retryable: true,
+        },
+      },
+      { status: 500 }
+    );
+  }
+}

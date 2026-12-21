@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Info, X } from "lucide-react";
+import { Info, Lock, Sparkles, X } from "lucide-react";
 import {
   PRIORITIES,
   TEAMS,
@@ -16,6 +16,7 @@ interface SubmitRequestModalProps {
   onClose: () => void;
   activePersona: Persona;
   onCreated: (created: RequestRecord) => void;
+  onOpenAssistant?: () => void;
 }
 
 export function SubmitRequestModal({
@@ -23,6 +24,7 @@ export function SubmitRequestModal({
   onClose,
   activePersona,
   onCreated,
+  onOpenAssistant,
 }: SubmitRequestModalProps) {
   const defaultTeam: TeamName = TEAMS.includes(activePersona.team as TeamName)
     ? (activePersona.team as TeamName)
@@ -198,6 +200,26 @@ export function SubmitRequestModal({
             </span>
           </div>
 
+          {onOpenAssistant && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3.5 py-2.5">
+              <div className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
+                <Sparkles
+                  className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]"
+                  aria-hidden="true"
+                />
+                <span>Not sure how to frame it?</span>
+              </div>
+              <button
+                type="button"
+                onClick={onOpenAssistant}
+                className="inline-flex h-7 items-center gap-1.5 rounded-md border border-[var(--accent-border)] bg-[var(--bg-surface)] px-2.5 text-xs font-semibold text-[var(--accent-text)] transition-colors hover:bg-[var(--accent-soft)]"
+              >
+                <Sparkles className="h-3 w-3" aria-hidden="true" />
+                <span>Use AI Assistant</span>
+              </button>
+            </div>
+          )}
+
           {error && (
             <div
               className="rounded-lg border px-3.5 py-2.5 text-xs leading-[18px]"
@@ -339,23 +361,47 @@ export function SubmitRequestModal({
                 >
                   Requesting team
                 </label>
-                <select
-                  id="req-team"
-                  value={team}
-                  onChange={(e) => setTeam(e.target.value as TeamName)}
-                  className="h-10 w-full cursor-pointer rounded-lg border px-3 py-0 text-sm outline-none"
-                  style={{
-                    backgroundColor: "var(--bg-subtle)",
-                    borderColor: "var(--border-hairline)",
-                    color: "var(--text-primary)",
-                  }}
-                >
-                  {TEAMS.map((t) => (
-                    <option key={t} value={t}>
-                      {t}
-                    </option>
-                  ))}
-                </select>
+                {activePersona.role !== "product" &&
+                TEAMS.includes(activePersona.team as TeamName) ? (
+                  <div
+                    id="req-team"
+                    className="flex h-10 w-full items-center justify-between rounded-lg border px-3 text-sm"
+                    style={{
+                      backgroundColor: "var(--bg-subtle)",
+                      borderColor: "var(--border-hairline)",
+                      color: "var(--text-primary)",
+                    }}
+                  >
+                    <span className="flex items-center gap-2 font-medium">
+                      <Lock
+                        className="h-3.5 w-3.5 text-[var(--text-muted)]"
+                        aria-hidden="true"
+                      />
+                      <span>{team}</span>
+                    </span>
+                    <span className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-muted)]">
+                      Your team
+                    </span>
+                  </div>
+                ) : (
+                  <select
+                    id="req-team"
+                    value={team}
+                    onChange={(e) => setTeam(e.target.value as TeamName)}
+                    className="h-10 w-full cursor-pointer rounded-lg border px-3 py-0 text-sm outline-none"
+                    style={{
+                      backgroundColor: "var(--bg-subtle)",
+                      borderColor: "var(--border-hairline)",
+                      color: "var(--text-primary)",
+                    }}
+                  >
+                    {TEAMS.map((t) => (
+                      <option key={t} value={t}>
+                        {t}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
               <div>
                 <label

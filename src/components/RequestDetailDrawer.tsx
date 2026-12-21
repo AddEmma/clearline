@@ -7,23 +7,32 @@ import {
   Ban,
   CalendarClock,
   Check,
+  ChevronDown,
+  ChevronRight,
   Copy,
   Edit3,
   History,
+  Rocket,
   ShieldAlert,
   ShieldCheck,
+  Sparkles,
   Trash2,
   X,
 } from "lucide-react";
 import {
+  DEV_STAGE_LABELS,
   canUseCommittedTiming,
   formatShortDate,
+  getTodayIso,
+  isLiveInProduction,
   isOpenStatus,
 } from "@/lib/rules";
 import {
+  DEV_STAGES,
   PRIORITIES,
   REQUEST_STATUSES,
   type ComplianceStatus,
+  type DevStage,
   type Persona,
   type RequestRecord,
   type RequestStatus,
@@ -31,7 +40,9 @@ import {
 } from "@/lib/types";
 import {
   AvatarInitials,
+  DevStageBadge,
   LifecycleStepper,
+  RequesterStagePill,
   StatusPill,
   TeamTag,
   TimingBadge,
@@ -65,6 +76,7 @@ export function RequestDetailDrawer({
 }: RequestDetailDrawerProps) {
   const [mode, setMode] = useState<"overview" | "triage">("overview");
   const [copied, setCopied] = useState(false);
+  const [discoveryOpen, setDiscoveryOpen] = useState(true);
 
   // Triage form state
   const [status, setStatus] = useState<RequestStatus>("Submitted");
@@ -78,6 +90,9 @@ export function RequestDetailDrawer({
   const [complianceStatus, setComplianceStatus] =
     useState<ComplianceStatus>("none");
   const [complianceNote, setComplianceNote] = useState("");
+  const [devStage, setDevStage] = useState<DevStage>("none");
+  const [releasedAt, setReleasedAt] = useState("");
+  const [releaseNote, setReleaseNote] = useState("");
   const [reason, setReason] = useState("");
   const [reasonTouched, setReasonTouched] = useState(false);
   const [timingLabelTouched, setTimingLabelTouched] = useState(false);
@@ -89,6 +104,7 @@ export function RequestDetailDrawer({
   useEffect(() => {
     if (!request) return;
     setMode(isProduct && initialMode === "triage" ? "triage" : "overview");
+    setDiscoveryOpen(true);
     const nextStatus = presetDecline ? "Declined" : request.status;
     setStatus(nextStatus);
     setPriority(request.priority);
@@ -104,6 +120,15 @@ export function RequestDetailDrawer({
     setNextReviewDate(request.nextReviewDate ?? "");
     setComplianceStatus(request.complianceStatus);
     setComplianceNote(request.complianceNote ?? "");
+    setDevStage(
+      presetDecline
+        ? "none"
+        : nextStatus === "Done"
+          ? "live"
+          : request.devStage
+    );
+    setReleasedAt(request.releasedAt ?? "");
+    setReleaseNote(request.releaseNote ?? "");
     setReason("");
     setReasonTouched(false);
     setTimingLabelTouched(false);
@@ -171,6 +196,9 @@ export function RequestDetailDrawer({
     setNextReviewDate(request.nextReviewDate ?? "");
     setComplianceStatus(request.complianceStatus);
     setComplianceNote(request.complianceNote ?? "");
+    setDevStage(decline ? "none" : request.devStage);
+    setReleasedAt(request.releasedAt ?? "");
+    setReleaseNote(request.releaseNote ?? "");
     setReason("");
     setReasonTouched(false);
     setTimingLabelTouched(false);
@@ -182,6 +210,32 @@ export function RequestDetailDrawer({
     setStatus(next);
     if (timingType === "committed" && !canUseCommittedTiming(next)) {
       setTimingType("not_estimated");
+    }
+    if (next === "Done") {
+      setDevStage("live");
+      setReleasedAt((prev) => prev || getTodayIso());
+    } else if (next === "Declined" || next === "Withdrawn") {
+      setDevStage("none");
+      setReleasedAt("");
+      setReleaseNote("");
+    } else if (next === "In progress" && devStage === "none") {
+      setDevStage("in_development");
+    } else if (next === "Under review" && devStage === "none") {
+      setDevStage("user_engagement");
+    }
+  }
+
+  function handleDevStageChange(next: DevStage) {
+    setDevStage(next);
+    if (next === "live") {
+      setStatus("Done");
+      setReleasedAt((prev) => prev || getTodayIso());
+    } else if (next === "in_development" || next === "testing") {
+      if (status !== "In progress") {
+        setStatus("In progress");
+      }
+    } else if (next === "user_engagement" && status === "Submitted") {
+      setStatus("Under review");
     }
   }
 
@@ -241,6 +295,20 @@ export function RequestDetailDrawer({
             complianceStatus,
             complianceNote:
               complianceStatus === "none" ? null : complianceNote.trim() || null,
+            devStage:
+              status === "Done"
+                ? "live"
+                : status === "Declined" || status === "Withdrawn"
+                  ? "none"
+                  : devStage,
+            releasedAt:
+              status === "Done" || devStage === "live"
+                ? releasedAt || getTodayIso()
+                : null,
+            releaseNote:
+              status === "Done" || devStage === "live"
+                ? releaseNote.trim() || null
+                : null,
             reason: reasonTrimmed,
           }),
         }
@@ -430,8 +498,23 @@ export function RequestDetailDrawer({
                   >
                     2. Current status
                   </div>
-                  <div className="mt-1.5">
-                    <StatusPill status={request.status} size="sm" />
+                  <div className="mt-1.5 flex flex-col gap-1">
+                    {isProduct ? (
+                      <>
+                        <StatusPill status={request.status} size="sm" />
+                        <DevStageBadge
+                          devStage={request.devStage}
+                          releasedAt={request.releasedAt}
+                        />
+                      </>
+                    ) : (
+                      <RequesterStagePill
+                        status={request.status}
+                        devStage={request.devStage}
+                        releasedAt={request.releasedAt}
+                        size="sm"
+                      />
+                    )}
                   </div>
                   <div
                     className="mt-1 text-[11px]"
@@ -467,7 +550,62 @@ export function RequestDetailDrawer({
               </div>
 
               {/* Lifecycle Stepper */}
-              <LifecycleStepper status={request.status} />
+              <LifecycleStepper
+                status={request.status}
+                devStage={request.devStage}
+                audience={isProduct ? "product" : "requester"}
+              />
+
+              {/* Live in Production Banner */}
+              {isLiveInProduction(request) && (
+                <div
+                  className="flex items-start gap-3 rounded-xl border px-4 py-3.5"
+                  style={{
+                    backgroundColor: "var(--committed-bg)",
+                    borderColor: "var(--committed-border)",
+                  }}
+                >
+                  <div
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
+                    style={{
+                      backgroundColor: "var(--bg-surface)",
+                      color: "var(--committed-text)",
+                    }}
+                  >
+                    <Rocket className="h-4 w-4" aria-hidden="true" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className="text-xs font-semibold"
+                        style={{ color: "var(--committed-text)" }}
+                      >
+                        Now Live in Production
+                      </span>
+                      <span
+                        className="rounded-md border px-1.5 py-0.5 font-mono text-[10px] font-medium"
+                        style={{
+                          backgroundColor: "var(--bg-surface)",
+                          borderColor: "var(--committed-border)",
+                          color: "var(--committed-text)",
+                        }}
+                      >
+                        Live since{" "}
+                        {formatShortDate(
+                          request.releasedAt ?? request.latestUpdateAt
+                        )}
+                      </span>
+                    </div>
+                    <p
+                      className="mt-1 text-xs leading-[18px]"
+                      style={{ color: "var(--text-primary)" }}
+                    >
+                      {request.releaseNote?.trim() ||
+                        "This feature has been released to production and is ready to use."}
+                    </p>
+                  </div>
+                </div>
+              )}
 
               {/* Stale / Needs Update Banner */}
               {request.needsUpdate && (
@@ -686,6 +824,96 @@ export function RequestDetailDrawer({
                   </div>
                 </dl>
               </div>
+
+              {/* Collapsible Discovery Brief (AI Discovery Assistant submissions) */}
+              {request.discoveryDetails && (() => {
+                const d = request.discoveryDetails;
+                const items: Array<{
+                  key: string;
+                  label: string;
+                  value: string;
+                  isTimeframe?: boolean;
+                }> = [
+                  { key: "intended_users", label: "Intended users", value: d.intended_users ?? "" },
+                  { key: "current_workaround", label: "Current workaround", value: d.current_workaround ?? "" },
+                  { key: "business_impact", label: "Business impact", value: d.business_impact ?? "" },
+                  { key: "desired_outcome", label: "Desired outcome", value: d.desired_outcome ?? "" },
+                  { key: "urgency", label: "Urgency", value: d.urgency ?? "" },
+                  {
+                    key: "target_date",
+                    label: "Requester's requested timeframe",
+                    value: d.target_date ?? "",
+                    isTimeframe: true,
+                  },
+                  { key: "platform", label: "Platform / system", value: d.platform ?? "" },
+                  { key: "constraints", label: "Constraints & dependencies", value: d.constraints ?? "" },
+                  { key: "open_questions", label: "Open questions", value: d.open_questions ?? "" },
+                ].filter((item) => item.value.trim().length > 0);
+
+                if (!items.length) return null;
+
+                return (
+                  <div className="overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
+                    <button
+                      type="button"
+                      aria-expanded={discoveryOpen}
+                      onClick={() => setDiscoveryOpen((v) => !v)}
+                      className="flex w-full items-center justify-between gap-2 px-4 py-3 text-left transition-colors hover:bg-[var(--bg-subtle)]"
+                    >
+                      <span className="flex items-center gap-2">
+                        <Sparkles
+                          className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]"
+                          aria-hidden="true"
+                        />
+                        <span className="text-[11px] font-semibold uppercase tracking-[0.07em] text-[var(--text-primary)]">
+                          Discovery Brief
+                        </span>
+                        <span className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2 py-0.5 text-[10px] font-medium tabular-nums text-[var(--text-muted)]">
+                          {items.length}
+                        </span>
+                      </span>
+                      {discoveryOpen ? (
+                        <ChevronDown
+                          className="h-4 w-4 text-[var(--text-muted)]"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <ChevronRight
+                          className="h-4 w-4 text-[var(--text-muted)]"
+                          aria-hidden="true"
+                        />
+                      )}
+                    </button>
+
+                    {discoveryOpen && (
+                      <div className="grid grid-cols-1 gap-3 border-t border-[var(--border-hairline)] px-4 py-3.5 sm:grid-cols-2">
+                        {items.map((item) => (
+                          <div
+                            key={item.key}
+                            className={
+                              item.value.length > 90 || item.key === "open_questions"
+                                ? "sm:col-span-2"
+                                : ""
+                            }
+                          >
+                            <dt className="text-[11px] font-medium text-[var(--text-muted)]">
+                              {item.label}
+                            </dt>
+                            <dd className="mt-0.5 whitespace-pre-line text-xs leading-[18px] text-[var(--text-primary)]">
+                              {item.value}
+                            </dd>
+                            {item.isTimeframe && (
+                              <span className="mt-1 inline-flex items-center rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-muted)]">
+                                Requester preference — not a Product estimate or commitment
+                              </span>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               {/* Activity & Audit History */}
               <div>
@@ -983,6 +1211,94 @@ export function RequestDetailDrawer({
                     </select>
                   </div>
                 </div>
+
+                {/* Developer / Release Workstation Stage (Product Team only) */}
+                {status !== "Declined" && status !== "Withdrawn" && (
+                  <div className="space-y-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)] p-3.5">
+                    <div>
+                      <div className="text-xs font-semibold text-[var(--text-primary)]">
+                        Developer / Release Stage
+                      </div>
+                      <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                        Tracks engineering workstation progress and automatically
+                        updates what Business Teams see.
+                      </p>
+                    </div>
+                    <div
+                      role="radiogroup"
+                      aria-label="Developer and release stage"
+                      className="flex flex-wrap gap-1.5"
+                    >
+                      {DEV_STAGES.map((stage) => {
+                        const selected = devStage === stage;
+                        return (
+                          <button
+                            key={stage}
+                            type="button"
+                            role="radio"
+                            aria-checked={selected}
+                            onClick={() => handleDevStageChange(stage)}
+                            className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors ${
+                              selected
+                                ? stage === "live"
+                                  ? "border-[var(--committed-border)] bg-[var(--committed-bg)] text-[var(--committed-text)]"
+                                  : "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]"
+                                : "border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                            }`}
+                          >
+                            {stage === "live" && (
+                              <Rocket className="h-3 w-3" aria-hidden="true" />
+                            )}
+                            <span>{DEV_STAGE_LABELS[stage]}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {(devStage === "live" || status === "Done") && (
+                      <div className="grid grid-cols-1 gap-3 border-t border-[var(--border-hairline)] pt-3 sm:grid-cols-2">
+                        <div>
+                          <label
+                            htmlFor="triage-released-at"
+                            className="mb-1 block text-xs font-medium text-[var(--text-secondary)]"
+                          >
+                            Production release date{" "}
+                            <span className="font-normal text-[var(--text-muted)]">
+                              (optional)
+                            </span>
+                          </label>
+                          <input
+                            id="triage-released-at"
+                            type="date"
+                            value={releasedAt}
+                            onChange={(e) => setReleasedAt(e.target.value)}
+                            className="h-9 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                          />
+                        </div>
+                        <div className="sm:col-span-2">
+                          <label
+                            htmlFor="triage-release-note"
+                            className="mb-1 block text-xs font-medium text-[var(--text-secondary)]"
+                          >
+                            What&apos;s live / where to find it{" "}
+                            <span className="font-normal text-[var(--text-muted)]">
+                              (optional — sent in Live notification)
+                            </span>
+                          </label>
+                          <textarea
+                            id="triage-release-note"
+                            rows={2}
+                            maxLength={600}
+                            value={releaseNote}
+                            onChange={(e) => setReleaseNote(e.target.value)}
+                            placeholder="e.g., Now available under TreeSyt → Fuel Vouchers → Weekly Reconciliation."
+                            className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
               </fieldset>
 
               <hr style={{ borderColor: "var(--border-hairline)" }} />

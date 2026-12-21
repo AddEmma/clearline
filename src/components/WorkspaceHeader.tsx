@@ -12,7 +12,7 @@ import {
   Sun,
   X,
 } from "lucide-react";
-import { formatShortDate } from "@/lib/rules";
+import { canViewAllTeams, formatShortDate } from "@/lib/rules";
 import type { NotificationRecord, Persona } from "@/lib/types";
 import type { NavSection } from "./Sidebar";
 
@@ -39,6 +39,7 @@ const BREADCRUMB_MAP: Record<NavSection, { section: string; page: string }> = {
   mine: { section: "Requests", page: "My Requests" },
   attention: { section: "Queue", page: "Needs Attention" },
   compliance: { section: "Queue", page: "Compliance Queue" },
+  assistant: { section: "Intake", page: "AI Assistant" },
   guide: { section: "Documentation", page: "Status & Timing Guide" },
 };
 
@@ -72,7 +73,10 @@ export function WorkspaceHeader({
     return () => document.removeEventListener("mousedown", handleOutside);
   }, []);
 
-  const crumb = BREADCRUMB_MAP[activeNav];
+  const crumb =
+    activeNav === "all" && !canViewAllTeams(activePersona.role)
+      ? { section: "Requests", page: `${activePersona.team} Requests` }
+      : BREADCRUMB_MAP[activeNav];
 
   return (
     <header

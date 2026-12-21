@@ -7,17 +7,28 @@ import {
   Check,
   CheckCircle2,
   Clock,
+  FlaskConical,
   Inbox,
   Layers,
+  MessageSquare,
   PlayCircle,
+  Rocket,
   ShieldAlert,
   ShieldCheck,
   Undo2,
+  Wrench,
   XCircle,
 } from "lucide-react";
+import {
+  DEV_STAGE_LABELS,
+  formatShortDate,
+  getRequesterStage,
+} from "@/lib/rules";
 import type {
   ComplianceStatus,
+  DevStage,
   RequestStatus,
+  RequesterStage,
   TeamName,
   TimingType,
 } from "@/lib/types";
@@ -132,6 +143,181 @@ export function StatusPill({
         className={size === "xs" ? "h-3 w-3 shrink-0" : "h-3.5 w-3.5 shrink-0"}
       />
       <span>{status}</span>
+    </span>
+  );
+}
+
+const REQUESTER_STAGE_STYLES: Record<
+  RequesterStage,
+  { bg: string; border: string; text: string }
+> = {
+  Queued: {
+    bg: "var(--status-backlog-bg)",
+    border: "var(--status-backlog-border)",
+    text: "var(--status-backlog-text)",
+  },
+  Submitted: {
+    bg: "var(--status-submitted-bg)",
+    border: "var(--status-submitted-border)",
+    text: "var(--status-submitted-text)",
+  },
+  "User Engagement": {
+    bg: "var(--status-review-bg)",
+    border: "var(--status-review-border)",
+    text: "var(--status-review-text)",
+  },
+  "In Development": {
+    bg: "var(--status-progress-bg)",
+    border: "var(--status-progress-border)",
+    text: "var(--status-progress-text)",
+  },
+  Testing: {
+    bg: "var(--status-planned-bg)",
+    border: "var(--status-planned-border)",
+    text: "var(--status-planned-text)",
+  },
+  "Live / Production": {
+    bg: "var(--committed-bg)",
+    border: "var(--committed-border)",
+    text: "var(--committed-text)",
+  },
+};
+
+export function RequesterStageIcon({
+  stage,
+  color,
+  className = "h-3.5 w-3.5 shrink-0",
+}: {
+  stage: RequesterStage;
+  color?: string;
+  className?: string;
+}) {
+  const props = {
+    className,
+    strokeWidth: 1.9,
+    style: { color: color ?? REQUESTER_STAGE_STYLES[stage].text },
+    "aria-hidden": true as const,
+  };
+  switch (stage) {
+    case "Queued":
+      return <Layers {...props} />;
+    case "Submitted":
+      return <Inbox {...props} />;
+    case "User Engagement":
+      return <MessageSquare {...props} />;
+    case "In Development":
+      return <Wrench {...props} />;
+    case "Testing":
+      return <FlaskConical {...props} />;
+    case "Live / Production":
+      return <Rocket {...props} />;
+  }
+}
+
+export function RequesterStagePill({
+  status,
+  devStage,
+  releasedAt,
+  size = "sm",
+}: {
+  status: RequestStatus;
+  devStage?: DevStage | null;
+  releasedAt?: string | null;
+  size?: "xs" | "sm";
+}) {
+  const stage = getRequesterStage({ status, devStage });
+  if (stage === "Declined" || stage === "Withdrawn") {
+    return <StatusPill status={stage} size={size} />;
+  }
+  const style = REQUESTER_STAGE_STYLES[stage];
+  const label =
+    stage === "Live / Production" && releasedAt && size === "sm"
+      ? `Live · ${formatShortDate(releasedAt)}`
+      : stage;
+
+  return (
+    <span
+      className={`inline-flex w-fit items-center gap-1.5 whitespace-nowrap rounded-full border font-medium ${
+        size === "xs"
+          ? "px-2 py-0.5 text-[11px] leading-[16px]"
+          : "px-2.5 py-0.5 text-xs leading-[18px]"
+      }`}
+      style={{
+        backgroundColor: style.bg,
+        borderColor: style.border,
+        color: style.text,
+      }}
+    >
+      <RequesterStageIcon
+        stage={stage}
+        color={style.text}
+        className={size === "xs" ? "h-3 w-3 shrink-0" : "h-3.5 w-3.5 shrink-0"}
+      />
+      <span>{label}</span>
+    </span>
+  );
+}
+
+export function DevStageBadge({
+  devStage,
+  releasedAt,
+}: {
+  devStage?: DevStage | null;
+  releasedAt?: string | null;
+}) {
+  if (!devStage || devStage === "none") return null;
+
+  const isLive = devStage === "live";
+  const style =
+    devStage === "live"
+      ? {
+          bg: "var(--committed-bg)",
+          border: "var(--committed-border)",
+          text: "var(--committed-text)",
+        }
+      : devStage === "testing"
+        ? {
+            bg: "var(--status-planned-bg)",
+            border: "var(--status-planned-border)",
+            text: "var(--status-planned-text)",
+          }
+        : devStage === "in_development"
+          ? {
+              bg: "var(--status-progress-bg)",
+              border: "var(--status-progress-border)",
+              text: "var(--status-progress-text)",
+            }
+          : {
+              bg: "var(--status-review-bg)",
+              border: "var(--status-review-border)",
+              text: "var(--status-review-text)",
+            };
+
+  const label = isLive
+    ? releasedAt
+      ? `Live · ${formatShortDate(releasedAt)}`
+      : "Live / Production"
+    : `Dev: ${DEV_STAGE_LABELS[devStage]}`;
+
+  return (
+    <span
+      className="inline-flex w-fit items-center gap-1 whitespace-nowrap rounded-md border px-1.5 py-0.5 text-[10px] font-medium leading-[14px]"
+      style={{
+        backgroundColor: style.bg,
+        borderColor: style.border,
+        color: style.text,
+      }}
+    >
+      {isLive ? (
+        <Rocket className="h-2.5 w-2.5 shrink-0" strokeWidth={2} aria-hidden="true" />
+      ) : devStage === "testing" ? (
+        <FlaskConical className="h-2.5 w-2.5 shrink-0" strokeWidth={2} aria-hidden="true" />
+      ) : devStage === "in_development" ? (
+        <Wrench className="h-2.5 w-2.5 shrink-0" strokeWidth={2} aria-hidden="true" />
+      ) : (
+        <MessageSquare className="h-2.5 w-2.5 shrink-0" strokeWidth={2} aria-hidden="true" />
+      )}
+      <span>{label}</span>
     </span>
   );
 }
@@ -414,7 +600,24 @@ const ACTIVE_STEPS: RequestStatus[] = [
   "Done",
 ];
 
-export function LifecycleStepper({ status }: { status: RequestStatus }) {
+const REQUESTER_PROGRESS_STEPS: RequesterStage[] = [
+  "Submitted",
+  "Queued",
+  "User Engagement",
+  "In Development",
+  "Testing",
+  "Live / Production",
+];
+
+export function LifecycleStepper({
+  status,
+  devStage,
+  audience = "product",
+}: {
+  status: RequestStatus;
+  devStage?: DevStage | null;
+  audience?: "product" | "requester";
+}) {
   if (status === "Declined" || status === "Withdrawn") {
     const isDeclined = status === "Declined";
     return (
@@ -461,7 +664,12 @@ export function LifecycleStepper({ status }: { status: RequestStatus }) {
     );
   }
 
-  const currentIdx = ACTIVE_STEPS.indexOf(status);
+  const isRequester = audience === "requester";
+  const steps: string[] = isRequester ? REQUESTER_PROGRESS_STEPS : ACTIVE_STEPS;
+  const activeLabel = isRequester
+    ? getRequesterStage({ status, devStage })
+    : status;
+  const currentIdx = steps.indexOf(activeLabel);
 
   return (
     <div
@@ -470,10 +678,10 @@ export function LifecycleStepper({ status }: { status: RequestStatus }) {
         backgroundColor: "var(--bg-subtle)",
         borderColor: "var(--border-hairline)",
       }}
-      aria-label={`Request lifecycle stage: ${status}`}
+      aria-label={`Request lifecycle stage: ${activeLabel}`}
     >
       <div className="grid grid-cols-6 gap-1">
-        {ACTIVE_STEPS.map((step, idx) => {
+        {steps.map((step, idx) => {
           const isCompleted = idx < currentIdx;
           const isCurrent = idx === currentIdx;
 

@@ -7,6 +7,8 @@ import type { Persona, RequestRecord } from "@/lib/types";
 import {
   AvatarInitials,
   ComplianceBadge,
+  DevStageBadge,
+  RequesterStagePill,
   StatusPill,
   TeamTag,
   TimingBadge,
@@ -194,7 +196,22 @@ export function RequestListView({
                 </div>
 
                 <div className="flex min-w-0 flex-col items-start gap-1">
-                  <StatusPill status={req.status} size="xs" />
+                  {isProduct ? (
+                    <>
+                      <StatusPill status={req.status} size="xs" />
+                      <DevStageBadge
+                        devStage={req.devStage}
+                        releasedAt={req.releasedAt}
+                      />
+                    </>
+                  ) : (
+                    <RequesterStagePill
+                      status={req.status}
+                      devStage={req.devStage}
+                      releasedAt={req.releasedAt}
+                      size="xs"
+                    />
+                  )}
                   <div className="flex flex-wrap items-center gap-1">
                     {req.needsUpdate && <UpdateNeededBadge compact />}
                     <ComplianceBadge status={req.complianceStatus} />
@@ -285,7 +302,22 @@ export function RequestListView({
                 </div>
 
                 <div className="flex flex-col items-start gap-1">
-                  <StatusPill status={req.status} size="xs" />
+                  {isProduct ? (
+                    <>
+                      <StatusPill status={req.status} size="xs" />
+                      <DevStageBadge
+                        devStage={req.devStage}
+                        releasedAt={req.releasedAt}
+                      />
+                    </>
+                  ) : (
+                    <RequesterStagePill
+                      status={req.status}
+                      devStage={req.devStage}
+                      releasedAt={req.releasedAt}
+                      size="xs"
+                    />
+                  )}
                   {req.needsUpdate && <UpdateNeededBadge compact />}
                   <ComplianceBadge status={req.complianceStatus} />
                 </div>
@@ -358,7 +390,22 @@ export function RequestListView({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <StatusPill status={req.status} size="xs" />
+                  {isProduct ? (
+                    <>
+                      <StatusPill status={req.status} size="xs" />
+                      <DevStageBadge
+                        devStage={req.devStage}
+                        releasedAt={req.releasedAt}
+                      />
+                    </>
+                  ) : (
+                    <RequesterStagePill
+                      status={req.status}
+                      devStage={req.devStage}
+                      releasedAt={req.releasedAt}
+                      size="xs"
+                    />
+                  )}
                   {req.needsUpdate && <UpdateNeededBadge compact />}
                   <ComplianceBadge status={req.complianceStatus} />
                 </div>

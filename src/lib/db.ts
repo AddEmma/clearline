@@ -7,7 +7,10 @@ import type { TeamName } from "./types";
 
 const globalForDb = globalThis as unknown as {
   __requestTrackerDb?: DatabaseSync;
+  __requestTrackerSchemaVersion?: number;
 };
+
+const SCHEMA_VERSION = 3;
 
 const DB_DIR = path.join(process.cwd(), "data");
 const DB_PATH = path.join(DB_DIR, "request-tracker.db");
@@ -38,7 +41,13 @@ function initSchema(db: DatabaseSync): void {
       latest_update_summary TEXT NOT NULL,
       latest_update_at TEXT NOT NULL,
       submitted_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL
+      updated_at TEXT NOT NULL,
+      conversation_id TEXT,
+      submission_token TEXT,
+      discovery_details_json TEXT,
+      dev_stage TEXT NOT NULL DEFAULT 'none',
+      released_at TEXT,
+      release_note TEXT
     );
 
     CREATE TABLE IF NOT EXISTS request_updates (
@@ -69,6 +78,65 @@ function initSchema(db: DatabaseSync): void {
 
     CREATE INDEX IF NOT EXISTS idx_notifications_recipient_id
       ON notifications(recipient_id);
+
+    CREATE TABLE IF NOT EXISTS conversation_messages (
+      message_id TEXT PRIMARY KEY,
+      conversation_id TEXT NOT NULL,
+      role TEXT NOT NULL,
+      content TEXT NOT NULL,
+      display_text TEXT NOT NULL,
+      state TEXT NOT NULL DEFAULT '',
+      client_message_id TEXT NOT NULL DEFAULT '',
+      created_by TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_conversation_messages_conv_id
+      ON conversation_messages(conversation_id);
+
+    CREATE INDEX IF NOT EXISTS idx_conversation_messages_client_msg
+      ON conversation_messages(conversation_id, client_message_id);
+  `);
+
+  // Idempotent migration for existing SQLite databases created before v2
+  const columns = db
+    .prepare("PRAGMA table_info(requests)")
+    .all() as Array<{ name: string }>;
+  const existingCols = new Set(columns.map((c) => c.name));
+
+  const newCols: Array<[string, string]> = [
+    ["conversation_id", "TEXT"],
+    ["submission_token", "TEXT"],
+    ["discovery_details_json", "TEXT"],
+    ["dev_stage", "TEXT NOT NULL DEFAULT 'none'"],
+    ["released_at", "TEXT"],
+    ["release_note", "TEXT"],
+  ];
+
+  for (const [colName, colType] of newCols) {
+    if (!existingCols.has(colName)) {
+      db.exec(`ALTER TABLE requests ADD COLUMN ${colName} ${colType};`);
+    }
+  }
+
+  // Idempotent backfill for existing rows that have not been assigned a dev stage yet
+  db.exec(`
+    UPDATE requests
+      SET dev_stage = 'live', released_at = COALESCE(released_at, latest_update_at, updated_at)
+      WHERE status = 'Done' AND (dev_stage IS NULL OR dev_stage = 'none');
+    UPDATE requests
+      SET dev_stage = 'in_development'
+      WHERE status = 'In progress' AND (dev_stage IS NULL OR dev_stage = 'none');
+    UPDATE requests
+      SET dev_stage = 'user_engagement'
+      WHERE status = 'Under review' AND (dev_stage IS NULL OR dev_stage = 'none');
+  `);
+
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_requests_conversation_id
+      ON requests(conversation_id);
+    CREATE INDEX IF NOT EXISTS idx_requests_submission_token
+      ON requests(submission_token);
   `);
 }
 
@@ -78,12 +146,14 @@ function seedData(db: DatabaseSync): void {
       id, title, problem, team, requester_name, requester_id, source,
       status, priority, roadmap_link, timing_type, timing_label, timing_end_date,
       next_review_label, next_review_date, compliance_status, compliance_note,
-      latest_update_summary, latest_update_at, submitted_at, updated_at
+      latest_update_summary, latest_update_at, submitted_at, updated_at,
+      dev_stage, released_at, release_note
     ) VALUES (
       ?, ?, ?, ?, ?, ?, ?,
       ?, ?, ?, ?, ?, ?,
       ?, ?, ?, ?,
-      ?, ?, ?, ?
+      ?, ?, ?, ?,
+      ?, ?, ?
     )
   `);
 
@@ -123,7 +193,16 @@ function seedData(db: DatabaseSync): void {
         req.latestUpdateSummary,
         req.latestUpdateAt,
         req.submittedAt,
-        req.updatedAt
+        req.updatedAt,
+        req.status === "Done"
+          ? "live"
+          : req.status === "In progress"
+            ? "in_development"
+            : req.status === "Under review"
+              ? "user_engagement"
+              : "none",
+        req.status === "Done" ? req.latestUpdateAt : null,
+        null
       );
 
       for (const update of req.updates) {
@@ -159,6 +238,10 @@ function seedData(db: DatabaseSync): void {
 
 export function getDb(): DatabaseSync {
   if (globalForDb.__requestTrackerDb) {
+    if (globalForDb.__requestTrackerSchemaVersion !== SCHEMA_VERSION) {
+      initSchema(globalForDb.__requestTrackerDb);
+      globalForDb.__requestTrackerSchemaVersion = SCHEMA_VERSION;
+    }
     return globalForDb.__requestTrackerDb;
   }
 
@@ -175,6 +258,7 @@ export function getDb(): DatabaseSync {
   }
 
   globalForDb.__requestTrackerDb = db;
+  globalForDb.__requestTrackerSchemaVersion = SCHEMA_VERSION;
   return db;
 }
 
@@ -182,6 +266,7 @@ export function resetDatabase(): void {
   const db = getDb();
   db.exec("BEGIN TRANSACTION;");
   try {
+    db.exec("DELETE FROM conversation_messages;");
     db.exec("DELETE FROM notifications;");
     db.exec("DELETE FROM request_updates;");
     db.exec("DELETE FROM requests;");

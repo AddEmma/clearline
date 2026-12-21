@@ -1,7 +1,14 @@
 import {
   OPEN_STATUSES,
+  REQUEST_STATUSES,
+  type DevStage,
+  type Persona,
+  type PersonaRole,
+  type RequestCounts,
   type RequestRecord,
   type RequestStatus,
+  type RequesterDisplayStatus,
+  type RequesterStage,
   type TeamName,
   type TimingType,
 } from "./types";
@@ -237,4 +244,113 @@ export function sortRequests(
     if (a.needsUpdate !== b.needsUpdate) return a.needsUpdate ? -1 : 1;
     return b.latestUpdateAt.localeCompare(a.latestUpdateAt);
   });
+}
+
+export function canViewAllTeams(role: PersonaRole): boolean {
+  return role === "product";
+}
+
+export function isRequestVisibleToPersona(
+  request: { team: TeamName; requesterId: string },
+  persona: Pick<Persona, "id" | "role" | "team">
+): boolean {
+  if (canViewAllTeams(persona.role)) return true;
+  if (persona.team && request.team === persona.team) return true;
+  if (persona.id && request.requesterId === persona.id) return true;
+  return false;
+}
+
+export function computeRequestCounts(requests: RequestRecord[]): RequestCounts {
+  const byStatus = Object.fromEntries(
+    REQUEST_STATUSES.map((s) => [s, 0])
+  ) as Record<RequestStatus, number>;
+
+  let needsUpdate = 0;
+  let compliance = 0;
+
+  for (const r of requests) {
+    byStatus[r.status] = (byStatus[r.status] ?? 0) + 1;
+    if (r.needsUpdate) needsUpdate += 1;
+    if (r.complianceStatus === "review" || r.complianceStatus === "blocked") {
+      compliance += 1;
+    }
+  }
+
+  return {
+    all: requests.length,
+    byStatus,
+    needsUpdate,
+    compliance,
+  };
+}
+
+export const DEV_STAGE_LABELS: Record<DevStage, string> = {
+  none: "Not started",
+  user_engagement: "User Engagement",
+  in_development: "In Development",
+  testing: "Testing",
+  live: "Live / Production",
+};
+
+export const REQUESTER_STAGE_META: Record<
+  RequesterStage,
+  { subtitle: string; dotColor: string; description: string }
+> = {
+  Queued: {
+    subtitle: "Accepted & waiting in line",
+    dotColor: "#64748b",
+    description: "Valid request saved in the queue; no delivery commitment yet.",
+  },
+  Submitted: {
+    subtitle: "Received; not yet reviewed",
+    dotColor: "#94a3b8",
+    description: "Logged and waiting for Product Team intake review.",
+  },
+  "User Engagement": {
+    subtitle: "Clarifying with your team",
+    dotColor: "#f59e0b",
+    description:
+      "Product is validating requirements and workflows with your team.",
+  },
+  "In Development": {
+    subtitle: "Engineers are building it",
+    dotColor: "#3b82f6",
+    description: "Active engineering work is underway.",
+  },
+  Testing: {
+    subtitle: "In QA & verification",
+    dotColor: "#8b5cf6",
+    description:
+      "Feature is built and going through testing before release.",
+  },
+  "Live / Production": {
+    subtitle: "Released & live for users",
+    dotColor: "#10b981",
+    description: "Deployed to production and ready to use.",
+  },
+};
+
+export function getRequesterStage(req: {
+  status: RequestStatus;
+  devStage?: DevStage | null;
+}): RequesterDisplayStatus {
+  if (req.status === "Declined") return "Declined";
+  if (req.status === "Withdrawn") return "Withdrawn";
+  if (req.status === "Done" || req.devStage === "live") {
+    return "Live / Production";
+  }
+  if (req.devStage === "testing") return "Testing";
+  if (req.devStage === "in_development") return "In Development";
+  if (req.devStage === "user_engagement") return "User Engagement";
+  if (req.status === "Submitted") return "Submitted";
+  if (req.status === "Under review") return "User Engagement";
+  if (req.status === "In progress") return "In Development";
+  return "Queued";
+}
+
+export function isLiveInProduction(req: {
+  status: RequestStatus;
+  devStage?: DevStage | null;
+}): boolean {
+  return req.status === "Done" || req.devStage === "live";
 }

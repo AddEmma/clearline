@@ -3,6 +3,7 @@ import { z } from "zod";
 import { getDb } from "@/lib/db";
 import { getRequestById } from "@/lib/queries";
 import { getTodayIso, isOpenStatus } from "@/lib/rules";
+import { mirrorMutationToSheets } from "@/lib/sheetsSync";
 import type { FieldChange } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -105,6 +106,13 @@ export async function POST(
     }
 
     const updated = getRequestById(id, db);
+    if (updated) {
+      void mirrorMutationToSheets({
+        action: "withdraw",
+        request: updated,
+        updates: updated.updates.slice(0, 1),
+      });
+    }
     return NextResponse.json(updated);
   } catch (err) {
     console.error("POST /api/requests/[id]/withdraw failed:", err);

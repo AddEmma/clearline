@@ -1,9 +1,15 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { generateNextId, getDb } from "@/lib/db";
-import { getAllRequestsData, getRequestById } from "@/lib/queries";
-import { getTodayIso } from "@/lib/rules";
-import { PRIORITIES, TEAMS, type FieldChange } from "@/lib/types";
+import { buildCounts, getAllRequestsData, getRequestById } from "@/lib/queries";
+import { getTodayIso, isRequestVisibleToPersona } from "@/lib/rules";
+import { mirrorMutationToSheets } from "@/lib/sheetsSync";
+import {
+  PRIORITIES,
+  TEAMS,
+  type FieldChange,
+  type PersonaRole,
+} from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -32,9 +38,30 @@ const createRequestSchema = z.object({
   complianceNote: z.string().trim().max(600).optional(),
 });
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
+    const url = new URL(request.url);
+    const roleParam = url.searchParams.get("role")?.trim() as
+      | PersonaRole
+      | undefined;
+    const teamParam = url.searchParams.get("team")?.trim() || "";
+    const requesterIdParam = url.searchParams.get("requesterId")?.trim() || "";
+
     const data = getAllRequestsData();
+    if (roleParam && roleParam !== "product") {
+      const scoped = data.requests.filter((r) =>
+        isRequestVisibleToPersona(r, {
+          id: requesterIdParam,
+          role: roleParam,
+          team: teamParam,
+        })
+      );
+      return NextResponse.json({
+        requests: scoped,
+        counts: buildCounts(scoped),
+        today: data.today,
+      });
+    }
     return NextResponse.json(data);
   } catch (err) {
     console.error("GET /api/requests failed:", err);
@@ -143,6 +170,13 @@ export async function POST(request: Request) {
     }
 
     const created = getRequestById(id, db);
+    if (created) {
+      void mirrorMutationToSheets({
+        action: "create",
+        request: created,
+        updates: created.updates.slice(0, 1),
+      });
+    }
     return NextResponse.json(created, { status: 201 });
   } catch (err) {
     console.error("POST /api/requests failed:", err);

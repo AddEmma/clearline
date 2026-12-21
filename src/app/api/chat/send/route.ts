@@ -1,0 +1,270 @@
+import crypto from "node:crypto";
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import {
+  AiAppError,
+  MAX_MESSAGES,
+  MAX_MESSAGE_CHARS,
+  extractJson,
+  generateDiscoveryTurn,
+  normalizeCovered,
+  normalizeSummary,
+  validateConversationId,
+  validateToken,
+} from "@/lib/ai";
+import { getDb } from "@/lib/db";
+
+export const dynamic = "force-dynamic";
+
+interface RawMessageRow {
+  message_id: string;
+  conversation_id: string;
+  role: string;
+  content: string;
+  display_text: string;
+  state: string;
+  client_message_id: string;
+  created_by: string;
+  created_at: string;
+}
+
+const sendSchema = z.object({
+  conversationId: z.string(),
+  clientMessageId: z.string(),
+  text: z.string(),
+  personaId: z.string().trim().min(1).max(80),
+  personaName: z.string().trim().min(1).max(80),
+  personaTeam: z.string().trim().max(80).optional(),
+  personaRole: z.string().trim().min(1).max(40),
+});
+
+export async function POST(request: Request) {
+  try {
+    const body = await request.json().catch(() => ({}));
+    const parsed = sendSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: {
+            code: "INVALID_INPUT",
+            message: parsed.error.issues[0]?.message ?? "Invalid message payload.",
+            retryable: false,
+          },
+        },
+        { status: 400 }
+      );
+    }
+
+    const input = parsed.data;
+    if (input.personaRole === "stakeholder") {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: {
+            code: "FORBIDDEN",
+            message:
+              "Stakeholder accounts have read-only access and cannot send messages.",
+            retryable: false,
+          },
+        },
+        { status: 403 }
+      );
+    }
+
+    const conversationId = validateConversationId(input.conversationId);
+    const clientMessageId = validateToken(
+      input.clientMessageId,
+      "clientMessageId"
+    );
+    const text = input.text.trim();
+    if (!text) {
+      throw new AiAppError(
+        "INVALID_INPUT",
+        "Please type a message.",
+        false,
+        400
+      );
+    }
+    if (text.length > MAX_MESSAGE_CHARS) {
+      throw new AiAppError(
+        "INVALID_INPUT",
+        `Messages are limited to ${MAX_MESSAGE_CHARS} characters.`,
+        false,
+        400
+      );
+    }
+
+    const db = getDb();
+    let msgs = db
+      .prepare(
+        "SELECT * FROM conversation_messages WHERE conversation_id = ? ORDER BY rowid ASC"
+      )
+      .all(conversationId) as unknown as RawMessageRow[];
+
+    if (!msgs.length) {
+      throw new AiAppError(
+        "NOT_FOUND",
+        "This conversation could not be found. Please start a new request.",
+        false,
+        404
+      );
+    }
+
+    const owner = msgs[0].created_by;
+    if (owner && owner !== input.personaId && input.personaRole !== "product") {
+      throw new AiAppError(
+        "FORBIDDEN",
+        "This conversation belongs to another persona.",
+        false,
+        403
+      );
+    }
+
+    const alreadySubmitted = db
+      .prepare("SELECT id FROM requests WHERE conversation_id = ? LIMIT 1")
+      .get(conversationId) as { id: string } | undefined;
+
+    if (alreadySubmitted) {
+      throw new AiAppError(
+        "ALREADY_SUBMITTED",
+        "This conversation has already been submitted. Start a new request to continue.",
+        false,
+        409
+      );
+    }
+
+    // Idempotent check by clientMessageId
+    const existingIdx = msgs.findIndex(
+      (m) => m.role === "user" && m.client_message_id === clientMessageId
+    );
+    if (existingIdx !== -1) {
+      const storedReply = msgs
+        .slice(existingIdx + 1)
+        .find((m) => m.role === "assistant");
+      if (storedReply) {
+        const obj = extractJson(storedReply.content) ?? {};
+        const state =
+          obj.state === "ready_for_review" ? "ready_for_review" : "asking";
+        return NextResponse.json({
+          ok: true,
+          data: {
+            state,
+            message: String(storedReply.display_text || obj.message || ""),
+            covered: normalizeCovered(obj.covered) ?? [],
+            summary:
+              state === "ready_for_review"
+                ? normalizeSummary(obj.summary)
+                : null,
+          },
+        });
+      }
+    } else {
+      if (msgs.length >= MAX_MESSAGES) {
+        throw new AiAppError(
+          "INVALID_INPUT",
+          "This conversation is too long. Please submit it or start a new request.",
+          false,
+          400
+        );
+      }
+
+      // Persist user message BEFORE calling AI so failures never lose what was typed
+      db.prepare(
+        `INSERT INTO conversation_messages (
+          message_id, conversation_id, role, content, display_text,
+          state, client_message_id, created_by, created_at
+        ) VALUES (?, ?, 'user', ?, ?, '', ?, ?, ?)`
+      ).run(
+        crypto.randomUUID(),
+        conversationId,
+        text,
+        text,
+        clientMessageId,
+        input.personaId,
+        new Date().toISOString()
+      );
+
+      msgs = db
+        .prepare(
+          "SELECT * FROM conversation_messages WHERE conversation_id = ? ORDER BY rowid ASC"
+        )
+        .all(conversationId) as unknown as RawMessageRow[];
+    }
+
+    const history = msgs.map((m) => ({
+      role: (m.role === "user" ? "user" : "assistant") as "user" | "assistant",
+      content: m.content,
+    }));
+
+    if (history[history.length - 1]?.role !== "user") {
+      throw new AiAppError("INVALID_INPUT", "Nothing to answer yet.", false, 400);
+    }
+
+    const turn = await generateDiscoveryTurn({
+      history,
+      personaName: input.personaName,
+      personaTeam: input.personaTeam,
+    });
+
+    const assistantPayload = JSON.stringify({
+      state: turn.state,
+      message: turn.message,
+      covered: turn.covered,
+      summary: turn.summary,
+      ...(turn.collected ? { collected: turn.collected } : {}),
+      ...(typeof turn.step === "number" ? { step: turn.step } : {}),
+    });
+
+    db.prepare(
+      `INSERT INTO conversation_messages (
+        message_id, conversation_id, role, content, display_text,
+        state, client_message_id, created_by, created_at
+      ) VALUES (?, ?, 'assistant', ?, ?, ?, '', ?, ?)`
+    ).run(
+      crypto.randomUUID(),
+      conversationId,
+      assistantPayload,
+      turn.message,
+      turn.state,
+      input.personaId,
+      new Date().toISOString()
+    );
+
+    return NextResponse.json({
+      ok: true,
+      data: {
+        state: turn.state,
+        message: turn.message,
+        covered: turn.covered,
+        summary: turn.summary,
+      },
+    });
+  } catch (err) {
+    if (err instanceof AiAppError) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: {
+            code: err.code,
+            message: err.message,
+            retryable: err.retryable,
+          },
+        },
+        { status: err.httpStatus }
+      );
+    }
+    console.error("POST /api/chat/send failed:", err);
+    return NextResponse.json(
+      {
+        ok: false,
+        error: {
+          code: "UNEXPECTED",
+          message: "Something went wrong while generating a reply. Please retry.",
+          retryable: true,
+        },
+      },
+      { status: 500 }
+    );
+  }
+}

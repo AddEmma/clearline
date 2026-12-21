@@ -2,8 +2,11 @@ import type { DatabaseSync } from "node:sqlite";
 import { getDb } from "./db";
 import { computeNeedsUpdate, getTodayIso } from "./rules";
 import {
+  DEV_STAGES,
   REQUEST_STATUSES,
   type ComplianceStatus,
+  type DevStage,
+  type DiscoveryDetails,
   type FieldChange,
   type NotificationRecord,
   type RequestCounts,
@@ -36,6 +39,12 @@ interface RawRequestRow {
   latest_update_at: string;
   submitted_at: string;
   updated_at: string;
+  conversation_id: string | null;
+  submission_token: string | null;
+  discovery_details_json: string | null;
+  dev_stage: string | null;
+  released_at: string | null;
+  release_note: string | null;
 }
 
 interface RawUpdateRow {
@@ -76,6 +85,50 @@ function mapUpdateRow(row: RawUpdateRow): RequestUpdateRecord {
     reason: row.reason,
     createdAt: row.created_at,
   };
+}
+
+export function parseDiscoveryDetails(
+  raw: string | null | undefined
+): DiscoveryDetails | null {
+  if (!raw || !raw.trim()) return null;
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return null;
+    }
+    const keys: Array<keyof DiscoveryDetails> = [
+      "intended_users",
+      "current_workaround",
+      "business_impact",
+      "desired_outcome",
+      "urgency",
+      "target_date",
+      "platform",
+      "constraints",
+      "open_questions",
+    ];
+    const out: DiscoveryDetails = {};
+    let hasValue = false;
+    for (const key of keys) {
+      const val = parsed[key];
+      const str =
+        val === null || val === undefined
+          ? ""
+          : Array.isArray(val)
+            ? val
+                .map((item) => String(item ?? "").trim())
+                .filter(Boolean)
+                .join("\n")
+            : String(val).trim();
+      if (str) {
+        out[key] = str;
+        hasValue = true;
+      }
+    }
+    return hasValue ? out : null;
+  } catch {
+    return null;
+  }
 }
 
 function mapRequestRow(
@@ -119,6 +172,14 @@ function mapRequestRow(
     latestUpdateAt: row.latest_update_at,
     submittedAt: row.submitted_at,
     updatedAt: row.updated_at,
+    conversationId: row.conversation_id ?? null,
+    submissionToken: row.submission_token ?? null,
+    discoveryDetails: parseDiscoveryDetails(row.discovery_details_json),
+    devStage: (DEV_STAGES.includes(row.dev_stage as DevStage)
+      ? row.dev_stage
+      : "none") as DevStage,
+    releasedAt: row.released_at ?? null,
+    releaseNote: row.release_note ?? null,
     needsUpdate,
     needsUpdateReason: reason,
     updates,
@@ -232,4 +293,35 @@ export function getNotificationsForRecipient(
 
   const unreadCount = notifications.filter((n) => !n.isRead).length;
   return { notifications, unreadCount };
+}
+
+export function getAllSyncExportData(dbOverride?: DatabaseSync): {
+  requests: RequestRecord[];
+  updates: RequestUpdateRecord[];
+  notifications: NotificationRecord[];
+} {
+  const db = dbOverride ?? getDb();
+  const { requests } = getAllRequestsData(db);
+
+  const updateRows = db
+    .prepare("SELECT * FROM request_updates ORDER BY created_at ASC, id ASC")
+    .all() as unknown as RawUpdateRow[];
+
+  const notificationRows = db
+    .prepare("SELECT * FROM notifications ORDER BY created_at ASC, id ASC")
+    .all() as unknown as RawNotificationRow[];
+
+  return {
+    requests,
+    updates: updateRows.map(mapUpdateRow),
+    notifications: notificationRows.map((row) => ({
+      id: row.id,
+      requestId: row.request_id,
+      recipientId: row.recipient_id,
+      title: row.title,
+      message: row.message,
+      isRead: row.is_read === 1,
+      createdAt: row.created_at,
+    })),
+  };
 }
