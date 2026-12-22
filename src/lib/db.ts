@@ -13,12 +13,10 @@ const globalForDb = globalThis as unknown as {
   __requestTrackerDemoSchemaVersion?: number;
 };
 
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 6;
 
 function shouldSeedDemoData(): boolean {
-  if (process.env.SEED_DEMO_DATA === "true") return true;
-  if (process.env.SEED_DEMO_DATA === "false") return false;
-  return process.env.NODE_ENV !== "production";
+  return process.env.SEED_DEMO_DATA === "true";
 }
 
 const SEEDED_MOCK_USER_IDS = [
@@ -200,24 +198,28 @@ function initSchema(
     );
   `);
 
-  // One-time cleanup of mock/dummy seed data on Production (preserves real Google & demo accounts)
+  // One-time cleanup of mock/dummy seed data on primary DB (preserves real Google & demo accounts)
   if (!isDemo && !shouldSeedDemoData()) {
     const cleaned = db
-      .prepare("SELECT value FROM app_meta WHERE key = 'prod_mock_cleared_v1'")
+      .prepare("SELECT value FROM app_meta WHERE key = 'primary_mock_cleared_v2'")
       .get() as { value: string } | undefined;
 
     if (!cleaned) {
       db.exec("BEGIN TRANSACTION;");
       try {
         const seedRequestIds = SEED_REQUESTS.map((r) => r.id);
+        const userPlaceholders = SEEDED_MOCK_USER_IDS.map(() => "?").join(", ");
         if (seedRequestIds.length > 0) {
           const reqPlaceholders = seedRequestIds.map(() => "?").join(", ");
           db.prepare(
-            `DELETE FROM requests WHERE id IN (${reqPlaceholders})`
-          ).run(...seedRequestIds);
+            `DELETE FROM requests WHERE id IN (${reqPlaceholders}) OR requester_id IN (${userPlaceholders})`
+          ).run(...seedRequestIds, ...SEEDED_MOCK_USER_IDS);
+        } else {
+          db.prepare(
+            `DELETE FROM requests WHERE requester_id IN (${userPlaceholders})`
+          ).run(...SEEDED_MOCK_USER_IDS);
         }
 
-        const userPlaceholders = SEEDED_MOCK_USER_IDS.map(() => "?").join(", ");
         db.prepare(
           `DELETE FROM notifications WHERE recipient_id IN (${userPlaceholders})`
         ).run(...SEEDED_MOCK_USER_IDS);
@@ -226,7 +228,7 @@ function initSchema(
         ).run(...SEEDED_MOCK_USER_IDS);
 
         db.prepare(
-          "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('prod_mock_cleared_v1', '1')"
+          "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('primary_mock_cleared_v2', '1')"
         ).run();
         db.exec("COMMIT;");
       } catch (err) {
