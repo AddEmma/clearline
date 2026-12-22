@@ -328,14 +328,14 @@ function SidebarContent({
           })}
         </ul>
 
-        {/* Teams Section (Product Team only) */}
+        {/* Departments Section (Product Team only) */}
         {canSeeAllTeams && (
           <>
             {collapsed ? (
               <div className="my-3 border-t border-[var(--border-hairline)]" />
             ) : (
               <div className="mb-1.5 mt-6 px-2.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--text-muted)]">
-                Teams
+                Departments
               </div>
             )}
             <ul className="space-y-0.5">
@@ -349,8 +349,8 @@ function SidebarContent({
                     }
                     onCloseMobile();
                   }}
-                  title={collapsed ? `All teams (${counts.all})` : undefined}
-                  aria-label={collapsed ? `All teams (${counts.all})` : undefined}
+                  title={collapsed ? `All departments (${counts.all})` : undefined}
+                  aria-label={collapsed ? `All departments (${counts.all})` : undefined}
                   className={`flex h-8 items-center rounded-lg text-xs font-medium transition-colors ${
                     collapsed
                       ? "mx-auto w-9 justify-center px-0"
@@ -370,7 +370,7 @@ function SidebarContent({
                     />
                   ) : (
                     <>
-                      <span>All teams</span>
+                      <span>All departments</span>
                       <span className="text-[11px] tabular-nums text-[var(--text-muted)]">
                         {counts.all}
                       </span>

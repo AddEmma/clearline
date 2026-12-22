@@ -91,6 +91,9 @@ export type PersonaRole = "requester" | "product" | "stakeholder";
 export const SIGNUP_TEAMS = ["Ops", "Logistics", "Finance", "BD"] as const;
 export type SignupTeamName = (typeof SIGNUP_TEAMS)[number];
 
+export const ONBOARDING_DEPARTMENTS = [...SIGNUP_TEAMS, "Product"] as const;
+export type OnboardingDepartmentName = (typeof ONBOARDING_DEPARTMENTS)[number];
+
 export interface Persona {
   id: string;
   name: string;
@@ -104,6 +107,7 @@ export interface Persona {
 export interface AuthUser extends Persona {
   email: string;
   isActive: boolean;
+  canSelectProductManager?: boolean;
 }
 
 export const DEMO_PERSONAS: readonly Persona[] = [

@@ -3,7 +3,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   CalendarRange,
+  Check,
   CheckCircle2,
+  ChevronDown,
   Kanban,
   List,
   Search,
@@ -24,11 +26,11 @@ import {
   TEAMS,
   type AuthUser,
   type NotificationRecord,
+  type OnboardingDepartmentName,
   type RequestCounts,
   type RequestRecord,
   type RequestStatus,
   type RequesterDisplayStatus,
-  type SignupTeamName,
   type TeamName,
 } from "@/lib/types";
 import { BrandLogo } from "./BrandLogo";
@@ -79,12 +81,12 @@ const SECTION_HEADINGS: Record<
   all: {
     title: "All Requests",
     subtitle:
-      "Every submitted request across teams — see what is committed, estimated, or waiting for review.",
+      "Every submitted request across departments — see what is committed, estimated, or waiting for review.",
   },
   mine: {
     title: "Requests",
     subtitle:
-      "Track your team's submitted requests, status changes, and timing updates — or withdraw your own open items.",
+      "Track your department's submitted requests, status changes, and timing updates — or withdraw your own open items.",
   },
   insights: {
     title: "Dashboard",
@@ -116,7 +118,12 @@ export function RequestTrackerApp({
   const [activePersona, setActivePersona] = useState<AuthUser>(currentUser);
   const [theme, setTheme] = useState<"light" | "dark">("light");
   const [usersOpen, setUsersOpen] = useState(false);
-  const [onboardingTeam, setOnboardingTeam] = useState<SignupTeamName>("Ops");
+  const [onboardingTeam, setOnboardingTeam] =
+    useState<OnboardingDepartmentName>(
+      currentUser.canSelectProductManager ? "Product" : "Ops"
+    );
+  const [onboardingDropdownOpen, setOnboardingDropdownOpen] = useState(false);
+  const onboardingDropdownRef = useRef<HTMLDivElement | null>(null);
   const [savingTeam, setSavingTeam] = useState(false);
 
   const [activeNav, setActiveNav] = useState<NavSection>(
@@ -180,6 +187,29 @@ export function RequestTrackerApp({
   const showToast = useCallback((message: string) => {
     setToast(message);
   }, []);
+
+  useEffect(() => {
+    if (!onboardingDropdownOpen) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (
+        onboardingDropdownRef.current &&
+        !onboardingDropdownRef.current.contains(e.target as Node)
+      ) {
+        setOnboardingDropdownOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setOnboardingDropdownOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [onboardingDropdownOpen]);
 
   useEffect(() => {
     if (!toast) return;
@@ -645,12 +675,25 @@ export function RequestTrackerApp({
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data?.user) {
-        showToast(data?.error || "Could not save your team.");
+        showToast(data?.error || "Could not save your department.");
         return;
       }
-      setActivePersona(data.user as AuthUser);
-      await refreshRequests(data.user as AuthUser);
-      showToast(`Welcome! Your workspace is scoped to ${data.user.team}.`);
+      const savedUser = data.user as AuthUser;
+      setActivePersona(savedUser);
+      setSelectedTeam("All");
+      setActiveNav(
+        savedUser.role === "product"
+          ? "all"
+          : savedUser.role === "requester"
+            ? "mine"
+            : "all"
+      );
+      await refreshRequests(savedUser);
+      showToast(
+        savedUser.role === "product"
+          ? "Welcome! Signed in as Product Manager."
+          : `Welcome! Your workspace is scoped to ${savedUser.team}.`
+      );
     } finally {
       setSavingTeam(false);
     }
@@ -841,7 +884,7 @@ export function RequestTrackerApp({
     setDrawerMode("overview");
     if (!canSeeAllTeams) {
       showToast(
-        `Request ${blockedId} is outside your ${activePersona.team} team workspace.`
+        `Request ${blockedId} is outside your ${activePersona.team} department workspace.`
       );
     }
   }, [
@@ -855,8 +898,7 @@ export function RequestTrackerApp({
     showToast,
   ]);
 
-  const needsTeamOnboarding =
-    activePersona.role !== "product" && activePersona.team === "Not stated";
+  const needsTeamOnboarding = activePersona.team === "Not stated";
 
   // Freeze dedicated workspace scroll pane while any drawer, modal, or mobile menu is open
   const hasOpenOverlay =
@@ -874,20 +916,53 @@ export function RequestTrackerApp({
 
   const heading = SECTION_HEADINGS[activeNav];
 
-  // Dedicated full-page team selection for first-time Google Sign-In users
+  // Dedicated full-page department selection for first-time Google Sign-In users
   if (needsTeamOnboarding) {
-    const teamDescriptions: Record<SignupTeamName, string> = {
-      Ops: "Operations & warehouse workflows",
-      Logistics: "Deliveries, transfers & fleet",
-      Finance: "Budgets, payments & audits",
-      BD: "Buyers, pricing & growth",
+    const departmentMeta: Record<
+      OnboardingDepartmentName,
+      { label: string; desc: string; color: string }
+    > = {
+      Product: {
+        label: "Product Manager",
+        desc: "Review, plan & manage all departments",
+        color: "#7c3aed",
+      },
+      Ops: {
+        label: "Ops",
+        desc: "Operations & warehouse workflows",
+        color: "#4f46e5",
+      },
+      Logistics: {
+        label: "Logistics",
+        desc: "Deliveries, transfers & fleet",
+        color: "#0284c7",
+      },
+      Finance: {
+        label: "Finance",
+        desc: "Budgets, payments & audits",
+        color: "#059669",
+      },
+      BD: {
+        label: "BD",
+        desc: "Buyers, pricing & growth",
+        color: "#d97706",
+      },
     };
+    const availableOptions: OnboardingDepartmentName[] =
+      activePersona.canSelectProductManager
+        ? ["Product", ...SIGNUP_TEAMS]
+        : [...SIGNUP_TEAMS];
+    const effectiveSelection: OnboardingDepartmentName =
+      availableOptions.includes(onboardingTeam)
+        ? onboardingTeam
+        : availableOptions[0];
+    const selectedDept = departmentMeta[effectiveSelection];
 
     return (
       <div className="flex min-h-dvh flex-col items-center justify-center bg-[var(--bg-canvas)] px-4 py-10">
-        <div className="w-full max-w-[440px] space-y-6">
+        <div className="w-full max-w-[420px] space-y-6">
           <div className="flex flex-col items-center text-center">
-            <BrandLogo size={42} className="shadow-sm" />
+            <BrandLogo size={46} className="shadow-sm" />
             <h1 className="mt-3.5 font-display text-2xl font-bold tracking-tight text-[var(--text-primary)]">
               Welcome, {activePersona.name}
             </h1>
@@ -897,67 +972,136 @@ export function RequestTrackerApp({
           </div>
 
           <div
-            className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6"
+            className="space-y-5 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6"
             style={{ boxShadow: "var(--shadow-popover)" }}
           >
-            <h2 className="font-display text-base font-semibold text-[var(--text-primary)]">
-              Select your team
-            </h2>
-            <p className="mt-1 text-xs leading-[18px] text-[var(--text-secondary)]">
-              Choose the team you belong to so Clearline shows you the right
-              requests and tracks them under your team.
-            </p>
+            <div>
+              <h2 className="font-display text-base font-semibold text-[var(--text-primary)]">
+                Select your department
+              </h2>
+              <p className="mt-1 text-xs leading-[18px] text-[var(--text-secondary)]">
+                Clearline will show requests belonging to your department.
+              </p>
+            </div>
 
-            <div
-              role="radiogroup"
-              aria-label="Select your team"
-              className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2"
-            >
-              {SIGNUP_TEAMS.map((t) => {
-                const selected = onboardingTeam === t;
-                return (
-                  <button
-                    key={t}
-                    type="button"
-                    role="radio"
-                    aria-checked={selected}
-                    onClick={() => setOnboardingTeam(t)}
-                    className={`flex flex-col items-start rounded-xl border p-3.5 text-left transition-all ${
-                      selected
-                        ? "border-[var(--accent)] bg-[var(--accent-soft)] ring-1 ring-[var(--accent)]"
-                        : "border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-row-hover)]"
-                    }`}
-                  >
-                    <span
-                      className={`text-sm font-semibold ${
-                        selected
-                          ? "text-[var(--accent-text)]"
-                          : "text-[var(--text-primary)]"
-                      }`}
-                    >
-                      {t}
-                    </span>
-                    <span className="mt-0.5 text-[11px] leading-[15px] text-[var(--text-muted)]">
-                      {teamDescriptions[t]}
-                    </span>
-                  </button>
-                );
-              })}
+            <div ref={onboardingDropdownRef} className="relative space-y-1.5">
+              <label
+                htmlFor="onboarding-department-trigger"
+                className="block text-xs font-medium text-[var(--text-secondary)]"
+              >
+                Department
+              </label>
+              <button
+                id="onboarding-department-trigger"
+                type="button"
+                aria-haspopup="listbox"
+                aria-expanded={onboardingDropdownOpen}
+                onClick={() => setOnboardingDropdownOpen((v) => !v)}
+                className={`flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl border bg-[var(--bg-subtle)] px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--bg-surface)] ${
+                  onboardingDropdownOpen
+                    ? "border-[var(--accent)] ring-2 ring-[var(--accent)]/20"
+                    : "border-[var(--border-hairline)] hover:border-[var(--border-strong)]"
+                }`}
+              >
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <span
+                    className="h-2.5 w-2.5 shrink-0 rounded-full"
+                    style={{ backgroundColor: selectedDept.color }}
+                    aria-hidden="true"
+                  />
+                  <div className="min-w-0">
+                    <div className="text-sm font-semibold leading-tight text-[var(--text-primary)]">
+                      {selectedDept.label}
+                    </div>
+                    <div className="truncate text-xs text-[var(--text-muted)]">
+                      {selectedDept.desc}
+                    </div>
+                  </div>
+                </div>
+                <ChevronDown
+                  className={`h-4 w-4 shrink-0 text-[var(--text-muted)] transition-transform ${
+                    onboardingDropdownOpen ? "rotate-180" : ""
+                  }`}
+                  aria-hidden="true"
+                />
+              </button>
+
+              {onboardingDropdownOpen && (
+                <div
+                  role="listbox"
+                  aria-label="Select your department"
+                  className="animate-scale-in absolute left-0 right-0 z-20 mt-1.5 space-y-0.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] p-1.5"
+                  style={{ boxShadow: "var(--shadow-popover)" }}
+                >
+                  {availableOptions.map((t) => {
+                    const selected = effectiveSelection === t;
+                    const meta = departmentMeta[t];
+                    return (
+                      <div key={t}>
+                        <button
+                          type="button"
+                          role="option"
+                          aria-selected={selected}
+                          onClick={() => {
+                            setOnboardingTeam(t);
+                            setOnboardingDropdownOpen(false);
+                          }}
+                          className={`flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg px-3 py-2 text-left transition-colors ${
+                            selected
+                              ? "bg-[var(--accent-soft)]"
+                              : "hover:bg-[var(--bg-subtle)]"
+                          }`}
+                        >
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            <span
+                              className="h-2.5 w-2.5 shrink-0 rounded-full"
+                              style={{ backgroundColor: meta.color }}
+                              aria-hidden="true"
+                            />
+                            <div className="min-w-0">
+                              <div className="text-xs font-semibold text-[var(--text-primary)]">
+                                {meta.label}
+                              </div>
+                              <div className="truncate text-xs text-[var(--text-muted)]">
+                                {meta.desc}
+                              </div>
+                            </div>
+                          </div>
+                          {selected && (
+                            <Check
+                              className="h-4 w-4 shrink-0 text-[var(--accent-text)]"
+                              aria-hidden="true"
+                            />
+                          )}
+                        </button>
+                        {t === "Product" &&
+                          activePersona.canSelectProductManager && (
+                            <div className="my-1 border-t border-[var(--border-hairline)]" />
+                          )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             <button
               type="button"
               disabled={savingTeam}
               onClick={() => void handleSaveOnboardingTeam()}
-              className="mt-5 h-10 w-full rounded-xl bg-[var(--accent)] text-sm font-semibold text-[var(--accent-fg)] shadow-sm transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-60"
+              className="h-10 w-full cursor-pointer rounded-xl bg-[var(--accent)] text-sm font-semibold text-[var(--accent-fg)] shadow-sm transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-60"
             >
-              {savingTeam ? "Saving..." : `Continue as ${onboardingTeam}`}
+              {savingTeam
+                ? "Saving..."
+                : effectiveSelection === "Product"
+                  ? "Continue as Product Manager"
+                  : `Continue to ${selectedDept.label}`}
             </button>
 
             <button
               type="button"
               onClick={() => void handleSignOut()}
-              className="mt-3 w-full text-center text-xs font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
+              className="w-full cursor-pointer text-center text-xs font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
             >
               Use a different Google account
             </button>
@@ -1067,7 +1211,7 @@ export function RequestTrackerApp({
                 activeNav !== "guide" &&
                 activeNav !== "assistant" && (
                   <span className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2.5 py-0.5 font-sans text-[11px] font-medium text-[var(--text-muted)]">
-                    {activePersona.team} team
+                    {activePersona.team} department
                   </span>
                 )}
               {canSeeAllTeams &&
@@ -1251,10 +1395,10 @@ export function RequestTrackerApp({
                       onChange={(e) =>
                         setSelectedTeam(e.target.value as "All" | TeamName)
                       }
-                      aria-label="Filter by team"
+                      aria-label="Filter by department"
                       className="h-9 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-0 text-xs font-medium text-[var(--text-primary)] outline-none transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] focus:border-[var(--accent)]"
                     >
-                      <option value="All">Team: All</option>
+                      <option value="All">Department: All</option>
                       {TEAMS.map((t) => (
                         <option key={t} value={t}>
                           {t} ({teamCounts[t] ?? 0})
@@ -1355,7 +1499,7 @@ export function RequestTrackerApp({
             openRequest(target, false);
           } else {
             showToast(
-              `Request ${requestId} is outside your ${activePersona.team} team workspace.`
+              `Request ${requestId} is outside your ${activePersona.team} department workspace.`
             );
           }
         }}

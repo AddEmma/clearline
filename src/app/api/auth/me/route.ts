@@ -4,16 +4,17 @@ import {
   getAllowedEmailDomain,
   getCurrentSession,
   isGoogleOAuthConfigured,
+  isProductAdminEmail,
   mapUserRowToAuthUser,
   type RawUserRow,
 } from "@/lib/auth";
 import { getDb } from "@/lib/db";
-import { SIGNUP_TEAMS } from "@/lib/types";
+import { ONBOARDING_DEPARTMENTS } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
 const patchTeamSchema = z.object({
-  team: z.enum(SIGNUP_TEAMS),
+  team: z.enum(ONBOARDING_DEPARTMENTS),
 });
 
 export async function GET() {
@@ -36,14 +37,7 @@ export async function PATCH(request: Request) {
     const parsed = patchTeamSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
-        { error: "Please select a valid team." },
-        { status: 400 }
-      );
-    }
-
-    if (user.role === "product") {
-      return NextResponse.json(
-        { error: "Product Team accounts already have cross-team access." },
+        { error: "Please select a valid department." },
         { status: 400 }
       );
     }
@@ -52,16 +46,31 @@ export async function PATCH(request: Request) {
       return NextResponse.json(
         {
           error:
-            "Your team is already assigned. Contact the Product Team to change it.",
+            "Your department is already assigned. Contact the Product Team to change it.",
         },
         { status: 403 }
       );
     }
 
     const db = getDb();
-    db.prepare(
-      "UPDATE users SET team = ?, updated_at = ? WHERE id = ?"
-    ).run(parsed.data.team, new Date().toISOString(), user.id);
+    if (parsed.data.team === "Product") {
+      if (!isProductAdminEmail(user.email)) {
+        return NextResponse.json(
+          {
+            error: "Product Manager access is restricted to approved emails.",
+          },
+          { status: 403 }
+        );
+      }
+      db.prepare(
+        "UPDATE users SET role = 'product', team = 'Product', updated_at = ? WHERE id = ?"
+      ).run(new Date().toISOString(), user.id);
+    } else {
+      const nextRole = user.role === "stakeholder" ? "stakeholder" : "requester";
+      db.prepare(
+        "UPDATE users SET role = ?, team = ?, updated_at = ? WHERE id = ?"
+      ).run(nextRole, parsed.data.team, new Date().toISOString(), user.id);
+    }
 
     const row = db
       .prepare("SELECT * FROM users WHERE id = ? LIMIT 1")
@@ -71,7 +80,7 @@ export async function PATCH(request: Request) {
   } catch (err) {
     console.error("PATCH /api/auth/me failed:", err);
     return NextResponse.json(
-      { error: "Failed to save team selection." },
+      { error: "Failed to save department selection." },
       { status: 500 }
     );
   }

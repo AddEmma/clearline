@@ -106,9 +106,9 @@ export async function GET(request: Request) {
       if (userRow.is_active !== 1) {
         return redirectWithError(baseUrl, "account_disabled");
       }
-      if (isAdminEmail && userRow.role !== "product") {
+      if (isAdminEmail) {
         db.prepare(
-          "UPDATE users SET role = 'product', team = 'Product', google_sub = COALESCE(google_sub, ?), updated_at = ? WHERE id = ?"
+          "UPDATE users SET role = 'requester', team = 'Not stated', google_sub = COALESCE(google_sub, ?), updated_at = ? WHERE id = ?"
         ).run(profile.sub || null, nowIso, userRow.id);
         userRow = db
           .prepare("SELECT * FROM users WHERE id = ? LIMIT 1")
@@ -128,8 +128,8 @@ export async function GET(request: Request) {
     } else {
       const id = `g-${crypto.randomUUID().slice(0, 12)}`;
       const displayName = profile.name?.trim() || email.split("@")[0];
-      const initialRole = isAdminEmail ? "product" : "requester";
-      const initialTeam = isAdminEmail ? "Product" : "Not stated";
+      const initialRole = "requester";
+      const initialTeam = "Not stated";
       db.prepare(
         `INSERT INTO users (
           id, email, name, password_hash, role, team, google_sub, is_active, created_at, updated_at

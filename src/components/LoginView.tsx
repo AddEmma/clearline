@@ -300,7 +300,7 @@ export function LoginView({
               <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--accent-soft)] font-mono text-[10px] font-semibold text-[var(--accent-text)]">
                 3
               </span>
-              <span>Select your team (Ops, Logistics, Finance, or BD)</span>
+              <span>Select your department (Ops, Logistics, Finance, or BD)</span>
             </li>
           </ol>
 
@@ -364,7 +364,7 @@ export function LoginView({
                   Demo Mode
                 </h2>
                 <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-                  Select a name and team to test Clearline right away.
+                  Select a name and department to test Clearline right away.
                 </p>
               </div>
               <button
@@ -446,7 +446,7 @@ export function LoginView({
 
                 <div>
                   <span className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
-                    Team
+                    Department
                   </span>
                   <div className="grid grid-cols-2 gap-2">
                     {DEMO_TEAMS.map((item) => {
@@ -503,13 +503,13 @@ export function LoginView({
                         [
                           {
                             id: "requester" as const,
-                            label: "Team Requester",
+                            label: "Department Requester",
                             desc: "Submit & withdraw own requests",
                           },
                           {
                             id: "stakeholder" as const,
                             label: "Stakeholder / Lead",
-                            desc: "Read-only team visibility",
+                            desc: "Read-only department visibility",
                           },
                         ] as const
                       ).map((r) => {

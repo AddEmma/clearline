@@ -187,7 +187,7 @@ export function InsightsDashboardView({
                 color: "var(--text-muted)",
               }}
             >
-              {activePersona.team} team only
+              {activePersona.team} department only
             </span>
           )}
           <span className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-1 text-xs font-medium text-[var(--text-secondary)]">
@@ -427,13 +427,13 @@ export function InsightsDashboardView({
             className="font-display text-sm font-semibold"
             style={{ color: "var(--text-primary)" }}
           >
-            Requests by Team
+            Requests by Department
           </h3>
           <p
             className="mt-0.5 text-xs"
             style={{ color: "var(--text-muted)" }}
           >
-            All {analytics.totalCount} requests grouped by team and current stage.
+            All {analytics.totalCount} requests grouped by department and current stage.
           </p>
 
           {analytics.teamBreakdown.length === 0 ? (

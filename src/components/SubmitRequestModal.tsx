@@ -392,13 +392,13 @@ export function SubmitRequestModal({
             </div>
           </fieldset>
 
-          {/* Team & ownership */}
+          {/* Department & ownership */}
           <fieldset className="space-y-3">
             <legend
               className="text-[11px] font-semibold uppercase tracking-[0.07em]"
               style={{ color: "var(--text-muted)" }}
             >
-              Team & ownership
+              Department & ownership
             </legend>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
@@ -407,7 +407,7 @@ export function SubmitRequestModal({
                   className="mb-1.5 block text-xs font-medium"
                   style={{ color: "var(--text-secondary)" }}
                 >
-                  Requesting team
+                  Requesting department
                 </label>
                 {activePersona.role !== "product" &&
                 TEAMS.includes(activePersona.team as TeamName) ? (
@@ -428,7 +428,7 @@ export function SubmitRequestModal({
                       <span>{team}</span>
                     </span>
                     <span className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-muted)]">
-                      Your team
+                      Your department
                     </span>
                   </div>
                 ) : (

@@ -109,7 +109,7 @@ export function UsersManagementModal({
                 Manage users &amp; roles
               </h2>
               <p className="text-xs text-[var(--text-muted)]">
-                Control team scope, roles, and access for @vitara.ag accounts.
+                Control department scope, roles, and access for @vitara.ag accounts.
               </p>
             </div>
           </div>
@@ -195,7 +195,7 @@ export function UsersManagementModal({
                       <select
                         value={u.team}
                         disabled={busy}
-                        aria-label={`Team for ${u.name}`}
+                        aria-label={`Department for ${u.name}`}
                         onChange={(e) =>
                           void updateUser(u.id, { team: e.target.value })
                         }

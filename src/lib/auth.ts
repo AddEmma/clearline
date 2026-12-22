@@ -106,6 +106,7 @@ export function mapUserRowToAuthUser(row: RawUserRow): AuthUser {
     team: row.team,
     description: roleDescriptionFor(role, row.team),
     isActive: row.is_active === 1,
+    canSelectProductManager: isProductAdminEmail(row.email),
   };
 }
 

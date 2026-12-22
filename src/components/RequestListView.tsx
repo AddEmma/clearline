@@ -93,7 +93,7 @@ export function RequestListView({
           className="mx-auto mt-1 max-w-sm text-xs leading-[18px]"
           style={{ color: "var(--text-muted)" }}
         >
-          Try adjusting your search keywords, team selection, or status filter
+          Try adjusting your search keywords, department selection, or status filter
           to see more requests.
         </p>
         {hasActiveFilters && (
@@ -124,7 +124,7 @@ export function RequestListView({
         <div className="sticky top-0 z-10 hidden grid-cols-[44px_minmax(0,1.65fr)_90px_138px_minmax(0,1fr)_minmax(0,1.15fr)_20px] items-center gap-3 border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-4 py-2.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-muted)] xl:grid">
           <div>ID</div>
           <div>Request</div>
-          <div>Team</div>
+          <div>Department</div>
           <div>Status</div>
           <div>Timing</div>
           <div>Latest update</div>
