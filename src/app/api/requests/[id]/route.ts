@@ -269,7 +269,13 @@ export async function PATCH(
     }
 
     const { id } = await context.params;
-    const body = await request.json();
+    const body = await request.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return NextResponse.json(
+        { error: "Invalid JSON payload." },
+        { status: 400 }
+      );
+    }
 
     // Normalize empty strings to null before regex validation
     const normalizedBody = {
@@ -343,13 +349,9 @@ export async function PATCH(
     let nextReleaseNote: string | null =
       input.releaseNote !== undefined ? input.releaseNote : existing.releaseNote;
 
-    if (
-      nextDevStage === "live" &&
-      nextStatus !== "Declined" &&
-      nextStatus !== "Withdrawn"
-    ) {
-      nextStatus = "Done";
-    }
+    const statusChanged = input.status !== existing.status;
+    const devStageExplicitlyChanged =
+      input.devStage !== undefined && input.devStage !== existing.devStage;
 
     if (nextStatus === "Done") {
       nextDevStage = "live";
@@ -358,18 +360,49 @@ export async function PATCH(
       nextDevStage = "none";
       nextReleasedAt = null;
       nextReleaseNote = null;
+    } else if (devStageExplicitlyChanged && !statusChanged) {
+      if (nextDevStage === "live") {
+        nextStatus = "Done";
+        nextReleasedAt = nextReleasedAt || today;
+      } else if (
+        nextDevStage === "in_development" ||
+        nextDevStage === "testing"
+      ) {
+        nextStatus = "In progress";
+        nextReleasedAt = null;
+        nextReleaseNote = null;
+      } else if (nextDevStage === "user_engagement") {
+        nextReleasedAt = null;
+        nextReleaseNote = null;
+        if (nextStatus === "Submitted") {
+          nextStatus = "Under review";
+        }
+      } else {
+        nextReleasedAt = null;
+        nextReleaseNote = null;
+      }
     } else {
       nextReleasedAt = null;
       nextReleaseNote = null;
       if (
-        (nextDevStage === "in_development" || nextDevStage === "testing") &&
-        nextStatus !== "In progress"
+        nextStatus === "Submitted" ||
+        nextStatus === "Backlog" ||
+        nextStatus === "Planned"
       ) {
-        nextStatus = "In progress";
-      } else if (nextDevStage === "none" && nextStatus === "In progress") {
-        nextDevStage = "in_development";
-      } else if (nextDevStage === "none" && nextStatus === "Under review") {
-        nextDevStage = "user_engagement";
+        if (!(devStageExplicitlyChanged && nextDevStage === "user_engagement")) {
+          nextDevStage = "none";
+        }
+      } else if (nextStatus === "Under review") {
+        if (!devStageExplicitlyChanged || nextDevStage !== "user_engagement") {
+          nextDevStage = "user_engagement";
+        }
+      } else if (nextStatus === "In progress") {
+        if (
+          nextDevStage !== "in_development" &&
+          nextDevStage !== "testing"
+        ) {
+          nextDevStage = "in_development";
+        }
       }
     }
 

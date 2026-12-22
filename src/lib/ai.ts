@@ -290,7 +290,6 @@ export function mapDepartmentToTeam(
   fallbackTeam?: string
 ): TeamName {
   const norm = String(department || "").trim().toLowerCase();
-  if (norm === "ops" || norm.includes("operation")) return "Ops";
   if (
     norm === "logistics" ||
     norm.includes("logistic") ||
@@ -298,6 +297,7 @@ export function mapDepartmentToTeam(
   ) {
     return "Logistics";
   }
+  if (norm === "ops" || norm.includes("operation")) return "Ops";
   if (
     norm === "finance" ||
     norm.includes("financ") ||

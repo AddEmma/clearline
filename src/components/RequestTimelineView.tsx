@@ -11,11 +11,12 @@ import {
   Edit3,
   ShieldCheck,
 } from "lucide-react";
-import { formatShortDate, isOpenStatus } from "@/lib/rules";
+import { formatShortDate, getRequesterStage, isOpenStatus } from "@/lib/rules";
 import type { Persona, RequestRecord } from "@/lib/types";
 import {
   AvatarInitials,
   ComplianceBadge,
+  RequesterStagePill,
   StatusPill,
   TeamTag,
   UpdateNeededBadge,
@@ -526,7 +527,7 @@ export function RequestTimelineView({
                 {/* Glowing Indigo Today Pill */}
                 {todayInRange && (
                   <div
-                    className="pointer-events-none absolute top-1/2 z-30 -translate-x-1/2 -translate-y-1/2"
+                    className="pointer-events-none absolute top-1/2 z-20 -translate-x-1/2 -translate-y-1/2"
                     style={{ left: `${todayPct}%` }}
                   >
                     <span className="inline-flex items-center whitespace-nowrap rounded-full bg-[var(--accent)] px-3 py-1 text-[11px] font-semibold text-[var(--accent-fg)] shadow-sm">
@@ -566,7 +567,7 @@ export function RequestTimelineView({
 
                     // Compute clean card left position clamped so card never clips on the right
                     const anchorPct = dateToPct(entry.startDate);
-                    const CARD_WIDTH_PCT = zoom === "upcoming" ? 39 : 36;
+                    const CARD_WIDTH_PCT = zoom === "upcoming" ? 44 : 42;
                     const clampedLeft = Math.max(
                       1.5,
                       Math.min(anchorPct, 98.5 - CARD_WIDTH_PCT)
@@ -578,7 +579,7 @@ export function RequestTimelineView({
                       todayPct - cardRightEdge > 1.5;
 
                     return (
-                      <div key={req.id} className="relative h-[68px] w-full">
+                      <div key={req.id} className="relative h-[74px] w-full">
                         {/* Subtle dashed connector from overdue card right edge to Today line */}
                         {showOverdueConnector && (
                           <div
@@ -604,9 +605,9 @@ export function RequestTimelineView({
                           style={{
                             left: `${clampedLeft}%`,
                             width: `${CARD_WIDTH_PCT}%`,
-                            minWidth: "330px",
+                            minWidth: "440px",
                           }}
-                          className={`group absolute top-0 z-20 flex h-[68px] cursor-pointer items-center gap-3 rounded-xl border px-3 py-2.5 text-left shadow-[var(--shadow-card)] transition-all duration-150 hover:-translate-y-0.5 hover:shadow-[var(--shadow-card-hover)] active:translate-y-0 ${style.card} ${
+                          className={`group absolute top-0 z-10 flex h-[74px] cursor-pointer items-center gap-3 rounded-xl border px-3 py-2.5 text-left shadow-[var(--shadow-card)] transition-all duration-150 hover:-translate-y-0.5 hover:shadow-[var(--shadow-card-hover)] active:translate-y-0 ${style.card} ${
                             isSelected ? "ring-2 ring-[var(--accent)]" : ""
                           }`}
                         >
@@ -624,14 +625,16 @@ export function RequestTimelineView({
                             <div className="truncate text-xs font-semibold text-[var(--text-primary)] transition-colors group-hover:text-[var(--accent-text)] sm:text-[13px]">
                               {req.title}
                             </div>
-                            <div className="mt-0.5 flex items-center gap-1.5 truncate text-[11px] text-[var(--text-muted)]">
-                              <span className="font-mono font-semibold text-[var(--text-secondary)]">
+                            <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-[var(--text-muted)]">
+                              <span className="shrink-0 font-mono font-semibold text-[var(--text-secondary)]">
                                 {req.id}
                               </span>
-                              <span>·</span>
-                              <span>{req.team}</span>
-                              <span>·</span>
-                              <span>{req.status}</span>
+                              <span className="shrink-0">·</span>
+                              <span className="shrink-0">{req.team}</span>
+                              <span className="shrink-0">·</span>
+                              <span className="shrink-0 whitespace-nowrap">
+                                {isProduct ? req.status : getRequesterStage(req)}
+                              </span>
                             </div>
                           </div>
 
@@ -752,7 +755,7 @@ export function RequestTimelineView({
                     <AvatarInitials name={req.requesterName} size="xs" />
                     <span>{req.requesterName}</span>
                     <span>·</span>
-                    <span>{req.status}</span>
+                    <span>{isProduct ? req.status : getRequesterStage(req)}</span>
                   </div>
                 </div>
               </button>
@@ -815,7 +818,16 @@ export function RequestTimelineView({
                           {req.id}
                         </span>
                         <TeamTag team={req.team} />
-                        <StatusPill status={req.status} size="xs" />
+                        {isProduct ? (
+                          <StatusPill status={req.status} size="xs" />
+                        ) : (
+                          <RequesterStagePill
+                            status={req.status}
+                            devStage={req.devStage}
+                            releasedAt={req.releasedAt}
+                            size="xs"
+                          />
+                        )}
                         <ComplianceBadge status={req.complianceStatus} />
                       </div>
 
@@ -878,7 +890,9 @@ export function RequestTimelineView({
             )}
             <Archive className="h-4 w-4 text-[var(--text-muted)]" />
             <span className="text-[var(--text-primary)]">
-              Closed Archive (Done, Declined, Withdrawn)
+              {isProduct
+                ? "Closed Archive (Done, Declined, Withdrawn)"
+                : "Closed Archive (Live, Declined, Withdrawn)"}
             </span>
           </span>
           <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-1.5 text-[11px] font-semibold tabular-nums text-[var(--text-secondary)]">
@@ -926,13 +940,22 @@ export function RequestTimelineView({
                       </div>
                     </div>
                     <div className="flex flex-wrap items-center gap-1">
-                      <StatusPill status={req.status} size="xs" />
+                      {isProduct ? (
+                        <StatusPill status={req.status} size="xs" />
+                      ) : (
+                        <RequesterStagePill
+                          status={req.status}
+                          devStage={req.devStage}
+                          releasedAt={req.releasedAt}
+                          size="xs"
+                        />
+                      )}
                       <ComplianceBadge status={req.complianceStatus} />
                     </div>
                     <div className="text-[11px] text-[var(--text-muted)]">
                       {req.status === "Done"
                         ? `Delivered ${formatShortDate(req.latestUpdateAt)}`
-                        : `${req.status} ${formatShortDate(req.latestUpdateAt)}`}
+                        : `${isProduct ? req.status : getRequesterStage(req)} ${formatShortDate(req.latestUpdateAt)}`}
                     </div>
                     <ChevronRight className="hidden h-4 w-4 justify-self-end text-[var(--text-muted)] transition-all duration-150 group-hover:translate-x-0.5 group-hover:text-[var(--accent)] md:block" />
                   </div>

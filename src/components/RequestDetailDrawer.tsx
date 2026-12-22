@@ -27,6 +27,7 @@ import {
   DEV_STAGE_LABELS,
   canUseCommittedTiming,
   formatShortDate,
+  formatStatusForAudience,
   getTodayIso,
   isLiveInProduction,
   isOpenStatus,
@@ -243,14 +244,26 @@ export function RequestDetailDrawer({
     if (next === "Done") {
       setDevStage("live");
       setReleasedAt((prev) => prev || getTodayIso());
-    } else if (next === "Declined" || next === "Withdrawn") {
+    } else if (
+      next === "Declined" ||
+      next === "Withdrawn" ||
+      next === "Submitted" ||
+      next === "Backlog" ||
+      next === "Planned"
+    ) {
       setDevStage("none");
       setReleasedAt("");
       setReleaseNote("");
-    } else if (next === "In progress" && devStage === "none") {
-      setDevStage("in_development");
-    } else if (next === "Under review" && devStage === "none") {
+    } else if (next === "Under review") {
       setDevStage("user_engagement");
+      setReleasedAt("");
+      setReleaseNote("");
+    } else if (next === "In progress") {
+      if (devStage !== "in_development" && devStage !== "testing") {
+        setDevStage("in_development");
+      }
+      setReleasedAt("");
+      setReleaseNote("");
     }
   }
 
@@ -1189,7 +1202,9 @@ export function RequestDetailDrawer({
                               {c.from && c.from !== "—" && (
                                 <>
                                   <span className="line-through opacity-75">
-                                    {c.from}
+                                    {c.field === "Status"
+                                      ? formatStatusForAudience(c.from, isProduct)
+                                      : c.from}
                                   </span>
                                   <ArrowRight className="h-3 w-3 opacity-60" />
                                 </>
@@ -1198,7 +1213,9 @@ export function RequestDetailDrawer({
                                 className="font-semibold"
                                 style={{ color: "var(--text-primary)" }}
                               >
-                                {c.to}
+                                {c.field === "Status"
+                                  ? formatStatusForAudience(c.to, isProduct)
+                                  : c.to}
                               </span>
                             </span>
                           ))}

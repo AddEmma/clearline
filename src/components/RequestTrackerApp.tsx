@@ -135,7 +135,7 @@ export function RequestTrackerApp({
   const [digestOpen, setDigestOpen] = useState(false);
   const [tourOpen, setTourOpen] = useState(false);
   const [switchingDemoRole, setSwitchingDemoRole] = useState<
-    "product" | "ops" | null
+    "product" | "ops" | "stakeholder" | null
   >(null);
 
   const [activeRequestId, setActiveRequestId] = useState<string | null>(null);
@@ -203,6 +203,7 @@ export function RequestTrackerApp({
       "mine",
       "attention",
       "compliance",
+      "insights",
       "assistant",
       "guide",
     ];
@@ -380,48 +381,54 @@ export function RequestTrackerApp({
       const target = personaOverride ?? activePersona;
       const scopeKey = `${target.role}:${target.team}:${target.id}`;
       const seq = ++requestFetchSeqRef.current;
-      const res = await fetch("/api/requests", { cache: "no-store" });
-      if (res.status === 401) {
-        window.location.href = "/login";
-        return;
+      try {
+        const res = await fetch("/api/requests", { cache: "no-store" });
+        if (res.status === 401) {
+          window.location.href = "/login";
+          return;
+        }
+        if (!res.ok) return;
+        const data = await res.json().catch(() => null);
+        if (!data || !Array.isArray(data.requests)) return;
+        if (seq !== requestFetchSeqRef.current) return;
+        setRequests(data.requests);
+        setCounts(data.counts);
+        setToday(data.today);
+        setLoadedScopeKey(scopeKey);
+      } catch {
+        // ignore transient network abort during navigation
       }
-      if (!res.ok) return;
-      const data = await res.json();
-      if (seq !== requestFetchSeqRef.current) return;
-      setRequests(data.requests);
-      setCounts(data.counts);
-      setToday(data.today);
-      setLoadedScopeKey(scopeKey);
     },
     [activePersona]
   );
 
   const refreshNotifications = useCallback(async () => {
-    const res = await fetch("/api/notifications", { cache: "no-store" });
-    if (!res.ok) return;
-    const data = await res.json();
-    setNotifications(data.notifications);
-    setUnreadCount(data.unreadCount);
+    try {
+      const res = await fetch("/api/notifications", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json().catch(() => null);
+      if (!data || !Array.isArray(data.notifications)) return;
+      setNotifications(data.notifications);
+      setUnreadCount(data.unreadCount);
+    } catch {
+      // ignore transient network abort during navigation
+    }
   }, []);
 
   useEffect(() => {
     if (!hydrated) return;
     void refreshRequests(activePersona);
     void refreshNotifications();
+  }, [hydrated, activePersona, refreshRequests, refreshNotifications]);
+
+  useEffect(() => {
     if (activePersona.role !== "requester" && activeNav === "mine") {
       setActiveNav("all");
     }
     if (!canViewAllTeams(activePersona.role) && selectedTeam !== "All") {
       setSelectedTeam("All");
     }
-  }, [
-    hydrated,
-    activePersona,
-    activeNav,
-    selectedTeam,
-    refreshRequests,
-    refreshNotifications,
-  ]);
+  }, [activePersona.role, activeNav, selectedTeam]);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -546,24 +553,27 @@ export function RequestTrackerApp({
   }, []);
 
   const handleSwitchDemoRole = useCallback(
-    async (target: "product" | "ops") => {
+    async (target: "product" | "ops" | "stakeholder") => {
       setSwitchingDemoRole(target);
       try {
         const payload =
           target === "product"
-            ? { name: "Sarah Chen", team: "Product" }
-            : { name: "Rashida", team: "Ops" };
+            ? { name: "Sarah Chen", team: "Product", role: "product" }
+            : target === "stakeholder"
+              ? { name: "David Osei", team: "Ops", role: "stakeholder" }
+              : { name: "Rashida", team: "Ops", role: "requester" };
         const res = await fetch("/api/auth/demo", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload),
         });
+        await res.json().catch(() => null);
         if (!res.ok) {
           showToast("Could not switch demo persona.");
           setSwitchingDemoRole(null);
           return;
         }
-        window.location.href = "/";
+        window.location.assign("/");
       } catch {
         showToast("Network error while switching demo persona.");
         setSwitchingDemoRole(null);
@@ -959,7 +969,17 @@ export function RequestTrackerApp({
           today={today}
           activePersona={activePersona}
           searchQuery={searchQuery}
-          onSearchChange={setSearchQuery}
+          onSearchChange={(q) => {
+            setSearchQuery(q);
+            if (
+              q.trim() &&
+              (activeNav === "guide" ||
+                activeNav === "assistant" ||
+                activeNav === "insights")
+            ) {
+              setActiveNav("all");
+            }
+          }}
           searchInputRef={searchInputRef}
           theme={theme}
           onToggleTheme={toggleTheme}
@@ -1062,7 +1082,11 @@ export function RequestTrackerApp({
             <StatusGuideView />
           ) : activeNav === "insights" ? (
             <InsightsDashboardView
-              requests={scopedRequests}
+              requests={
+                canSeeAllTeams && selectedTeam !== "All"
+                  ? scopedRequests.filter((r) => r.team === selectedTeam)
+                  : scopedRequests
+              }
               today={today}
               activePersona={activePersona}
               onOpenRequest={(req) => openRequest(req, false)}

@@ -38,6 +38,7 @@ export interface WorkspaceAnalytics {
   needsUpdateCount: number;
   timingCoveragePct: number;
   reasonCoveragePct: number;
+  explainedDecisionUpdates: number;
   totalDecisionUpdates: number;
   timingBreakdown: {
     committed: number;
@@ -66,10 +67,14 @@ function isTimingShiftChange(fromRaw: string, toRaw: string): boolean {
   const to = toRaw.trim();
   if (!from || !to || from === to) return false;
   if (from === "—" || to === "Delivered") return false;
-  const fromDated =
-    from.startsWith("Estimate:") || from.startsWith("Committed:");
-  const toDated = to.startsWith("Estimate:") || to.startsWith("Committed:");
-  return fromDated && toDated;
+  const fromEst = from.startsWith("Estimate:");
+  const fromComm = from.startsWith("Committed:");
+  const toEst = to.startsWith("Estimate:");
+  const toComm = to.startsWith("Committed:");
+  const toNotEst = to.toLowerCase() === "not estimated";
+  // Estimate -> Committed is a lock-in/upgrade, not a schedule slip/shift
+  if (fromEst && toComm) return false;
+  return (fromEst || fromComm) && (toEst || toComm || toNotEst);
 }
 
 export function computeWorkspaceAnalytics(
@@ -97,9 +102,14 @@ export function computeWorkspaceAnalytics(
     const decisionUpdates = r.updates.filter(
       (u) => u.actionType !== "submitted"
     );
+    const productTriageUpdates = decisionUpdates.filter(
+      (u) =>
+        u.actionType !== "withdrawn" &&
+        u.changes.some((c) => c.field !== "Update note")
+    );
 
-    if (decisionUpdates.length > 0) {
-      const earliest = [...decisionUpdates].sort((a, b) =>
+    if (productTriageUpdates.length > 0) {
+      const earliest = [...productTriageUpdates].sort((a, b) =>
         a.createdAt.localeCompare(b.createdAt)
       )[0];
       const days = diffDaysUtc(r.submittedAt, earliest.createdAt);
@@ -255,6 +265,7 @@ export function computeWorkspaceAnalytics(
     needsUpdateCount,
     timingCoveragePct,
     reasonCoveragePct,
+    explainedDecisionUpdates,
     totalDecisionUpdates,
     timingBreakdown,
     teamBreakdown,

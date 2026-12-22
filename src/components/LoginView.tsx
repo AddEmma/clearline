@@ -14,12 +14,17 @@ import { BrandLogo } from "./BrandLogo";
 
 type DemoTeamOption = "Ops" | "Logistics" | "Finance" | "BD" | "Product";
 
-const QUICK_DEMO_NAMES: Array<{ name: string; team: DemoTeamOption }> = [
+const QUICK_DEMO_NAMES: Array<{
+  name: string;
+  team: DemoTeamOption;
+  role?: "requester" | "stakeholder" | "product";
+}> = [
   { name: "Rashida", team: "Ops" },
+  { name: "David Osei", team: "Ops", role: "stakeholder" },
   { name: "Michael Kyei", team: "Logistics" },
   { name: "Senyo Dordzi", team: "Finance" },
   { name: "Ama Mensah", team: "BD" },
-  { name: "Sarah Chen", team: "Product" },
+  { name: "Sarah Chen", team: "Product", role: "product" },
 ];
 
 const DEMO_TEAMS: Array<{
@@ -68,6 +73,7 @@ export function LoginView({
   const [demoOpen, setDemoOpen] = useState(false);
   const [demoName, setDemoName] = useState("");
   const [demoTeam, setDemoTeam] = useState<DemoTeamOption>("Ops");
+  const [demoRole, setDemoRole] = useState<"requester" | "stakeholder">("requester");
   const [demoTeamTouched, setDemoTeamTouched] = useState(false);
   const [demoError, setDemoError] = useState<string | null>(null);
   const [demoLoading, setDemoLoading] = useState(false);
@@ -104,7 +110,11 @@ export function LoginView({
       const res = await fetch("/api/auth/demo", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: trimmed, team: demoTeam }),
+        body: JSON.stringify({
+          name: trimmed,
+          team: demoTeam,
+          role: demoTeam === "Product" ? "product" : demoRole,
+        }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -414,6 +424,11 @@ export function LoginView({
                             if (!demoTeamTouched) {
                               setDemoTeam(preset.team);
                             }
+                            setDemoRole(
+                              preset.role === "stakeholder"
+                                ? "stakeholder"
+                                : "requester"
+                            );
                             if (demoError) setDemoError(null);
                           }}
                           className={`cursor-pointer rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
@@ -477,6 +492,57 @@ export function LoginView({
                     })}
                   </div>
                 </div>
+
+                {demoTeam !== "Product" && (
+                  <div>
+                    <span className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
+                      Role
+                    </span>
+                    <div className="grid grid-cols-2 gap-2">
+                      {(
+                        [
+                          {
+                            id: "requester" as const,
+                            label: "Team Requester",
+                            desc: "Submit & withdraw own requests",
+                          },
+                          {
+                            id: "stakeholder" as const,
+                            label: "Stakeholder / Lead",
+                            desc: "Read-only team visibility",
+                          },
+                        ] as const
+                      ).map((r) => {
+                        const selected = demoRole === r.id;
+                        return (
+                          <button
+                            key={r.id}
+                            type="button"
+                            onClick={() => setDemoRole(r.id)}
+                            className={`cursor-pointer rounded-xl border p-2.5 text-left transition-colors ${
+                              selected
+                                ? "border-[var(--accent)] bg-[var(--accent-soft)]"
+                                : "border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)]"
+                            }`}
+                          >
+                            <div
+                              className={`text-xs font-semibold ${
+                                selected
+                                  ? "text-[var(--accent-text)]"
+                                  : "text-[var(--text-primary)]"
+                              }`}
+                            >
+                              {r.label}
+                            </div>
+                            <p className="mt-0.5 text-[10px] leading-[14px] text-[var(--text-muted)]">
+                              {r.desc}
+                            </p>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="flex shrink-0 items-center justify-end gap-2.5 border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] px-5 py-3.5">

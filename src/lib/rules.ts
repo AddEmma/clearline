@@ -46,13 +46,55 @@ export function getTodayIso(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
+const MONTH_LOOKUP: Record<string, number> = {
+  jan: 0,
+  feb: 1,
+  mar: 2,
+  apr: 3,
+  may: 4,
+  jun: 5,
+  jul: 6,
+  aug: 7,
+  sep: 8,
+  oct: 9,
+  nov: 10,
+  dec: 11,
+};
+
+function extractLastNaturalDateIso(text: string | null | undefined): string | null {
+  if (!text) return null;
+  const regex = /\b(\d{1,2})\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+(\d{4})\b/gi;
+  let lastMatch: RegExpExecArray | null = null;
+  let m: RegExpExecArray | null;
+  while ((m = regex.exec(text)) !== null) {
+    lastMatch = m;
+  }
+  if (!lastMatch) return null;
+  const day = Number(lastMatch[1]);
+  const monthIdx = MONTH_LOOKUP[lastMatch[2].slice(0, 3).toLowerCase()];
+  const year = Number(lastMatch[3]);
+  if (monthIdx === undefined || day < 1 || day > 31) return null;
+  return `${year}-${String(monthIdx + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+function daysSinceIso(fromIso: string, todayIso: string): number | null {
+  const from = fromIso.slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  const to = todayIso.slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!from || !to) return null;
+  const fromMs = Date.UTC(Number(from[1]), Number(from[2]) - 1, Number(from[3]));
+  const toMs = Date.UTC(Number(to[1]), Number(to[2]) - 1, Number(to[3]));
+  return Math.floor((toMs - fromMs) / 86_400_000);
+}
+
 export function computeNeedsUpdate(
   req: {
     status: RequestStatus;
     timingType: TimingType;
+    timingLabel?: string | null;
     timingEndDate: string | null;
     nextReviewLabel: string | null;
     nextReviewDate: string | null;
+    latestUpdateAt?: string | null;
   },
   todayIso: string = getTodayIso()
 ): NeedsUpdateResult {
@@ -67,18 +109,44 @@ export function computeNeedsUpdate(
         reason: "No estimate or next review date yet.",
       };
     }
-    if (req.nextReviewDate && req.nextReviewDate < todayIso) {
+    const effectiveReviewDate =
+      req.nextReviewDate || extractLastNaturalDateIso(req.nextReviewLabel);
+    if (effectiveReviewDate && effectiveReviewDate < todayIso) {
       return {
         needsUpdate: true,
         reason:
           "The next review date has passed. The product team should confirm a new review or estimate.",
       };
     }
+    if (!effectiveReviewDate && req.latestUpdateAt) {
+      const age = daysSinceIso(req.latestUpdateAt, todayIso);
+      if (
+        req.nextReviewLabel.trim().toLowerCase() ===
+          "next weekly product intake" &&
+        age !== null &&
+        age > 7
+      ) {
+        return {
+          needsUpdate: true,
+          reason:
+            "Weekly intake review window has passed; confirm a review date or status.",
+        };
+      }
+      if (age !== null && age > 14) {
+        return {
+          needsUpdate: true,
+          reason:
+            "Next review has no target date and has not been updated in over 14 days.",
+        };
+      }
+    }
     return { needsUpdate: false, reason: null };
   }
 
   if (req.timingType === "estimate") {
-    if (req.timingEndDate && req.timingEndDate < todayIso) {
+    const effectiveEnd =
+      req.timingEndDate || extractLastNaturalDateIso(req.timingLabel);
+    if (effectiveEnd && effectiveEnd < todayIso) {
       return {
         needsUpdate: true,
         reason:
@@ -89,7 +157,9 @@ export function computeNeedsUpdate(
   }
 
   if (req.timingType === "committed") {
-    if (req.timingEndDate && req.timingEndDate < todayIso) {
+    const effectiveEnd =
+      req.timingEndDate || extractLastNaturalDateIso(req.timingLabel);
+    if (effectiveEnd && effectiveEnd < todayIso) {
       return {
         needsUpdate: true,
         reason:
@@ -312,6 +382,11 @@ export const REQUESTER_STAGE_META: Record<
     description:
       "Product is validating requirements and workflows with your team.",
   },
+  Planned: {
+    subtitle: "Selected for upcoming period",
+    dotColor: "#8e6ce6",
+    description: "Scheduled for an upcoming sprint or delivery window.",
+  },
   "In Development": {
     subtitle: "Engineers are building it",
     dotColor: "#3b82f6",
@@ -345,7 +420,27 @@ export function getRequesterStage(req: {
   if (req.status === "Submitted") return "Submitted";
   if (req.status === "Under review") return "User Engagement";
   if (req.status === "In progress") return "In Development";
+  if (req.status === "Planned") return "Planned";
   return "Queued";
+}
+
+export function formatStatusForAudience(
+  status: string,
+  isProduct: boolean
+): string {
+  if (isProduct) return status;
+  switch (status) {
+    case "Backlog":
+      return "Queued";
+    case "Under review":
+      return "User Engagement";
+    case "In progress":
+      return "In Development";
+    case "Done":
+      return "Live / Production";
+    default:
+      return status;
+  }
 }
 
 export function isLiveInProduction(req: {

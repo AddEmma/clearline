@@ -18,6 +18,7 @@ const demoSchema = z.object({
     .min(2, "Please enter a name (at least 2 characters).")
     .max(60, "Name must be 60 characters or fewer."),
   team: z.enum(["Ops", "Logistics", "Finance", "BD", "Product"]),
+  role: z.enum(["requester", "stakeholder", "product"]).optional(),
 });
 
 export async function POST(request: Request) {
@@ -36,6 +37,12 @@ export async function POST(request: Request) {
     }
 
     const { name, team } = parsed.data;
+    const role =
+      team === "Product"
+        ? "product"
+        : parsed.data.role === "stakeholder"
+          ? "stakeholder"
+          : "requester";
     const slug =
       name
         .toLowerCase()
@@ -43,9 +50,14 @@ export async function POST(request: Request) {
         .replace(/^-+|-+$/g, "")
         .slice(0, 24) || "user";
     const teamSlug = team.toLowerCase();
-    const id = `demo-${slug}-${teamSlug}`;
-    const email = `demo.${slug}.${teamSlug}@${getAllowedEmailDomain()}`;
-    const role = team === "Product" ? "product" : "requester";
+    const id =
+      role === "stakeholder"
+        ? `demo-${slug}-${teamSlug}-stakeholder`
+        : `demo-${slug}-${teamSlug}`;
+    const email =
+      role === "stakeholder"
+        ? `demo.${slug}.${teamSlug}.stakeholder@${getAllowedEmailDomain()}`
+        : `demo.${slug}.${teamSlug}@${getAllowedEmailDomain()}`;
     const nowIso = new Date().toISOString();
 
     const db = getDb();

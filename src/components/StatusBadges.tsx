@@ -166,15 +166,20 @@ const REQUESTER_STAGE_STYLES: Record<
     border: "var(--status-review-border)",
     text: "var(--status-review-text)",
   },
+  Planned: {
+    bg: "var(--status-planned-bg)",
+    border: "var(--status-planned-border)",
+    text: "var(--status-planned-text)",
+  },
   "In Development": {
     bg: "var(--status-progress-bg)",
     border: "var(--status-progress-border)",
     text: "var(--status-progress-text)",
   },
   Testing: {
-    bg: "var(--status-planned-bg)",
-    border: "var(--status-planned-border)",
-    text: "var(--status-planned-text)",
+    bg: "var(--accent-soft)",
+    border: "var(--accent-border)",
+    text: "var(--accent-text)",
   },
   "Live / Production": {
     bg: "var(--committed-bg)",
@@ -205,6 +210,8 @@ export function RequesterStageIcon({
       return <Inbox {...props} />;
     case "User Engagement":
       return <MessageSquare {...props} />;
+    case "Planned":
+      return <CalendarRange {...props} />;
     case "In Development":
       return <Wrench {...props} />;
     case "Testing":
@@ -604,6 +611,7 @@ const REQUESTER_PROGRESS_STEPS: RequesterStage[] = [
   "Submitted",
   "Queued",
   "User Engagement",
+  "Planned",
   "In Development",
   "Testing",
   "Live / Production",
@@ -680,7 +688,7 @@ export function LifecycleStepper({
       }}
       aria-label={`Request lifecycle stage: ${activeLabel}`}
     >
-      <div className="grid grid-cols-6 gap-1">
+      <div className={`grid gap-1 ${isRequester ? "grid-cols-7" : "grid-cols-6"}`}>
         {steps.map((step, idx) => {
           const isCompleted = idx < currentIdx;
           const isCurrent = idx === currentIdx;

@@ -948,10 +948,17 @@ export function FeatureChatAssistant({
                         : "var(--accent)",
                   }}
                 />
-                <span className="truncate">
+                <span
+                  className="truncate"
+                  title={
+                    aiMode === "openrouter"
+                      ? undefined
+                      : "External OpenRouter LLM key not configured; running local rule-based assistant"
+                  }
+                >
                   {aiMode === "openrouter"
                     ? `OpenRouter · ${aiModel}`
-                    : "Smart Local Assistant · up to 3 follow-ups"}
+                    : "Smart Local Assistant (offline mode) · up to 3 follow-ups"}
                 </span>
               </div>
             </div>
@@ -1200,16 +1207,18 @@ export function FeatureChatAssistant({
                   this keeps happening.
                 </p>
               )}
-              <div className="mt-2.5 flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleRetry}
-                  className="inline-flex h-7 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 text-xs font-semibold text-[var(--accent-fg)] transition-colors hover:bg-[var(--accent-hover)]"
-                >
-                  <RotateCcw className="h-3 w-3" aria-hidden="true" />
-                  <span>Retry</span>
-                </button>
-              </div>
+              {chatError.retryable && (
+                <div className="mt-2.5 flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleRetry}
+                    className="inline-flex h-7 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 text-xs font-semibold text-[var(--accent-fg)] transition-colors hover:bg-[var(--accent-hover)]"
+                  >
+                    <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                    <span>Retry</span>
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         )}

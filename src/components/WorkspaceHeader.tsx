@@ -39,8 +39,8 @@ interface WorkspaceHeaderProps {
   onOpenMobileMenu: () => void;
   onOpenDigest: () => void;
   onStartTour?: () => void;
-  onSwitchDemoRole?: (target: "product" | "ops") => void;
-  switchingDemoRole?: "product" | "ops" | null;
+  onSwitchDemoRole?: (target: "product" | "ops" | "stakeholder") => void;
+  switchingDemoRole?: "product" | "ops" | "stakeholder" | null;
 }
 
 const BREADCRUMB_MAP: Record<NavSection, { section: string; page: string }> = {
@@ -102,7 +102,7 @@ export function WorkspaceHeader({
 
   return (
     <header
-      className="z-30 flex h-14 shrink-0 items-center justify-between gap-3 border-b border-[var(--border-hairline)] px-4 backdrop-blur-md sm:px-6"
+      className="relative z-40 flex h-14 shrink-0 items-center justify-between gap-3 border-b border-[var(--border-hairline)] px-4 backdrop-blur-md sm:px-6"
       style={{
         backgroundColor:
           theme === "light"
@@ -181,7 +181,7 @@ export function WorkspaceHeader({
 
               {demoMenuOpen && onSwitchDemoRole && (
                 <div
-                  className="animate-scale-in absolute left-0 mt-2 w-56 overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] p-1.5"
+                  className="animate-scale-in absolute left-0 z-50 mt-2 w-60 overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] p-1.5"
                   style={{ boxShadow: "var(--shadow-popover)" }}
                 >
                   <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.06em] text-[var(--text-muted)]">
@@ -202,6 +202,12 @@ export function WorkspaceHeader({
                         active:
                           activePersona.role === "requester" &&
                           activePersona.team === "Ops",
+                      },
+                      {
+                        id: "stakeholder" as const,
+                        label: "Stakeholder / Lead",
+                        sub: "David Osei · Read-only Ops view",
+                        active: activePersona.role === "stakeholder",
                       },
                     ] as const
                   ).map((opt) => (
@@ -314,7 +320,7 @@ export function WorkspaceHeader({
 
           {notifOpen && (
             <div
-              className="animate-scale-in absolute right-0 mt-2 w-80 overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] sm:w-96"
+              className="animate-scale-in absolute right-0 z-50 mt-2 w-80 overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] sm:w-96"
               style={{ boxShadow: "var(--shadow-popover)" }}
             >
               <div className="flex items-center justify-between border-b border-[var(--border-hairline)] px-4 py-2.5">

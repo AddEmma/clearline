@@ -96,6 +96,11 @@ export function extractTimingJourney(
       if (prev.kind === "committed" && candidate.kind === "estimate") {
         isShift = true;
       } else if (
+        (prev.kind === "committed" || prev.kind === "estimate") &&
+        candidate.kind === "not_estimated"
+      ) {
+        isShift = true;
+      } else if (
         prevDated &&
         nextDated &&
         prev.kind === candidate.kind &&
@@ -107,6 +112,7 @@ export function extractTimingJourney(
         candidate.kind === "not_estimated" &&
         prev.label.startsWith("Review:") &&
         candidate.label.startsWith("Review:") &&
+        prev.label.toLowerCase() !== "review: next weekly product intake" &&
         prev.label.toLowerCase() !== candidate.label.toLowerCase()
       ) {
         isShift = true;

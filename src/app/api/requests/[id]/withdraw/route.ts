@@ -94,6 +94,10 @@ export async function POST(
           timing_end_date = NULL,
           next_review_label = NULL,
           next_review_date = NULL,
+          displaced_by_id = NULL,
+          dev_stage = 'none',
+          released_at = NULL,
+          release_note = NULL,
           latest_update_summary = ?,
           latest_update_at = ?,
           updated_at = ?

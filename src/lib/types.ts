@@ -25,6 +25,7 @@ export const REQUESTER_STAGES = [
   "Queued",
   "Submitted",
   "User Engagement",
+  "Planned",
   "In Development",
   "Testing",
   "Live / Production",

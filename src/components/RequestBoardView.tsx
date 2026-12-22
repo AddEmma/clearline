@@ -90,11 +90,12 @@ const PRODUCT_COLUMNS: Array<{
   },
 ];
 
-// Exact requested 6-column order for Business Teams
+// Exact 7-column order for Business Teams (Planned distinct from Queued/Backlog)
 const BUSINESS_COLUMN_STAGES: RequesterStage[] = [
   "Queued",
   "Submitted",
   "User Engagement",
+  "Planned",
   "In Development",
   "Testing",
   "Live / Production",

@@ -145,9 +145,11 @@ function mapRequestRow(
     {
       status,
       timingType,
+      timingLabel: row.timing_label,
       timingEndDate: row.timing_end_date,
       nextReviewLabel: row.next_review_label,
       nextReviewDate: row.next_review_date,
+      latestUpdateAt: row.latest_update_at,
     },
     todayIso
   );

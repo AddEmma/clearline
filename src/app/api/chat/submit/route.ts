@@ -162,6 +162,10 @@ export async function POST(request: Request) {
       ? JSON.stringify(discoveryDetails)
       : null;
 
+    const effectiveRequesterName =
+      user.role === "product"
+        ? cleaned.requester_name || user.name
+        : user.name;
     const changes: FieldChange[] = [
       { field: "Status", from: "—", to: "Submitted" },
       { field: "Source", from: "—", to: "AI Feature Request Assistant" },
@@ -214,7 +218,7 @@ export async function POST(request: Request) {
           cleaned.title,
           cleaned.problem_statement,
           team,
-          cleaned.requester_name,
+          effectiveRequesterName,
           input.personaId,
           priority,
           nextReviewLabel,
@@ -233,7 +237,7 @@ export async function POST(request: Request) {
           ) VALUES (?, ?, ?, 'submitted', ?, ?, ?)`
         ).run(
           id,
-          cleaned.requester_name || input.personaName,
+          effectiveRequesterName,
           input.personaRoleLabel?.trim() || `${team} Requester`,
           JSON.stringify(changes),
           "New request submitted via AI Feature Request Assistant.",

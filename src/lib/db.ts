@@ -13,7 +13,19 @@ const globalForDb = globalThis as unknown as {
   __requestTrackerDemoSchemaVersion?: number;
 };
 
-const SCHEMA_VERSION = 7;
+const SCHEMA_VERSION = 8;
+
+const DEMO_SEED_ID_MAP: Record<string, string> = {
+  "ops-rashida": "demo-rashida-ops",
+  "logistics-michael": "demo-michael-kyei-logistics",
+  "finance-senyo": "demo-senyo-dordzi-finance",
+  "bd-ama": "demo-ama-mensah-bd",
+  "product-sarah": "demo-sarah-chen-product",
+};
+
+function resolveSeedUserId(rawId: string, isDemo: boolean): string {
+  return isDemo ? (DEMO_SEED_ID_MAP[rawId] ?? rawId) : rawId;
+}
 
 function shouldSeedDemoData(): boolean {
   return process.env.SEED_DEMO_DATA === "true";
@@ -48,6 +60,7 @@ function initSchema(
   const isDemo = Boolean(options?.isDemo);
   db.exec(`
     PRAGMA journal_mode = WAL;
+    PRAGMA busy_timeout = 5000;
     PRAGMA foreign_keys = ON;
 
     CREATE TABLE IF NOT EXISTS requests (
@@ -172,6 +185,16 @@ function initSchema(
           AND (displaced_by_id IS NULL OR displaced_by_id = '')
           AND EXISTS (SELECT 1 FROM requests WHERE id = 'O6');
     `);
+    const updateReqOwner = db.prepare(
+      "UPDATE requests SET requester_id = ? WHERE requester_id = ?"
+    );
+    const updateNotifRecipient = db.prepare(
+      "UPDATE notifications SET recipient_id = ? WHERE recipient_id = ?"
+    );
+    for (const [seedId, demoId] of Object.entries(DEMO_SEED_ID_MAP)) {
+      updateReqOwner.run(demoId, seedId);
+      updateNotifRecipient.run(demoId, seedId);
+    }
   }
 
   db.exec(`
@@ -315,7 +338,8 @@ function initSchema(
   }
 }
 
-function seedData(db: DatabaseSync): void {
+function seedData(db: DatabaseSync, options?: { isDemo?: boolean }): void {
+  const isDemo = Boolean(options?.isDemo);
   const insertRequest = db.prepare(`
     INSERT INTO requests (
       id, title, problem, team, requester_name, requester_id, source,
@@ -353,7 +377,7 @@ function seedData(db: DatabaseSync): void {
         req.problem,
         req.team,
         req.requesterName,
-        req.requesterId,
+        resolveSeedUserId(req.requesterId, isDemo),
         req.source,
         req.status,
         req.priority,
@@ -397,7 +421,7 @@ function seedData(db: DatabaseSync): void {
     for (const note of SEED_NOTIFICATIONS) {
       insertNotification.run(
         note.requestId,
-        note.recipientId,
+        resolveSeedUserId(note.recipientId, isDemo),
         note.title,
         note.message,
         note.isRead,
@@ -456,7 +480,7 @@ export function getDemoDb(): DatabaseSync {
     .get() as { count: number } | undefined;
 
   if (!countRow || countRow.count === 0) {
-    seedData(db);
+    seedData(db, { isDemo: true });
   }
 
   globalForDb.__requestTrackerDemoDb = db;
@@ -486,7 +510,7 @@ export function resetDatabase(options?: { isDemo?: boolean }): void {
     throw err;
   }
   if (isDemo || shouldSeedDemoData()) {
-    seedData(db);
+    seedData(db, { isDemo });
   }
 }
 

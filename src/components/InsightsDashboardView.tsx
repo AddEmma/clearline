@@ -241,6 +241,7 @@ export function InsightsDashboardView({
               aria-hidden="true"
             />
             <span>
+              {analytics.explainedDecisionUpdates} of{" "}
               {analytics.totalDecisionUpdates} changes include a reason
             </span>
           </div>

@@ -44,10 +44,13 @@ function isShiftUpdate(fromRaw: string, toRaw: string): boolean {
   if (!from || !to || from === to || from === "—" || to === "Delivered") {
     return false;
   }
-  const fromDated =
-    from.startsWith("Estimate:") || from.startsWith("Committed:");
-  const toDated = to.startsWith("Estimate:") || to.startsWith("Committed:");
-  return fromDated && toDated;
+  const fromEst = from.startsWith("Estimate:");
+  const fromComm = from.startsWith("Committed:");
+  const toEst = to.startsWith("Estimate:");
+  const toComm = to.startsWith("Committed:");
+  const toNotEst = to.toLowerCase() === "not estimated";
+  if (fromEst && toComm) return false;
+  return (fromEst || fromComm) && (toEst || toComm || toNotEst);
 }
 
 export function buildUpdateDigest(
@@ -90,9 +93,9 @@ export function buildUpdateDigest(
   }> = [];
 
   for (const r of scoped) {
-    const matchedUpdate = [...r.updates]
+    const matchedUpdates = [...r.updates]
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-      .find((u) => {
+      .filter((u) => {
         if (u.actionType === "submitted" || u.createdAt < cutoff) return false;
         const t = u.changes.find((c) => c.field === "Timing");
         const d = u.changes.find((c) => c.field === "Displaced by");
@@ -102,20 +105,22 @@ export function buildUpdateDigest(
         );
       });
 
-    if (matchedUpdate) {
-      const t = matchedUpdate.changes.find((c) => c.field === "Timing");
-      const d = matchedUpdate.changes.find((c) => c.field === "Displaced by");
-      shifted.push({
-        req: r,
-        from: t?.from ?? "Previous priority",
-        to: t?.to ?? r.status,
-        date: matchedUpdate.createdAt,
-        reason: matchedUpdate.reason,
-        displacedById:
-          d && d.to && d.to !== "None" && d.to !== "—"
-            ? d.to.trim()
-            : r.displacedById,
-      });
+    if (matchedUpdates.length > 0) {
+      for (const matchedUpdate of matchedUpdates) {
+        const t = matchedUpdate.changes.find((c) => c.field === "Timing");
+        const d = matchedUpdate.changes.find((c) => c.field === "Displaced by");
+        shifted.push({
+          req: r,
+          from: t?.from ?? "Previous priority",
+          to: t?.to ?? r.status,
+          date: matchedUpdate.createdAt,
+          reason: matchedUpdate.reason,
+          displacedById:
+            d && d.to && d.to !== "None" && d.to !== "—"
+              ? d.to.trim()
+              : r.displacedById,
+        });
+      }
     } else if (r.displacedById && r.latestUpdateAt >= cutoff) {
       shifted.push({
         req: r,
