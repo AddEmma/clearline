@@ -187,7 +187,7 @@ export function WorkspaceHeader({
                       {
                         id: "product" as const,
                         label: "Product Team",
-                        sub: "Sarah Chen · All teams & triage",
+                        sub: "Sarah Chen · All teams & reviews",
                         active: activePersona.role === "product",
                       },
                       {

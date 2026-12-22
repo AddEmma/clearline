@@ -52,7 +52,7 @@ const PRODUCT_COLUMNS: Array<{
   {
     id: "backlog",
     label: "Backlog",
-    subtitle: "Valid — no commitment",
+    subtitle: "Saved for later — not scheduled yet",
     dotColor: "#64748b",
     statuses: ["Backlog"],
   },
@@ -96,7 +96,7 @@ const PRODUCT_COLUMNS: Array<{
 // Exact 6-column chronological order for Business Teams
 const BUSINESS_COLUMN_STAGES: RequesterStage[] = [
   "Submitted",
-  "Queued",
+  "Backlog",
   "Review & Planned",
   "In Development",
   "Testing",
@@ -468,8 +468,8 @@ export function RequestBoardView({
                                 e.stopPropagation();
                                 onSelectRequest(req, true);
                               }}
-                              aria-label={`Triage ${req.id}`}
-                              title={`Triage ${req.id}`}
+                              aria-label={`Review ${req.id}`}
+                              title={`Review ${req.id}`}
                               className="inline-flex h-6 w-6 items-center justify-center rounded-md text-[var(--accent-text)] opacity-70 transition-colors hover:bg-[var(--accent-soft)] hover:opacity-100"
                             >
                               <Edit3 className="h-3 w-3" />

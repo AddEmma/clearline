@@ -173,6 +173,14 @@ export function computeNeedsUpdate(
   return { needsUpdate: false, reason: null };
 }
 
+export function formatReviewLabel(
+  label: string | null | undefined
+): string | null {
+  const trimmed = label?.trim();
+  if (!trimmed) return null;
+  return trimmed.replace(/\s+review$/i, "");
+}
+
 export function formatShortDate(isoOrDate: string | null | undefined): string {
   if (!isoOrDate) return "—";
   const datePart = isoOrDate.slice(0, 10);
@@ -235,7 +243,7 @@ export const STATUS_META: Record<
   Backlog: {
     color: "#5b6b7c",
     definition:
-      "Valid request; not currently scheduled. This is not a delivery commitment.",
+      "Saved for later. We've reviewed this and agree it's useful, but it isn't scheduled to be built yet — no delivery date promised.",
   },
   Planned: {
     color: "#8e6ce6",
@@ -409,10 +417,11 @@ export const REQUESTER_STAGE_META: Record<
   RequesterStage,
   { subtitle: string; dotColor: string; description: string }
 > = {
-  Queued: {
-    subtitle: "Accepted & waiting in line",
+  Backlog: {
+    subtitle: "Saved for later — not scheduled yet",
     dotColor: "#64748b",
-    description: "Accepted and saved in the queue; no delivery date yet.",
+    description:
+      "Saved for later. We've reviewed this and agree it's useful, but it isn't scheduled to be built yet — no delivery date promised.",
   },
   Submitted: {
     subtitle: "Received; waiting for review",
@@ -460,7 +469,7 @@ export function getRequesterStage(req: {
     return "Review & Planned";
   }
   if (req.status === "In progress") return "In Development";
-  return "Queued";
+  return "Backlog";
 }
 
 export function formatStatusForAudience(
@@ -469,8 +478,6 @@ export function formatStatusForAudience(
 ): string {
   if (isProduct) return status;
   switch (status) {
-    case "Backlog":
-      return "Queued";
     case "Under review":
     case "Planned":
       return "Review & Planned";

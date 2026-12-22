@@ -40,7 +40,7 @@ const DEMO_TEAMS: Array<{
   {
     value: "Product",
     label: "Product Team",
-    description: "Cross-team view, triage, dev stages & releases",
+    description: "Cross-team view, reviews, dev stages & releases",
     badge: "PM",
   },
 ];

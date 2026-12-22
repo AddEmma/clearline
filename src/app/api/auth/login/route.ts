@@ -74,8 +74,20 @@ export async function POST(request: Request) {
       );
     }
 
-    const { token } = createSession(row.id);
-    const response = NextResponse.json({ user: mapUserRowToAuthUser(row) });
+    let effectiveRow = row;
+    if (row.role !== "product") {
+      db.prepare(
+        "UPDATE users SET team = 'Not stated', updated_at = ? WHERE id = ?"
+      ).run(new Date().toISOString(), row.id);
+      effectiveRow = db
+        .prepare("SELECT * FROM users WHERE id = ? LIMIT 1")
+        .get(row.id) as unknown as RawUserRow;
+    }
+
+    const { token } = createSession(effectiveRow.id);
+    const response = NextResponse.json({
+      user: mapUserRowToAuthUser(effectiveRow),
+    });
     return attachSessionCookie(response, token);
   } catch (err) {
     console.error("POST /api/auth/login failed:", err);

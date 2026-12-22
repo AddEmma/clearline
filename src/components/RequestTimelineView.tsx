@@ -696,8 +696,8 @@ export function RequestTimelineView({
                                   e.stopPropagation();
                                   onSelectRequest(req, true);
                                 }}
-                                title={`Triage ${req.id}`}
-                                aria-label={`Triage ${req.id}`}
+                                title={`Review ${req.id}`}
+                                aria-label={`Review ${req.id}`}
                                 className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-text)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--accent-fg)]"
                               >
                                 <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />

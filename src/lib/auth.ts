@@ -84,10 +84,10 @@ export function roleLabelFor(role: PersonaRole, team: string): string {
 
 export function roleDescriptionFor(role: PersonaRole, team: string): string {
   if (role === "product") {
-    return "Full cross-team backlog visibility. Triage requests, manage dev stages, and manage users.";
+    return "Full cross-team backlog visibility. Review requests, manage dev stages, and manage users.";
   }
   if (role === "stakeholder") {
-    return `Read-only view of ${team} requests — planned vs. queued or in review.`;
+    return `Read-only view of ${team} requests — planned vs. backlog or in review.`;
   }
   return `Submit and track ${team} requests, and withdraw your own open requests.`;
 }

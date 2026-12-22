@@ -229,7 +229,7 @@ export function RequestListView({
                       className="mt-0.5 inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2 text-[11px] font-semibold text-[var(--accent-text)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--accent-fg)]"
                     >
                       <Edit3 className="h-3 w-3" aria-hidden="true" />
-                      <span>Triage</span>
+                      <span>Review</span>
                     </button>
                   )}
                 </div>
@@ -367,7 +367,7 @@ export function RequestListView({
                       className="inline-flex h-6 items-center gap-1 rounded-md border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2 text-[11px] font-semibold text-[var(--accent-text)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--accent-fg)]"
                     >
                       <Edit3 className="h-3 w-3" aria-hidden="true" />
-                      <span>Triage</span>
+                      <span>Review</span>
                     </button>
                   )}
                 </div>
@@ -467,7 +467,7 @@ export function RequestListView({
                       className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2.5 text-[11px] font-semibold text-[var(--accent-text)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--accent-fg)]"
                     >
                       <Edit3 className="h-3 w-3" aria-hidden="true" />
-                      <span>Triage</span>
+                      <span>Review</span>
                     </button>
                   )}
                 </div>

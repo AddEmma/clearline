@@ -113,6 +113,13 @@ export async function GET(request: Request) {
         userRow = db
           .prepare("SELECT * FROM users WHERE id = ? LIMIT 1")
           .get(userRow.id) as unknown as RawUserRow;
+      } else if (userRow.role !== "product") {
+        db.prepare(
+          "UPDATE users SET team = 'Not stated', google_sub = COALESCE(google_sub, ?), updated_at = ? WHERE id = ?"
+        ).run(profile.sub || null, nowIso, userRow.id);
+        userRow = db
+          .prepare("SELECT * FROM users WHERE id = ? LIMIT 1")
+          .get(userRow.id) as unknown as RawUserRow;
       } else if (!userRow.google_sub && profile.sub) {
         db.prepare(
           "UPDATE users SET google_sub = ?, updated_at = ? WHERE id = ?"

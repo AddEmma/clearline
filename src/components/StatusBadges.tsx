@@ -28,6 +28,7 @@ import {
   REQUESTER_STAGE_META,
   STATUS_META,
   UPDATE_NEEDED_DESCRIPTION,
+  formatReviewLabel,
   formatShortDate,
   getRequesterStage,
 } from "@/lib/rules";
@@ -360,7 +361,7 @@ const REQUESTER_STAGE_STYLES: Record<
   RequesterStage,
   { bg: string; border: string; text: string }
 > = {
-  Queued: {
+  Backlog: {
     bg: "var(--status-backlog-bg)",
     border: "var(--status-backlog-border)",
     text: "var(--status-backlog-text)",
@@ -408,7 +409,7 @@ export function RequesterStageIcon({
     "aria-hidden": true as const,
   };
   switch (stage) {
-    case "Queued":
+    case "Backlog":
       return <Layers {...props} />;
     case "Submitted":
       return <Inbox {...props} />;
@@ -706,16 +707,23 @@ export function TimingBadge({
   timingLabel,
   nextReviewLabel,
   variant = "cell",
+  align = "left",
+  hideNextReview = false,
 }: {
   status: RequestStatus;
   timingType: TimingType;
   timingLabel: string | null;
   nextReviewLabel: string | null;
   variant?: "cell" | "card" | "hero";
+  align?: "left" | "right";
+  hideNextReview?: boolean;
 }) {
+  const alignClass =
+    align === "right" ? "items-end text-right" : "items-start text-left";
+
   if (status === "Done" || timingType === "delivered") {
     return (
-      <div className="flex flex-col gap-0.5">
+      <div className={`flex flex-col gap-0.5 ${alignClass}`}>
         <span
           className={`inline-flex w-fit items-center gap-1.5 rounded-md border font-medium ${
             variant === "hero"
@@ -756,22 +764,29 @@ export function TimingBadge({
 
   if (timingType === "committed") {
     return (
-      <div className={`flex flex-col ${variant === "card" ? "gap-1" : "gap-1"}`}>
-        <span
-          className={`inline-flex w-fit items-center gap-1.5 rounded-md border font-semibold ${
-            variant === "hero"
-              ? "px-2.5 py-1 text-xs"
-              : "px-2 py-0.5 text-[11px] leading-[16px]"
-          }`}
-          style={{
-            backgroundColor: "var(--committed-bg)",
-            borderColor: "var(--committed-border)",
-            color: "var(--committed-text)",
-          }}
+      <div className={`flex flex-col gap-1 ${alignClass}`}>
+        <StatusDescriptionPopup
+          title="Committed date"
+          description="An agreed delivery date that the Product Team has committed to."
+          accentColor="var(--committed-text)"
+          category="Timing"
         >
-          <ShieldCheck className="h-3.5 w-3.5 shrink-0" strokeWidth={2} aria-hidden="true" />
-          <span>Committed · {timingLabel ?? "TBD"}</span>
-        </span>
+          <span
+            className={`inline-flex w-fit items-center gap-1.5 rounded-md border font-semibold ${
+              variant === "hero"
+                ? "px-2.5 py-1 text-xs"
+                : "px-2 py-0.5 text-[11px] leading-[16px]"
+            }`}
+            style={{
+              backgroundColor: "var(--committed-bg)",
+              borderColor: "var(--committed-border)",
+              color: "var(--committed-text)",
+            }}
+          >
+            <ShieldCheck className="h-3.5 w-3.5 shrink-0" strokeWidth={2} aria-hidden="true" />
+            <span>Committed · {timingLabel ?? "TBD"}</span>
+          </span>
+        </StatusDescriptionPopup>
         {variant === "hero" && (
           <span className="text-[11px]" style={{ color: "var(--text-muted)" }}>
             Agreed delivery date
@@ -783,22 +798,29 @@ export function TimingBadge({
 
   if (timingType === "estimate") {
     return (
-      <div className="flex flex-col gap-1">
-        <span
-          className={`inline-flex w-fit items-center gap-1.5 rounded-md border border-dashed font-medium ${
-            variant === "hero"
-              ? "px-2.5 py-1 text-xs"
-              : "px-2 py-0.5 text-[11px] leading-[16px]"
-          }`}
-          style={{
-            backgroundColor: "var(--estimate-bg)",
-            borderColor: "var(--estimate-border)",
-            color: "var(--estimate-text)",
-          }}
+      <div className={`flex flex-col gap-1 ${alignClass}`}>
+        <StatusDescriptionPopup
+          title="Estimated timeframe"
+          description="A provisional target window that helps set expectations — may shift if higher-priority work comes in."
+          accentColor="var(--estimate-text)"
+          category="Timing"
         >
-          <CalendarClock className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} aria-hidden="true" />
-          <span>Estimate: {timingLabel ?? "TBD"}</span>
-        </span>
+          <span
+            className={`inline-flex w-fit items-center gap-1.5 rounded-md border border-dashed font-medium ${
+              variant === "hero"
+                ? "px-2.5 py-1 text-xs"
+                : "px-2 py-0.5 text-[11px] leading-[16px]"
+            }`}
+            style={{
+              backgroundColor: "var(--estimate-bg)",
+              borderColor: "var(--estimate-border)",
+              color: "var(--estimate-text)",
+            }}
+          >
+            <CalendarClock className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} aria-hidden="true" />
+            <span>Estimate: {timingLabel ?? "TBD"}</span>
+          </span>
+        </StatusDescriptionPopup>
         {variant !== "card" && (
           <span className="text-[11px]" style={{ color: "var(--text-muted)" }}>
             Estimate — may change
@@ -808,34 +830,45 @@ export function TimingBadge({
     );
   }
 
+  const cleanedReview = formatReviewLabel(nextReviewLabel);
+
   return (
-    <div className="flex flex-col gap-1">
-      <span
-        className={`inline-flex w-fit items-center gap-1.5 rounded-md border font-medium ${
-          variant === "hero"
-            ? "px-2.5 py-1 text-xs"
-            : "px-2 py-0.5 text-[11px] leading-[16px]"
-        }`}
-        style={{
-          backgroundColor: "var(--neutral-bg)",
-          borderColor: "var(--neutral-border)",
-          color: "var(--text-secondary)",
-        }}
+    <div className={`flex flex-col gap-1 ${alignClass}`}>
+      <StatusDescriptionPopup
+        title="No delivery date yet"
+        description="Too early to set a delivery date. The Product Team will review this request at the next check-in."
+        accentColor="var(--text-secondary)"
+        category="Timing"
       >
-        <span>Not estimated</span>
-      </span>
-      <span
-        className={`text-[11px] leading-[16px] ${
-          variant === "card" ? "line-clamp-1" : ""
-        }`}
-        style={{
-          color: nextReviewLabel ? "var(--text-secondary)" : "var(--amber-text)",
-        }}
-      >
-        {nextReviewLabel
-          ? `Next review: ${nextReviewLabel}`
-          : "Needs a review date"}
-      </span>
+        <span
+          className={`inline-flex w-fit items-center gap-1.5 rounded-md border font-medium ${
+            variant === "hero"
+              ? "px-2.5 py-1 text-xs"
+              : "px-2 py-0.5 text-[11px] leading-[16px]"
+          }`}
+          style={{
+            backgroundColor: "var(--neutral-bg)",
+            borderColor: "var(--neutral-border)",
+            color: "var(--text-secondary)",
+          }}
+        >
+          <span>No date yet</span>
+        </span>
+      </StatusDescriptionPopup>
+      {!hideNextReview && (
+        <span
+          className={`text-[11px] leading-[16px] ${
+            variant === "card" ? "line-clamp-1" : ""
+          }`}
+          style={{
+            color: cleanedReview ? "var(--text-secondary)" : "var(--amber-text)",
+          }}
+        >
+          {cleanedReview
+            ? `Next check-in: ${cleanedReview}`
+            : "Needs check-in date"}
+        </span>
+      )}
     </div>
   );
 }
@@ -851,7 +884,7 @@ const ACTIVE_STEPS: RequestStatus[] = [
 
 const REQUESTER_PROGRESS_STEPS: RequesterStage[] = [
   "Submitted",
-  "Queued",
+  "Backlog",
   "Review & Planned",
   "In Development",
   "Testing",

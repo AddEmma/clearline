@@ -46,8 +46,8 @@ export function KpiCards({
     (s) => s === "Review & Planned"
   ).length;
   const submittedBiz = bizStages.filter((s) => s === "Submitted").length;
-  const queuedBiz = bizStages.filter((s) => s === "Queued").length;
-  const waitingCount = submittedBiz + queuedBiz;
+  const backlogBiz = bizStages.filter((s) => s === "Backlog").length;
+  const waitingCount = submittedBiz + backlogBiz;
 
   const committed = openItems.filter((r) => r.timingType === "committed").length;
   const estimates = openItems.filter((r) => r.timingType === "estimate").length;
@@ -148,7 +148,7 @@ export function KpiCards({
         <div className="mt-1.5 text-[11px] leading-[16px] text-[var(--text-muted)]">
           {isProduct
             ? `${submitted} new · ${underReview} in review · ${backlog} in backlog`
-            : `${submittedBiz} submitted · ${queuedBiz} queued`}
+            : `${submittedBiz} submitted · ${backlogBiz} in backlog`}
         </div>
       </button>
 

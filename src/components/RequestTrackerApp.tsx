@@ -256,6 +256,8 @@ export function RequestTrackerApp({
       (statusParam === "Under Review" || statusParam === "Planned")
     ) {
       setStatusFilter("Review & Planned");
+    } else if (!canViewAllTeams(currentUser.role) && statusParam === "Queued") {
+      setStatusFilter("Backlog");
     } else if (statusParam && validStatuses.includes(statusParam)) {
       setStatusFilter(statusParam as StatusFilter);
     }
@@ -785,7 +787,7 @@ export function RequestTrackerApp({
           }
         } else {
           const st = getRequesterStage(r);
-          if (st !== "Submitted" && st !== "Queued") {
+          if (st !== "Submitted" && st !== "Backlog") {
             return false;
           }
         }

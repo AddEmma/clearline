@@ -23,7 +23,7 @@ export type DevStage = (typeof DEV_STAGES)[number];
 
 export const REQUESTER_STAGES = [
   "Submitted",
-  "Queued",
+  "Backlog",
   "Review & Planned",
   "In Development",
   "Testing",
@@ -139,7 +139,7 @@ export const DEMO_PERSONAS: readonly Persona[] = [
     roleLabel: "Product Team",
     team: "Product",
     description:
-      "Full cross-team backlog visibility. Triage requests, update status/timing, and log decisions.",
+      "Full cross-team backlog visibility. Review requests, update status/timing, and log decisions.",
   },
   {
     id: "stakeholder-david",
