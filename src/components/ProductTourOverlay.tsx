@@ -1,844 +1,1151 @@
 "use client";
 
-import { useCallback, useEffect, useId, useRef, useState } from "react";
 import {
-  ArrowLeft,
-  ArrowRight,
-  Loader2,
-  Pause,
-  Play,
-  Plus,
-  UserCheck,
-  X,
-} from "lucide-react";
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
+import { Pause, Play, Plus, RotateCcw, X } from "lucide-react";
 import type { AuthUser, RequestRecord } from "@/lib/types";
 import type { NavSection } from "./Sidebar";
+import type { SubmitRequestDemoDraft } from "./SubmitRequestModal";
 
-interface ProductTourOverlayProps {
-  open: boolean;
-  activePersona: AuthUser;
-  requests: RequestRecord[];
-  onClose: () => void;
-  onOpenRequestById: (id: string) => boolean;
-  onCloseRequest: () => void;
-  onSelectNav: (nav: NavSection) => void;
-  onSetDigestOpen: (open: boolean) => void;
-  onOpenSubmit: () => void;
-  onSwitchDemoRole: (target: "product" | "ops") => Promise<void>;
+declare global {
+  interface Window {
+    __CLEARLINE_TOUR_STARTED__?: boolean;
+    __CLEARLINE_TOUR_DONE__?: boolean;
+  }
 }
 
-interface TourStepDef {
+export interface TourCameraState {
+  x: number;
+  y: number;
+  scale: number;
+  durationMs: number;
+}
+
+export interface TourCursorState {
+  x: number;
+  y: number;
+  visible: boolean;
+  pressing: boolean;
+  clickSeq: number;
+  clickX: number;
+  clickY: number;
+}
+
+interface TourChapterDef {
   id: string;
-  selector: string;
-  targetTag: string;
-  eyebrow: string;
-  title: string;
+  label: string;
   caption: string;
+  startMs: number;
+  endMs: number;
 }
 
-const TOUR_STEPS: readonly TourStepDef[] = [
+export const TOTAL_TOUR_MS = 28000;
+
+export const TOUR_CHAPTERS: readonly TourChapterDef[] = [
+  {
+    id: "overview",
+    label: "Overview",
+    caption: "Every request, status, and honest date in one calm view",
+    startMs: 0,
+    endMs: 3000,
+  },
   {
     id: "displacement",
-    selector: '[data-tour="timing-journey-group"]',
-    targetTag: "1 · Timing shift & priority link",
-    eyebrow: "Step 1 of 4",
-    title: "Why a date moved — zero follow-ups",
-    caption:
-      "Urgent P1 work (O6) jumped the queue. Clearline logged the Q4 → Q1 shift and linked the priority that bumped it.",
+    label: "Timing shift",
+    caption: "Why a date moved — linked directly to the P1 that bumped it",
+    startMs: 3000,
+    endMs: 9500,
   },
   {
     id: "honest-timing",
-    selector: '[data-tour="timing-summary-card"]',
-    targetTag: "2 · Honest review cycle",
-    eyebrow: "Step 2 of 4",
-    title: "Honest timing, never fake ETAs",
-    caption:
-      "Unscheduled items show a real Next review cycle instead of a guess. Committed dates stay locked to Planned & In Progress work.",
+    label: "Honest timing",
+    caption: "Honest timing — real review cycles instead of fake ETAs",
+    startMs: 9500,
+    endMs: 15000,
+  },
+  {
+    id: "intake",
+    label: "Fast intake",
+    caption: "Fast intake — requests enter Submitted for the next weekly review",
+    startMs: 15000,
+    endMs: 21500,
   },
   {
     id: "insights",
-    selector: '[data-tour="insights-scorecard"]',
-    targetTag: "3 · Live overview",
-    eyebrow: "Step 3 of 4",
-    title: "Live proof nothing goes dark",
-    caption:
-      "See up-to-date requests, explained changes, and overdue items at a glance.",
-  },
-  {
-    id: "digest",
-    selector: '[data-tour="digest-modal"]',
-    targetTag: "4 · Weekly update digest",
-    eyebrow: "Step 4 of 4",
-    title: "One-click Slack & Email updates",
-    caption:
-      "Package releases, priority shifts, and upcoming reviews into a ready-to-share weekly digest.",
+    label: "Live insights",
+    caption: "Live insights — proof that nothing goes dark",
+    startMs: 21500,
+    endMs: 28000,
   },
 ];
 
-const AUTO_PLAY_MS = 7000;
-const SPOTLIGHT_PAD = 8;
+const DEMO_TITLE = "Automate cold-chain breach alerts";
+const DEMO_PROBLEM =
+  "Ops needs instant Slack alerts when hub sensors exceed 8°C for 10+ mins.";
 
-interface RectBox {
-  top: number;
+const INITIAL_CAMERA: TourCameraState = {
+  x: 0,
+  y: 0,
+  scale: 1,
+  durationMs: 750,
+};
+
+interface StageBox {
   left: number;
+  top: number;
   width: number;
   height: number;
 }
 
-type ArrowSide = "top" | "bottom" | "left" | "right" | "none";
+function measureInStage(
+  stageEl: HTMLElement | null,
+  selector: string
+): StageBox | null {
+  if (!stageEl) return null;
+  const el = document.querySelector(selector);
+  if (!el) return null;
+  const sRect = stageEl.getBoundingClientRect();
+  const baseW = stageEl.offsetWidth || window.innerWidth || 1;
+  const currentScale = sRect.width / baseW || 1;
+  const r = el.getBoundingClientRect();
+  if (r.width === 0 || r.height === 0) return null;
+  return {
+    left: (r.left - sRect.left) / currentScale,
+    top: (r.top - sRect.top) / currentScale,
+    width: r.width / currentScale,
+    height: r.height / currentScale,
+  };
+}
 
-function clampArrow(offset: number, span: number): number {
-  return Math.max(24, Math.min(Math.max(24, span - 24), offset));
+function boxCenter(
+  box: StageBox,
+  fracX = 0.5,
+  fracY = 0.5
+): { x: number; y: number } {
+  return {
+    x: box.left + box.width * fracX,
+    y: box.top + box.height * fracY,
+  };
+}
+
+function computeCameraForBox(
+  stageW: number,
+  stageH: number,
+  box: StageBox,
+  targetScale: number,
+  anchorX = 0.5,
+  anchorY = 0.44
+): { x: number; y: number; scale: number } {
+  const s = Math.max(1, targetScale);
+  if (s <= 1.001) return { x: 0, y: 0, scale: 1 };
+  const cx = box.left + box.width / 2;
+  const cy = box.top + box.height / 2;
+  const rawX = stageW * anchorX - cx * s;
+  const rawY = stageH * anchorY - cy * s;
+  const x = Math.min(0, Math.max(stageW * (1 - s), rawX));
+  const y = Math.min(0, Math.max(stageH * (1 - s), rawY));
+  return { x: Math.round(x), y: Math.round(y), scale: s };
+}
+
+function formatTime(ms: number): string {
+  const totalSec = Math.max(0, Math.min(Math.round(TOTAL_TOUR_MS / 1000), Math.floor(ms / 1000)));
+  const m = Math.floor(totalSec / 60);
+  const s = totalSec % 60;
+  return `${m}:${String(s).padStart(2, "0")}`;
+}
+
+function getChapterIndex(ms: number): number {
+  for (let i = TOUR_CHAPTERS.length - 1; i >= 0; i--) {
+    if (ms >= TOUR_CHAPTERS[i].startMs) return i;
+  }
+  return 0;
+}
+
+export function TourStageCursor({ cursor }: { cursor: TourCursorState }) {
+  return (
+    <div
+      className="pointer-events-none absolute inset-0 z-[92] overflow-hidden"
+      aria-hidden="true"
+    >
+      {/* Click Ripple */}
+      {cursor.clickSeq > 0 && (
+        <span
+          key={cursor.clickSeq}
+          className="animate-tour-ripple absolute rounded-full border-2"
+          style={{
+            left: cursor.clickX,
+            top: cursor.clickY,
+            width: 30,
+            height: 30,
+            borderColor: "#6366f1",
+            backgroundColor: "rgba(99, 102, 241, 0.22)",
+          }}
+        />
+      )}
+
+      {/* Crisp Vector Pointer */}
+      <div
+        className="absolute left-0 top-0"
+        style={{
+          transform: `translate3d(${cursor.x}px, ${cursor.y}px, 0) scale(${cursor.pressing ? 0.86 : 1})`,
+          transformOrigin: "4px 2px",
+          transition:
+            "transform 620ms cubic-bezier(0.22, 1, 0.36, 1)",
+          filter: "drop-shadow(0 5px 12px rgba(2, 6, 23, 0.42))",
+          willChange: "transform",
+        }}
+      >
+        <svg
+          width="28"
+          height="28"
+          viewBox="0 0 28 28"
+          fill="none"
+          xmlns="http://www.w3.org/2000/svg"
+        >
+          <path
+            d="M5 3L22.5 14.2L14.2 15.8L10.4 23.6L5 3Z"
+            fill="#0f172a"
+            stroke="#ffffff"
+            strokeWidth="2"
+            strokeLinejoin="round"
+          />
+        </svg>
+      </div>
+    </div>
+  );
+}
+
+interface ProductTourOverlayProps {
+  open: boolean;
+  recordMode?: boolean;
+  stageRef: RefObject<HTMLDivElement | null>;
+  activePersona: AuthUser;
+  requests: RequestRecord[];
+  onClose: () => void;
+  onCameraChange: (cam: TourCameraState) => void;
+  onCursorChange: React.Dispatch<React.SetStateAction<TourCursorState>>;
+  onDemoDraftChange: (draft: SubmitRequestDemoDraft | null) => void;
+  onResetWorkspaceForTour: () => void;
+  onOpenRequestById: (id: string) => boolean;
+  onCloseRequest: () => void;
+  onSelectNav: (nav: NavSection) => void;
+  onSetSubmitOpen: (open: boolean) => void;
+  onOpenRealSubmit: () => void;
+  onSwitchDemoRole: (target: "product" | "ops") => Promise<void>;
 }
 
 export function ProductTourOverlay({
   open,
+  recordMode = false,
+  stageRef,
   activePersona,
   requests,
   onClose,
+  onCameraChange,
+  onCursorChange,
+  onDemoDraftChange,
+  onResetWorkspaceForTour,
   onOpenRequestById,
   onCloseRequest,
   onSelectNav,
-  onSetDigestOpen,
-  onOpenSubmit,
-  onSwitchDemoRole,
+  onSetSubmitOpen,
+  onOpenRealSubmit,
 }: ProductTourOverlayProps) {
-  const maskId = useId().replace(/:/g, "");
-  const [stepIndex, setStepIndex] = useState(0);
-  const [autoPlay, setAutoPlay] = useState(false);
-  const [progressKey, setProgressKey] = useState(0);
-  const [rect, setRect] = useState<RectBox | null>(null);
-  const [viewport, setViewport] = useState({ w: 1280, h: 800 });
-  const [switchingRole, setSwitchingRole] = useState<"product" | "ops" | null>(
-    null
-  );
-  const scrolledStepRef = useRef<number | null>(null);
-  const cardRef = useRef<HTMLDivElement | null>(null);
-  const [cardHeight, setCardHeight] = useState(210);
+  const [elapsedMs, setElapsedMs] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [finished, setFinished] = useState(false);
+  const [hoverChapterIdx, setHoverChapterIdx] = useState<number | null>(null);
 
+  const elapsedRef = useRef(0);
+  const playingRef = useRef(false);
+  const finishedRef = useRef(false);
+  const lastFrameRef = useRef<number | null>(null);
+  const firedMilestonesRef = useRef<Set<string>>(new Set());
+  const lastDraftKeyRef = useRef<string>("");
+  const reducedMotionRef = useRef(false);
   const requestsRef = useRef(requests);
   requestsRef.current = requests;
 
-  const isProduct = activePersona.role === "product";
-  const step = TOUR_STEPS[stepIndex];
-  const isFirst = stepIndex === 0;
-  const isLast = stepIndex === TOUR_STEPS.length - 1;
+  const displacedId = useMemo(() => {
+    const l14 = requests.find((r) => r.id === "L14");
+    if (l14) return l14.id;
+    const anyDisplaced = requests.find((r) => Boolean(r.displacedById));
+    return anyDisplaced?.id ?? requests[0]?.id ?? "L14";
+  }, [requests]);
 
-  const handleExit = useCallback(() => {
-    setAutoPlay(false);
-    if (stepIndex === TOUR_STEPS.length - 1) {
-      onSetDigestOpen(false);
+  const unscheduledId = useMemo(() => {
+    for (const candidate of ["L10", "O8", "O5"]) {
+      if (requests.some((r) => r.id === candidate)) return candidate;
     }
-    onClose();
-  }, [onClose, onSetDigestOpen, stepIndex]);
+    const anyNotEst = requests.find((r) => r.timingType === "not_estimated");
+    return anyNotEst?.id ?? requests[0]?.id ?? "L10";
+  }, [requests]);
 
-  const enterStep = useCallback(
-    (idx: number) => {
-      const list = requestsRef.current;
-      scrolledStepRef.current = null;
-      setRect(null);
+  const displacedIdRef = useRef(displacedId);
+  displacedIdRef.current = displacedId;
+  const unscheduledIdRef = useRef(unscheduledId);
+  unscheduledIdRef.current = unscheduledId;
 
-      if (idx === 0) {
-        onSetDigestOpen(false);
-        onSelectNav("all");
-        if (!onOpenRequestById("L14")) {
-          const fallback =
-            list.find((r) => Boolean(r.displacedById)) ?? list[0];
-          if (fallback) onOpenRequestById(fallback.id);
-        }
-      } else if (idx === 1) {
-        onSetDigestOpen(false);
-        onSelectNav("all");
-        if (!onOpenRequestById("L10") && !onOpenRequestById("O8")) {
-          const fallback =
-            list.find((r) => r.timingType === "not_estimated") ?? list[0];
-          if (fallback) onOpenRequestById(fallback.id);
-        }
-      } else if (idx === 2) {
-        onSetDigestOpen(false);
-        onCloseRequest();
-        onSelectNav("insights");
-      } else if (idx === 3) {
-        onCloseRequest();
-        onSetDigestOpen(true);
+  const getStageSize = useCallback(() => {
+    const el = stageRef.current;
+    return {
+      w: el?.offsetWidth || window.innerWidth || 1280,
+      h: el?.offsetHeight || window.innerHeight || 720,
+    };
+  }, [stageRef]);
+
+  const setCamera = useCallback(
+    (cam: TourCameraState) => {
+      if (reducedMotionRef.current) {
+        onCameraChange({ x: 0, y: 0, scale: 1, durationMs: 0 });
+        return;
       }
+      onCameraChange(cam);
     },
-    [onCloseRequest, onOpenRequestById, onSelectNav, onSetDigestOpen]
+    [onCameraChange]
   );
 
-  // Reset to step 0 when opened
+  const zoomToSelector = useCallback(
+    (
+      selector: string,
+      targetScale: number,
+      durationMs: number,
+      anchorX = 0.5,
+      anchorY = 0.44,
+      scrollIntoView = false
+    ): StageBox | null => {
+      if (scrollIntoView) {
+        const el = document.querySelector(selector);
+        if (el) {
+          try {
+            el.scrollIntoView({ behavior: "auto", block: "nearest" });
+          } catch {
+            // ignore
+          }
+        }
+      }
+      const box = measureInStage(stageRef.current, selector);
+      if (!box) return null;
+      const { w, h } = getStageSize();
+      const cam = computeCameraForBox(w, h, box, targetScale, anchorX, anchorY);
+      setCamera({ ...cam, durationMs });
+      return box;
+    },
+    [getStageSize, setCamera, stageRef]
+  );
+
+  const moveCursorToPoint = useCallback(
+    (x: number, y: number) => {
+      onCursorChange((prev) => ({
+        ...prev,
+        x: Math.round(x),
+        y: Math.round(y),
+        visible: true,
+      }));
+    },
+    [onCursorChange]
+  );
+
+  const moveCursorToSelector = useCallback(
+    (
+      selector: string,
+      fallbackSelector?: string,
+      fracX = 0.5,
+      fracY = 0.5
+    ): { x: number; y: number } | null => {
+      const box =
+        measureInStage(stageRef.current, selector) ??
+        (fallbackSelector
+          ? measureInStage(stageRef.current, fallbackSelector)
+          : null);
+      if (!box) return null;
+      const pt = boxCenter(box, fracX, fracY);
+      moveCursorToPoint(pt.x, pt.y);
+      return pt;
+    },
+    [moveCursorToPoint, stageRef]
+  );
+
+  const pulseClick = useCallback(
+    (selector?: string, fallbackSelector?: string, fracX = 0.5, fracY = 0.5) => {
+      let targetPt: { x: number; y: number } | null = null;
+      if (selector) {
+        const box =
+          measureInStage(stageRef.current, selector) ??
+          (fallbackSelector
+            ? measureInStage(stageRef.current, fallbackSelector)
+            : null);
+        if (box) targetPt = boxCenter(box, fracX, fracY);
+      }
+      onCursorChange((prev) => {
+        const cx = targetPt ? Math.round(targetPt.x) : prev.x;
+        const cy = targetPt ? Math.round(targetPt.y) : prev.y;
+        return {
+          ...prev,
+          x: cx,
+          y: cy,
+          visible: true,
+          pressing: true,
+          clickSeq: prev.clickSeq + 1,
+          clickX: cx,
+          clickY: cy,
+        };
+      });
+      window.setTimeout(() => {
+        onCursorChange((prev) => ({ ...prev, pressing: false }));
+      }, 170);
+    },
+    [onCursorChange, stageRef]
+  );
+
+  const runDraftForElapsed = useCallback(
+    (ms: number) => {
+      if (ms < 15600 || ms >= 21250) {
+        if (lastDraftKeyRef.current !== "none") {
+          lastDraftKeyRef.current = "none";
+          onDemoDraftChange(null);
+        }
+        return;
+      }
+
+      let titleStr = "";
+      if (ms >= 16300) {
+        const frac = Math.min(1, (ms - 16300) / (17750 - 16300));
+        const count = Math.ceil(frac * DEMO_TITLE.length);
+        titleStr = DEMO_TITLE.slice(0, count);
+      }
+
+      let problemStr = "";
+      if (ms >= 18050) {
+        const frac = Math.min(1, (ms - 18050) / (19850 - 18050));
+        const count = Math.ceil(frac * DEMO_PROBLEM.length);
+        problemStr = DEMO_PROBLEM.slice(0, count);
+      }
+
+      const activeField: SubmitRequestDemoDraft["activeField"] =
+        ms >= 19850 ? "submit" : ms >= 17900 ? "problem" : "title";
+      const submittedPreview = ms >= 20400;
+      const key = `${titleStr.length}|${problemStr.length}|${activeField}|${submittedPreview ? 1 : 0}`;
+      if (key !== lastDraftKeyRef.current) {
+        lastDraftKeyRef.current = key;
+        onDemoDraftChange({
+          title: titleStr,
+          problem: problemStr,
+          activeField,
+          submittedPreview,
+        });
+      }
+    },
+    [onDemoDraftChange]
+  );
+
+  const processMilestones = useCallback(
+    (ms: number) => {
+      const fired = firedMilestonesRef.current;
+      const once = (key: string, triggerMs: number, fn: () => void) => {
+        if (ms >= triggerMs && !fired.has(key)) {
+          fired.add(key);
+          fn();
+        }
+      };
+
+      const { w, h } = getStageSize();
+      const dispSel = `#request-row-${displacedIdRef.current}`;
+      const unschedSel = `#request-row-${unscheduledIdRef.current}`;
+
+      // Chapter 0 (0 - 3000ms): Wide establishing shot
+      once("0-start", 0, () => {
+        onResetWorkspaceForTour();
+        setCamera({ ...INITIAL_CAMERA, durationMs: 0 });
+        moveCursorToPoint(w * 0.58, h * 0.34);
+        window.__CLEARLINE_TOUR_STARTED__ = true;
+        window.__CLEARLINE_TOUR_DONE__ = false;
+      });
+      once("0-aim-l14", 1400, () => {
+        moveCursorToSelector(dispSel, '[data-tour="request-list"]', 0.34, 0.5);
+      });
+
+      // Chapter 1 (3000 - 9500ms): Why a date moved (L14)
+      once("1-open-l14", 3000, () => {
+        pulseClick(dispSel, '[data-tour="request-list"]', 0.34, 0.5);
+        onOpenRequestById(displacedIdRef.current);
+      });
+      once("1-zoom-journey", 3700, () => {
+        const box = zoomToSelector(
+          '[data-tour="timing-journey-group"]',
+          1.62,
+          950,
+          0.5,
+          0.43,
+          true
+        );
+        if (box) {
+          const pt = boxCenter(box, 0.28, 0.42);
+          moveCursorToPoint(pt.x, pt.y);
+        }
+      });
+      once("1-pan-displacement", 6400, () => {
+        const box = measureInStage(
+          stageRef.current,
+          '[data-tour="timing-journey-group"]'
+        );
+        if (box) {
+          const pt = boxCenter(box, 0.72, 0.74);
+          moveCursorToPoint(pt.x, pt.y);
+        }
+      });
+      once("1-zoom-out", 8600, () => {
+        setCamera({ x: 0, y: 0, scale: 1, durationMs: 750 });
+        onCloseRequest();
+      });
+
+      // Chapter 2 (9500 - 15000ms): Honest timing (L10 / O8)
+      once("2-aim-l10", 9500, () => {
+        moveCursorToSelector(unschedSel, '[data-tour="request-list"]', 0.36, 0.5);
+      });
+      once("2-open-l10", 10100, () => {
+        pulseClick(unschedSel, '[data-tour="request-list"]', 0.36, 0.5);
+        onOpenRequestById(unscheduledIdRef.current);
+      });
+      once("2-zoom-summary", 10800, () => {
+        const box = zoomToSelector(
+          '[data-tour="timing-summary-card"]',
+          1.68,
+          950,
+          0.52,
+          0.42,
+          true
+        );
+        if (box) {
+          const pt = boxCenter(box, 0.58, 0.62);
+          moveCursorToPoint(pt.x, pt.y);
+        }
+      });
+      once("2-zoom-out", 14100, () => {
+        setCamera({ x: 0, y: 0, scale: 1, durationMs: 750 });
+        onCloseRequest();
+      });
+
+      // Chapter 3 (15000 - 21500ms): Live intake (SubmitRequestModal)
+      once("3-aim-new", 15000, () => {
+        moveCursorToSelector('[data-tour="new-request-btn"]', undefined, 0.5, 0.5);
+      });
+      once("3-open-submit", 15600, () => {
+        pulseClick('[data-tour="new-request-btn"]', undefined, 0.5, 0.5);
+        onSetSubmitOpen(true);
+      });
+      once("3-zoom-modal", 16100, () => {
+        zoomToSelector(
+          '[data-tour="submit-modal-fields"]',
+          1.34,
+          850,
+          0.5,
+          0.42,
+          false
+        );
+        moveCursorToSelector("#req-title", undefined, 0.42, 0.5);
+      });
+      once("3-aim-problem", 17900, () => {
+        moveCursorToSelector("#req-problem", undefined, 0.45, 0.45);
+      });
+      once("3-aim-submit", 19850, () => {
+        const btnBox = zoomToSelector(
+          '[data-tour="submit-request-btn"]',
+          1.36,
+          650,
+          0.58,
+          0.62,
+          false
+        );
+        if (btnBox) {
+          const pt = boxCenter(btnBox, 0.5, 0.5);
+          moveCursorToPoint(pt.x, pt.y);
+        } else {
+          moveCursorToSelector('[data-tour="submit-request-btn"]', undefined, 0.5, 0.5);
+        }
+      });
+      once("3-click-submit", 20400, () => {
+        pulseClick('[data-tour="submit-request-btn"]', undefined, 0.5, 0.5);
+      });
+      once("3-close-modal", 21250, () => {
+        setCamera({ x: 0, y: 0, scale: 1, durationMs: 650 });
+        onSetSubmitOpen(false);
+        onDemoDraftChange(null);
+      });
+
+      // Chapter 4 (21500 - 28000ms): Live insights & wide outro
+      once("4-aim-insights", 21500, () => {
+        moveCursorToSelector('[data-tour="nav-insights"]', undefined, 0.5, 0.5);
+      });
+      once("4-open-insights", 22050, () => {
+        pulseClick('[data-tour="nav-insights"]', undefined, 0.5, 0.5);
+        onSelectNav("insights");
+      });
+      once("4-zoom-scorecard", 22650, () => {
+        const box = zoomToSelector(
+          '[data-tour="insights-scorecard"]',
+          1.38,
+          950,
+          0.5,
+          0.4,
+          true
+        );
+        if (box) {
+          const pt = boxCenter(box, 0.35, 0.55);
+          moveCursorToPoint(pt.x, pt.y);
+        }
+      });
+      once("4-pan-charts", 24700, () => {
+        const box = zoomToSelector(
+          '[data-tour="insights-charts"]',
+          1.28,
+          950,
+          0.5,
+          0.46,
+          true
+        );
+        if (box) {
+          const pt = boxCenter(box, 0.62, 0.45);
+          moveCursorToPoint(pt.x, pt.y);
+        }
+      });
+      once("4-outro-zoom-out", 26500, () => {
+        setCamera({ x: 0, y: 0, scale: 1, durationMs: 1000 });
+        moveCursorToPoint(w * 0.64, h * 0.44);
+      });
+
+      runDraftForElapsed(ms);
+    },
+    [
+      getStageSize,
+      moveCursorToPoint,
+      moveCursorToSelector,
+      onCloseRequest,
+      onDemoDraftChange,
+      onOpenRequestById,
+      onResetWorkspaceForTour,
+      onSelectNav,
+      onSetSubmitOpen,
+      pulseClick,
+      runDraftForElapsed,
+      setCamera,
+      stageRef,
+      zoomToSelector,
+    ]
+  );
+
+  // Seek directly to any chapter/timestamp cleanly
+  const seekTo = useCallback(
+    (targetMs: number, keepPlaying = true) => {
+      const clamped = Math.max(0, Math.min(TOTAL_TOUR_MS, targetMs));
+      const chIdx = getChapterIndex(clamped);
+
+      const newFired = new Set<string>();
+      const thresholdKeys: Array<[string, number]> = [
+        ["0-start", 0],
+        ["0-aim-l14", 1400],
+        ["1-open-l14", 3000],
+        ["1-zoom-journey", 3700],
+        ["1-pan-displacement", 6400],
+        ["1-zoom-out", 8600],
+        ["2-aim-l10", 9500],
+        ["2-open-l10", 10100],
+        ["2-zoom-summary", 10800],
+        ["2-zoom-out", 14100],
+        ["3-aim-new", 15000],
+        ["3-open-submit", 15600],
+        ["3-zoom-modal", 16100],
+        ["3-aim-problem", 17900],
+        ["3-aim-submit", 19850],
+        ["3-click-submit", 20400],
+        ["3-close-modal", 21250],
+        ["4-aim-insights", 21500],
+        ["4-open-insights", 22050],
+        ["4-zoom-scorecard", 22650],
+        ["4-pan-charts", 24700],
+        ["4-outro-zoom-out", 26500],
+      ];
+
+      // Mark strictly earlier milestones done, let current chapter's entry milestones fire
+      for (const [key, t] of thresholdKeys) {
+        if (t < clamped) {
+          newFired.add(key);
+        }
+      }
+
+      // Reset workspace baseline for the target chapter
+      setCamera({ x: 0, y: 0, scale: 1, durationMs: 320 });
+      onSetSubmitOpen(false);
+      onDemoDraftChange(null);
+      onCloseRequest();
+      lastDraftKeyRef.current = "none";
+
+      if (chIdx === 0) {
+        onResetWorkspaceForTour();
+        newFired.delete("0-start");
+      } else if (chIdx === 1) {
+        onSelectNav("all");
+        if (clamped < 8600) {
+          onOpenRequestById(displacedIdRef.current);
+          window.setTimeout(() => {
+            if (elapsedRef.current >= 3000 && elapsedRef.current < 8600) {
+              zoomToSelector(
+                '[data-tour="timing-journey-group"]',
+                1.62,
+                650,
+                0.5,
+                0.43,
+                true
+              );
+              moveCursorToSelector(
+                '[data-tour="timing-journey-group"]',
+                undefined,
+                0.45,
+                0.45
+              );
+            }
+          }, 120);
+        }
+      } else if (chIdx === 2) {
+        onSelectNav("all");
+        if (clamped < 14100) {
+          onOpenRequestById(unscheduledIdRef.current);
+          window.setTimeout(() => {
+            if (elapsedRef.current >= 10100 && elapsedRef.current < 14100) {
+              zoomToSelector(
+                '[data-tour="timing-summary-card"]',
+                1.68,
+                650,
+                0.52,
+                0.42,
+                true
+              );
+              moveCursorToSelector(
+                '[data-tour="timing-summary-card"]',
+                undefined,
+                0.55,
+                0.55
+              );
+            }
+          }, 120);
+        }
+      } else if (chIdx === 3) {
+        onSelectNav("all");
+        if (clamped >= 15600 && clamped < 21150) {
+          onSetSubmitOpen(true);
+          window.setTimeout(() => {
+            if (elapsedRef.current >= 15600 && elapsedRef.current < 21150) {
+              zoomToSelector(
+                '[data-tour="submit-modal-fields"]',
+                1.5,
+                600,
+                0.5,
+                0.43,
+                false
+              );
+            }
+          }, 100);
+        }
+      } else if (chIdx === 4) {
+        if (clamped >= 22050) {
+          onSelectNav("insights");
+          if (clamped < 24700) {
+            window.setTimeout(() => {
+              zoomToSelector(
+                '[data-tour="insights-scorecard"]',
+                1.38,
+                650,
+                0.5,
+                0.4,
+                true
+              );
+            }, 120);
+          } else if (clamped < 26500) {
+            window.setTimeout(() => {
+              zoomToSelector(
+                '[data-tour="insights-charts"]',
+                1.28,
+                650,
+                0.5,
+                0.46,
+                true
+              );
+            }, 120);
+          }
+        } else {
+          onSelectNav("all");
+        }
+      }
+
+      firedMilestonesRef.current = newFired;
+      elapsedRef.current = clamped;
+      finishedRef.current = clamped >= TOTAL_TOUR_MS;
+      playingRef.current = keepPlaying && !finishedRef.current;
+      lastFrameRef.current = null;
+      setElapsedMs(clamped);
+      setFinished(finishedRef.current);
+      setPlaying(playingRef.current);
+      runDraftForElapsed(clamped);
+      processMilestones(clamped);
+    },
+    [
+      moveCursorToSelector,
+      onCloseRequest,
+      onDemoDraftChange,
+      onOpenRequestById,
+      onResetWorkspaceForTour,
+      onSelectNav,
+      onSetSubmitOpen,
+      processMilestones,
+      runDraftForElapsed,
+      setCamera,
+      zoomToSelector,
+    ]
+  );
+
+  // Initialize & clean up when open changes
   useEffect(() => {
     if (!open) {
-      setAutoPlay(false);
-      setRect(null);
+      playingRef.current = false;
+      finishedRef.current = false;
+      lastFrameRef.current = null;
+      firedMilestonesRef.current.clear();
+      lastDraftKeyRef.current = "none";
+      setPlaying(false);
+      setFinished(false);
+      setElapsedMs(0);
       return;
     }
-    setStepIndex(0);
-    setProgressKey((k) => k + 1);
-    enterStep(0);
+
+    reducedMotionRef.current =
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+
+    firedMilestonesRef.current = new Set();
+    lastDraftKeyRef.current = "none";
+    elapsedRef.current = 0;
+    finishedRef.current = false;
+    playingRef.current = true;
+    lastFrameRef.current = null;
+    setElapsedMs(0);
+    setFinished(false);
+    setPlaying(true);
+
+    // Kick off frame 0 immediately
+    processMilestones(0);
+
+    // Wait a tick for layout settle before rAF loop begins advancing cleanly
+    let rafId = 0;
+    const tick = (now: number) => {
+      if (!playingRef.current || finishedRef.current) {
+        lastFrameRef.current = now;
+        rafId = requestAnimationFrame(tick);
+        return;
+      }
+
+      if (lastFrameRef.current === null) {
+        lastFrameRef.current = now;
+      }
+      const delta = Math.min(100, Math.max(0, now - lastFrameRef.current));
+      lastFrameRef.current = now;
+
+      const nextMs = Math.min(TOTAL_TOUR_MS, elapsedRef.current + delta);
+      elapsedRef.current = nextMs;
+      processMilestones(nextMs);
+      setElapsedMs(nextMs);
+
+      if (nextMs >= TOTAL_TOUR_MS) {
+        playingRef.current = false;
+        finishedRef.current = true;
+        setPlaying(false);
+        setFinished(true);
+        window.__CLEARLINE_TOUR_DONE__ = true;
+      }
+
+      rafId = requestAnimationFrame(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
-  // Measure target element & keep spotlight locked on resize / scroll / animation settle
-  useEffect(() => {
-    if (!open) return;
-
-    const currentStep = TOUR_STEPS[stepIndex];
-    let resizeObserver: ResizeObserver | null = null;
-    let observedEl: Element | null = null;
-
-    const measure = (shouldScroll = false) => {
-      setViewport({ w: window.innerWidth, h: window.innerHeight });
-      const el = document.querySelector(currentStep.selector);
-      if (!el) {
-        setRect(null);
-        return;
-      }
-
-      if (el !== observedEl) {
-        resizeObserver?.disconnect();
-        observedEl = el;
-        if (typeof ResizeObserver !== "undefined") {
-          resizeObserver = new ResizeObserver(() => measure(false));
-          resizeObserver.observe(el);
-        }
-      }
-
-      if (shouldScroll && scrolledStepRef.current !== stepIndex) {
-        scrolledStepRef.current = stepIndex;
-        try {
-          el.scrollIntoView({ behavior: "smooth", block: "nearest" });
-        } catch {
-          // ignore
-        }
-      }
-
-      const raw = el.getBoundingClientRect();
-      if (raw.width === 0 || raw.height === 0) {
-        setRect(null);
-        return;
-      }
-
-      const top = Math.max(4, raw.top - SPOTLIGHT_PAD);
-      const left = Math.max(4, raw.left - SPOTLIGHT_PAD);
-      const right = Math.min(window.innerWidth - 4, raw.right + SPOTLIGHT_PAD);
-      const bottom = Math.min(window.innerHeight - 4, raw.bottom + SPOTLIGHT_PAD);
-
-      setRect({
-        top,
-        left,
-        width: Math.max(0, right - left),
-        height: Math.max(0, bottom - top),
-      });
-    };
-
-    const rafId = requestAnimationFrame(() => measure(true));
-    const t1 = window.setTimeout(() => measure(true), 80);
-    const t2 = window.setTimeout(() => measure(false), 240);
-    const t3 = window.setTimeout(() => measure(false), 480);
-    const t4 = window.setTimeout(() => measure(false), 700);
-
-    const onViewportChange = () => measure(false);
-    const onAnimEnd = () => measure(false);
-    window.addEventListener("resize", onViewportChange);
-    window.addEventListener("scroll", onViewportChange, true);
-    window.addEventListener("animationend", onAnimEnd, true);
-
-    return () => {
-      cancelAnimationFrame(rafId);
-      window.clearTimeout(t1);
-      window.clearTimeout(t2);
-      window.clearTimeout(t3);
-      window.clearTimeout(t4);
-      window.removeEventListener("resize", onViewportChange);
-      window.removeEventListener("scroll", onViewportChange, true);
-      window.removeEventListener("animationend", onAnimEnd, true);
-      resizeObserver?.disconnect();
-    };
-  }, [open, stepIndex]);
-
-  // Dynamically measure caption card height for exact arrow alignment
-  useEffect(() => {
-    if (!open || !cardRef.current) return;
-    const node = cardRef.current;
-    const updateHeight = () => {
-      const h = node.getBoundingClientRect().height;
-      if (h > 0) setCardHeight(h);
-    };
-    updateHeight();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(updateHeight);
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [open, stepIndex, rect]);
-
-  const goToStep = useCallback(
-    (nextIdx: number) => {
-      const clamped = Math.max(0, Math.min(TOUR_STEPS.length - 1, nextIdx));
-      setStepIndex(clamped);
-      setProgressKey((k) => k + 1);
-      enterStep(clamped);
-    },
-    [enterStep]
-  );
-
-  // Auto-play progression for muted / screen-recorded demos
-  useEffect(() => {
-    if (!open || !autoPlay) return;
-    if (stepIndex >= TOUR_STEPS.length - 1) {
-      setAutoPlay(false);
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      goToStep(stepIndex + 1);
-    }, AUTO_PLAY_MS);
-    return () => window.clearTimeout(timer);
-  }, [open, autoPlay, stepIndex, goToStep]);
-
-  // Keyboard navigation (capture phase so Esc exits the tour before closing drawer/modal)
+  // Keyboard shortcuts: Escape exits, Space toggles play/pause, Left/Right jumps chapters
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopImmediatePropagation();
-        handleExit();
+        onClose();
+      } else if (e.key === " ") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (finishedRef.current) {
+          seekTo(0, true);
+        } else {
+          const next = !playingRef.current;
+          playingRef.current = next;
+          lastFrameRef.current = null;
+          setPlaying(next);
+        }
       } else if (e.key === "ArrowRight") {
         e.preventDefault();
         e.stopImmediatePropagation();
-        if (stepIndex < TOUR_STEPS.length - 1) {
-          setAutoPlay(false);
-          goToStep(stepIndex + 1);
-        }
+        const cur = getChapterIndex(elapsedRef.current);
+        const nextIdx = Math.min(TOUR_CHAPTERS.length - 1, cur + 1);
+        seekTo(TOUR_CHAPTERS[nextIdx].startMs, true);
       } else if (e.key === "ArrowLeft") {
         e.preventDefault();
         e.stopImmediatePropagation();
-        if (stepIndex > 0) {
-          setAutoPlay(false);
-          goToStep(stepIndex - 1);
-        }
+        const cur = getChapterIndex(elapsedRef.current);
+        const prevIdx = Math.max(0, cur - 1);
+        seekTo(TOUR_CHAPTERS[prevIdx].startMs, true);
       }
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [open, stepIndex, goToStep, handleExit]);
+  }, [open, onClose, seekTo]);
 
   if (!open) return null;
 
-  // Deterministic placement engine with exact physical pointer arrow coordinates
-  const defaultCardWidth = Math.min(348, viewport.w - 32);
-  const margin = 16;
-  const gap = 18;
-  let cardStyle: React.CSSProperties;
-  let resolvedCardWidth = defaultCardWidth;
-  let arrowSide: ArrowSide = "none";
-  let arrowOffset = 0;
+  const chapterIdx = getChapterIndex(elapsedMs);
+  const chapter = TOUR_CHAPTERS[chapterIdx];
+  const progressPct = Math.min(100, Math.max(0, (elapsedMs / TOTAL_TOUR_MS) * 100));
+  const canSubmit = activePersona.role !== "stakeholder";
 
-  if (!rect) {
-    cardStyle = {
-      top: Math.max(margin, viewport.h / 2 - cardHeight / 2),
-      left: Math.max(margin, viewport.w / 2 - defaultCardWidth / 2),
-      width: defaultCardWidth,
-    };
-  } else {
-    const spaceBelow = viewport.h - (rect.top + rect.height);
-    const spaceAbove = rect.top;
-    const spaceLeft = rect.left;
-    const spaceRight = viewport.w - (rect.left + rect.width);
+  function handlePlayPause() {
+    if (finishedRef.current) {
+      seekTo(0, true);
+      return;
+    }
+    const next = !playingRef.current;
+    playingRef.current = next;
+    lastFrameRef.current = null;
+    setPlaying(next);
+  }
 
-    const clampX = (x: number, w: number) =>
-      Math.max(margin, Math.min(viewport.w - w - margin, x));
-    const clampY = (y: number) =>
-      Math.max(margin, Math.min(viewport.h - cardHeight - margin, y));
+  function handleProgressClick(e: React.MouseEvent<HTMLDivElement>) {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    seekTo(frac * TOTAL_TOUR_MS, true);
+  }
 
-    if (rect.height > viewport.h * 0.68) {
-      // Case A: Tall modal (e.g., Weekly Update Digest) -> side gutter with crisp pointer arrow
-      const sideGap = 14;
-      const sideMargin = 12;
-      const minSideWidth = 252;
-      if (viewport.w >= 1024 && spaceRight >= minSideWidth + sideGap + sideMargin) {
-        resolvedCardWidth = Math.min(300, spaceRight - sideGap - sideMargin);
-        const cardLeft = rect.left + rect.width + sideGap;
-        const cardTop = clampY(rect.top + rect.height / 2 - cardHeight / 2);
-        cardStyle = { top: cardTop, left: cardLeft, width: resolvedCardWidth };
-        arrowSide = "left";
-        arrowOffset = clampArrow(
-          rect.top + rect.height / 2 - cardTop,
-          cardHeight
-        );
-      } else if (
-        viewport.w >= 1024 &&
-        spaceLeft >= minSideWidth + sideGap + sideMargin
-      ) {
-        resolvedCardWidth = Math.min(300, spaceLeft - sideGap - sideMargin);
-        const cardLeft = rect.left - resolvedCardWidth - sideGap;
-        const cardTop = clampY(rect.top + rect.height / 2 - cardHeight / 2);
-        cardStyle = { top: cardTop, left: cardLeft, width: resolvedCardWidth };
-        arrowSide = "right";
-        arrowOffset = clampArrow(
-          rect.top + rect.height / 2 - cardTop,
-          cardHeight
-        );
-      } else {
-        cardStyle = {
-          top: Math.max(margin, viewport.h - cardHeight - margin),
-          left: Math.max(margin, viewport.w / 2 - defaultCardWidth / 2),
-          width: defaultCardWidth,
-        };
-      }
-    } else if (
-      viewport.w >= 960 &&
-      rect.left > viewport.w * 0.36 &&
-      spaceLeft >= defaultCardWidth + gap + margin
-    ) {
-      // Case B: Right-side drawer target -> ALWAYS sit to the LEFT pointing right (never blocks drawer text)
-      resolvedCardWidth = defaultCardWidth;
-      const cardLeft = rect.left - resolvedCardWidth - gap;
-      const cardTop = clampY(rect.top + rect.height / 2 - cardHeight / 2);
-      cardStyle = { top: cardTop, left: cardLeft, width: resolvedCardWidth };
-      arrowSide = "right";
-      arrowOffset = clampArrow(
-        rect.top + rect.height / 2 - cardTop,
-        cardHeight
-      );
-    } else if (viewport.w >= 640 && spaceBelow >= cardHeight + gap + margin) {
-      // Case C1: Wide/top target -> BELOW with arrow pointing UP
-      resolvedCardWidth = defaultCardWidth;
-      const cardLeft = clampX(
-        rect.left + rect.width / 2 - resolvedCardWidth / 2,
-        resolvedCardWidth
-      );
-      const cardTop = rect.top + rect.height + gap;
-      cardStyle = { top: cardTop, left: cardLeft, width: resolvedCardWidth };
-      arrowSide = "top";
-      arrowOffset = clampArrow(
-        rect.left + rect.width / 2 - cardLeft,
-        resolvedCardWidth
-      );
-    } else if (viewport.w >= 640 && spaceAbove >= cardHeight + gap + margin) {
-      // Case C2: ABOVE with arrow pointing DOWN
-      resolvedCardWidth = defaultCardWidth;
-      const cardLeft = clampX(
-        rect.left + rect.width / 2 - resolvedCardWidth / 2,
-        resolvedCardWidth
-      );
-      const cardTop = clampY(rect.top - cardHeight - gap);
-      cardStyle = { top: cardTop, left: cardLeft, width: resolvedCardWidth };
-      arrowSide = "bottom";
-      arrowOffset = clampArrow(
-        rect.left + rect.width / 2 - cardLeft,
-        resolvedCardWidth
-      );
-    } else {
-      cardStyle = {
-        top: Math.max(margin, viewport.h - cardHeight - margin),
-        left: Math.max(margin, viewport.w / 2 - defaultCardWidth / 2),
-        width: defaultCardWidth,
-      };
+  function handleTryYourself() {
+    onClose();
+    if (canSubmit) {
+      window.setTimeout(() => onOpenRealSubmit(), 80);
     }
   }
 
-  const stackFinalCtas = resolvedCardWidth < 310;
-
-  async function handleRoleSwitch() {
-    const target: "product" | "ops" = isProduct ? "ops" : "product";
-    setSwitchingRole(target);
-    setAutoPlay(false);
-    await onSwitchDemoRole(target);
-  }
-
-  function handleTrySubmit() {
-    setAutoPlay(false);
-    onSetDigestOpen(false);
-    onCloseRequest();
-    onClose();
-    onOpenSubmit();
-  }
-
-  // Protruding 14x14 rotated caret arrow style (rendered outside inner overflow-hidden box)
-  const arrowStyle: React.CSSProperties | null =
-    arrowSide === "none"
-      ? null
-      : arrowSide === "right"
-        ? {
-            top: arrowOffset - 7,
-            right: -7,
-            borderTop: "1px solid rgba(129, 140, 248, 0.55)",
-            borderRight: "1px solid rgba(129, 140, 248, 0.55)",
-          }
-        : arrowSide === "left"
-          ? {
-              top: arrowOffset - 7,
-              left: -7,
-              borderBottom: "1px solid rgba(129, 140, 248, 0.55)",
-              borderLeft: "1px solid rgba(129, 140, 248, 0.55)",
-            }
-          : arrowSide === "top"
-            ? {
-                left: arrowOffset - 7,
-                top: -7,
-                borderTop: "1px solid rgba(129, 140, 248, 0.55)",
-                borderLeft: "1px solid rgba(129, 140, 248, 0.55)",
-              }
-            : {
-                left: arrowOffset - 7,
-                bottom: -7,
-                borderBottom: "1px solid rgba(129, 140, 248, 0.55)",
-                borderRight: "1px solid rgba(129, 140, 248, 0.55)",
-              };
-
-  // Beacon target pill clamps inside top edge when element starts near y=0
-  const targetPillTop = rect
-    ? rect.top >= 34
-      ? rect.top - 14
-      : rect.top + 10
-    : 0;
-  const targetPillLeft = rect
-    ? Math.max(8, Math.min(viewport.w - 230, rect.left + 14))
-    : 0;
-
   return (
     <>
-      {/* Click shield so stray backdrop clicks don't dismiss the underlying drawer/modal */}
+      {/* Subtle click shield during tour playback so stray clicks don't disrupt choreography */}
       <div
-        className="fixed inset-0 z-[79]"
+        className="pointer-events-auto fixed inset-0 z-[88]"
         aria-hidden="true"
         onClick={(e) => e.stopPropagation()}
       />
 
-      {/* Lighter, cleaner vignette SVG Spotlight Cutout */}
-      <svg
-        className="pointer-events-none fixed inset-0 z-[80] h-full w-full"
-        aria-hidden="true"
+      {/* Top-right subtle exit hint (hidden during .mp4 recording) */}
+      {!recordMode && (
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Exit product tour"
+          className="animate-fade-in fixed right-4 top-4 z-[96] inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[11px] font-medium backdrop-blur-md transition-colors hover:bg-slate-800/95"
+          style={{
+            backgroundColor: "rgba(15, 23, 42, 0.78)",
+            borderColor: "rgba(148, 163, 184, 0.25)",
+            color: "#e2e8f0",
+            boxShadow: "0 8px 24px rgba(2, 6, 23, 0.28)",
+          }}
+        >
+          <span className="font-mono text-[10px] opacity-75">ESC</span>
+          <span className="opacity-40">·</span>
+          <span>Exit tour</span>
+          <X className="h-3.5 w-3.5 opacity-80" aria-hidden="true" />
+        </button>
+      )}
+
+      {/* Dribbble-style Minimal Floating Video Player HUD (unscaled 1x) */}
+      <div
+        role="region"
+        aria-label="Cinematic product tour controls"
+        className="pointer-events-none fixed bottom-5 left-1/2 z-[96] flex w-[min(680px,calc(100vw-2rem))] -translate-x-1/2 flex-col items-center gap-2.5"
       >
-        <defs>
-          <mask id={maskId}>
-            <rect x="0" y="0" width="100%" height="100%" fill="white" />
-            {rect && (
-              <rect
-                x={rect.left}
-                y={rect.top}
-                width={rect.width}
-                height={rect.height}
-                rx="14"
-                ry="14"
-                fill="black"
-                style={{
-                  transition: "all 260ms cubic-bezier(0.22, 1, 0.36, 1)",
-                }}
+        {/* Single Sleek One-Line Chapter Pill */}
+        <div
+          key={chapter.id}
+          className="animate-scale-in pointer-events-auto inline-flex max-w-full items-center gap-2.5 rounded-full border px-4 py-1.5 backdrop-blur-md"
+          style={{
+            backgroundColor: "rgba(15, 23, 42, 0.88)",
+            borderColor: "rgba(129, 140, 248, 0.34)",
+            boxShadow: "0 10px 28px rgba(2, 6, 23, 0.34)",
+          }}
+        >
+          <span
+            className="h-2 w-2 shrink-0 rounded-full"
+            style={{ backgroundColor: "#818cf8" }}
+            aria-hidden="true"
+          />
+          <span
+            className="shrink-0 font-mono text-[10px] font-bold tracking-wider"
+            style={{ color: "#a5b4fc" }}
+          >
+            {String(chapterIdx + 1).padStart(2, "0")} /{" "}
+            {String(TOUR_CHAPTERS.length).padStart(2, "0")}
+          </span>
+          <span
+            className="truncate text-xs font-medium tracking-tight sm:text-[12.5px]"
+            style={{ color: "#f8fafc" }}
+          >
+            {chapter.caption}
+          </span>
+        </div>
+
+        {/* Minimal Horizontal Video Player Bar */}
+        <div
+          className="pointer-events-auto flex w-full items-center gap-3 rounded-full border px-2.5 py-2 backdrop-blur-md"
+          style={{
+            backgroundColor: "rgba(15, 23, 42, 0.9)",
+            borderColor: "rgba(148, 163, 184, 0.24)",
+            boxShadow: "0 14px 36px rgba(2, 6, 23, 0.42)",
+          }}
+        >
+          {/* Circular Play / Pause / Replay Button */}
+          <button
+            type="button"
+            onClick={handlePlayPause}
+            aria-label={
+              finished ? "Replay tour" : playing ? "Pause tour" : "Play tour"
+            }
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white text-slate-950 shadow-sm transition-transform hover:scale-105 active:scale-95"
+          >
+            {finished ? (
+              <RotateCcw className="h-3.5 w-3.5" strokeWidth={2.4} aria-hidden="true" />
+            ) : playing ? (
+              <Pause className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+            ) : (
+              <Play
+                className="h-3.5 w-3.5 translate-x-[1px] fill-current"
+                aria-hidden="true"
               />
             )}
-          </mask>
-        </defs>
-        <rect
-          x="0"
-          y="0"
-          width="100%"
-          height="100%"
-          fill="rgba(9, 13, 24, 0.44)"
-          mask={`url(#${maskId})`}
-        />
-      </svg>
+          </button>
 
-      {/* Lifted Spotlight Focus Frame */}
-      {rect && (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none fixed z-[81] rounded-[14px]"
-          style={{
-            top: rect.top,
-            left: rect.left,
-            width: rect.width,
-            height: rect.height,
-            border: "2px solid #6366f1",
-            boxShadow:
-              "0 0 0 5px rgba(99, 102, 241, 0.18), 0 14px 38px rgba(15, 23, 42, 0.24)",
-            transition: "all 260ms cubic-bezier(0.22, 1, 0.36, 1)",
-          }}
-        />
-      )}
-
-      {/* Floating Pulsing Target Label Pill attached directly to Spotlight Frame */}
-      {rect && (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none fixed z-[82] inline-flex items-center gap-2 whitespace-nowrap rounded-full px-3 py-1 text-[11px] font-semibold tracking-tight text-white"
-          style={{
-            top: targetPillTop,
-            left: targetPillLeft,
-            backgroundColor: "#4f46e5",
-            boxShadow: "0 6px 18px rgba(79, 70, 229, 0.42)",
-            transition: "all 260ms cubic-bezier(0.22, 1, 0.36, 1)",
-          }}
-        >
-          <span className="relative flex h-2 w-2 shrink-0">
-            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-white opacity-75" />
-            <span className="relative inline-flex h-2 w-2 rounded-full bg-white" />
-          </span>
-          <span>{step.targetTag}</span>
-        </div>
-      )}
-
-      {/* Editorial High-Contrast Dark-Slate Tooltip Card (Outer wrapper keeps arrow unclipped) */}
-      <div
-        ref={cardRef}
-        role="dialog"
-        aria-modal="true"
-        aria-label={step.title}
-        className="fixed z-[85] rounded-2xl"
-        style={{
-          ...cardStyle,
-          boxShadow: "0 24px 56px -12px rgba(2, 6, 23, 0.62)",
-          transition:
-            "top 260ms cubic-bezier(0.22, 1, 0.36, 1), left 260ms cubic-bezier(0.22, 1, 0.36, 1), width 260ms cubic-bezier(0.22, 1, 0.36, 1)",
-        }}
-      >
-        {/* Physical directional pointer arrow */}
-        {arrowStyle && (
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute z-20 h-3.5 w-3.5 rotate-45"
-            style={{
-              ...arrowStyle,
-              backgroundColor: "#0f172a",
-            }}
-          />
-        )}
-
-        {/* Inner rounded overflow-hidden container */}
-        <div
-          className="relative z-10 overflow-hidden rounded-2xl border"
-          style={{
-            backgroundColor: "#0f172a",
-            borderColor: "rgba(129, 140, 248, 0.55)",
-          }}
-        >
-          {/* Auto-Play / Step Progress Bar */}
-          <div
-            className="relative h-1 w-full"
-            style={{ backgroundColor: "#1e293b" }}
-          >
+          {/* Progress Scrubber + Chapter Marker Dots */}
+          <div className="relative flex min-w-0 flex-1 items-center gap-2.5">
             <div
-              key={`${stepIndex}-${progressKey}-${autoPlay ? "play" : "pause"}`}
-              className="h-full"
-              style={
-                autoPlay && !isLast
-                  ? {
-                      width: "100%",
-                      backgroundColor: "#6366f1",
-                      transformOrigin: "left center",
-                      animation: `clearlineTourProgress ${AUTO_PLAY_MS}ms linear forwards`,
-                    }
-                  : {
-                      width: `${((stepIndex + 1) / TOUR_STEPS.length) * 100}%`,
-                      backgroundColor: "#6366f1",
-                      transition: "width 240ms ease-out",
-                    }
-              }
-            />
-          </div>
-
-          <style>{`
-            @keyframes clearlineTourProgress {
-              from { transform: scaleX(0); }
-              to { transform: scaleX(1); }
-            }
-          `}</style>
-
-          <div className="p-4">
-            {/* Eyebrow + Close */}
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <span
-                  className="inline-flex items-center rounded-full px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider"
-                  style={{
-                    backgroundColor: "rgba(99, 102, 241, 0.2)",
-                    color: "#c7d2fe",
-                  }}
-                >
-                  {step.eyebrow}
-                </span>
-                <div className="flex items-center gap-1" aria-hidden="true">
-                  {TOUR_STEPS.map((s, idx) => (
-                    <span
-                      key={s.id}
-                      className="h-1.5 rounded-full transition-all"
-                      style={{
-                        width: idx === stepIndex ? 14 : 6,
-                        backgroundColor:
-                          idx === stepIndex
-                            ? "#818cf8"
-                            : idx < stepIndex
-                              ? "rgba(129, 140, 248, 0.5)"
-                              : "#334155",
-                      }}
-                    />
-                  ))}
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={handleExit}
-                aria-label="Exit product tour"
-                className="-mr-1 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-slate-800 hover:text-white"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            {/* Title & Crisp Scannable Caption */}
-            <h3
-              className="mt-2.5 font-display text-[15px] font-semibold leading-[21px] tracking-tight"
-              style={{ color: "#f8fafc" }}
+              role="slider"
+              tabIndex={0}
+              aria-label="Tour playback progress"
+              aria-valuemin={0}
+              aria-valuemax={Math.round(TOTAL_TOUR_MS / 1000)}
+              aria-valuenow={Math.round(elapsedMs / 1000)}
+              onClick={handleProgressClick}
+              className="group relative h-6 flex-1 cursor-pointer select-none"
             >
-              {step.title}
-            </h3>
-            <p
-              className="mt-1.5 text-[12.5px] leading-[18.5px]"
-              style={{ color: "#cbd5e1" }}
-            >
-              {step.caption}
-            </p>
-
-            {/* Controls */}
-            {!isLast ? (
+              {/* Track background */}
               <div
-                className="mt-4 flex items-center justify-between gap-2 border-t pt-3"
-                style={{ borderColor: "#1e293b" }}
-              >
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAutoPlay((prev) => !prev);
-                    setProgressKey((k) => k + 1);
-                  }}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-semibold transition-colors hover:bg-slate-800"
-                  style={
-                    autoPlay
-                      ? {
-                          backgroundColor: "rgba(99, 102, 241, 0.2)",
-                          borderColor: "rgba(129, 140, 248, 0.6)",
-                          color: "#c7d2fe",
-                        }
-                      : {
-                          backgroundColor: "#1e293b",
-                          borderColor: "#334155",
-                          color: "#e2e8f0",
-                        }
-                  }
-                  title={
-                    autoPlay
-                      ? "Pause auto-advance"
-                      : "Auto-advance every 7 seconds"
-                  }
-                >
-                  {autoPlay ? (
-                    <>
-                      <Pause className="h-3 w-3" aria-hidden="true" />
-                      <span>Pause</span>
-                    </>
-                  ) : (
-                    <>
-                      <Play className="h-3 w-3 fill-current" aria-hidden="true" />
-                      <span>Auto-Play</span>
-                    </>
-                  )}
-                </button>
-
-                <div className="flex items-center gap-1.5">
-                  {!isFirst && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAutoPlay(false);
-                        goToStep(stepIndex - 1);
-                      }}
-                      className="inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 text-xs font-medium text-slate-200 transition-colors hover:bg-slate-800 hover:text-white"
-                      style={{
-                        backgroundColor: "#1e293b",
-                        borderColor: "#334155",
-                      }}
-                    >
-                      <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Back</span>
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAutoPlay(false);
-                      goToStep(stepIndex + 1);
-                    }}
-                    className="inline-flex h-8 items-center gap-1 rounded-lg px-3.5 text-xs font-semibold text-white shadow-sm transition-colors hover:brightness-110"
-                    style={{ backgroundColor: "#6366f1" }}
-                  >
-                    <span>Next</span>
-                    <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div
-                className="mt-4 space-y-2.5 border-t pt-3"
-                style={{ borderColor: "#1e293b" }}
+                className="absolute inset-x-0 top-1/2 h-1.5 -translate-y-1/2 overflow-hidden rounded-full"
+                style={{ backgroundColor: "rgba(148, 163, 184, 0.28)" }}
               >
                 <div
-                  className={
-                    stackFinalCtas
-                      ? "flex flex-col gap-2"
-                      : "flex items-center gap-2"
-                  }
-                >
-                  <button
-                    type="button"
-                    onClick={handleTrySubmit}
-                    className={`inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3.5 text-xs font-semibold text-white shadow-sm transition-colors hover:brightness-110 ${
-                      stackFinalCtas ? "w-full" : "flex-1"
-                    }`}
-                    style={{ backgroundColor: "#6366f1" }}
-                  >
-                    <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    <span>Submit a Request</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={switchingRole !== null}
-                    onClick={() => void handleRoleSwitch()}
-                    className="inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border px-3 text-xs font-semibold text-slate-200 transition-colors hover:bg-slate-800 hover:text-white disabled:opacity-60"
-                    style={{
-                      backgroundColor: "#1e293b",
-                      borderColor: "#334155",
-                    }}
-                  >
-                    {switchingRole ? (
-                      <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
-                    ) : (
-                      <UserCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    )}
-                    <span>{isProduct ? "Try Ops View" : "Try Product View"}</span>
-                  </button>
-                </div>
-
-                <div className="flex items-center justify-between text-[11px]">
-                  <button
-                    type="button"
-                    onClick={() => goToStep(stepIndex - 1)}
-                    className="inline-flex items-center gap-1 font-medium text-slate-400 transition-colors hover:text-white"
-                  >
-                    <ArrowLeft className="h-3 w-3" aria-hidden="true" />
-                    <span>Back</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleExit}
-                    className="font-semibold text-slate-300 transition-colors hover:text-white"
-                  >
-                    Finish tour
-                  </button>
-                </div>
+                  className="h-full rounded-full"
+                  style={{
+                    width: `${progressPct}%`,
+                    background: "linear-gradient(90deg, #6366f1 0%, #818cf8 100%)",
+                  }}
+                />
               </div>
-            )}
+
+              {/* Clickable Chapter Ticks */}
+              {TOUR_CHAPTERS.map((ch, idx) => {
+                const leftPct = (ch.startMs / TOTAL_TOUR_MS) * 100;
+                const active = idx === chapterIdx;
+                const passed = elapsedMs >= ch.startMs;
+                return (
+                  <button
+                    key={ch.id}
+                    type="button"
+                    aria-label={`Jump to ${ch.label}`}
+                    onMouseEnter={() => setHoverChapterIdx(idx)}
+                    onMouseLeave={() => setHoverChapterIdx(null)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      seekTo(ch.startMs, true);
+                    }}
+                    className="absolute top-1/2 z-10 -translate-x-1/2 -translate-y-1/2 rounded-full transition-transform hover:scale-125"
+                    style={{
+                      left: `${leftPct}%`,
+                      width: active ? 10 : 7,
+                      height: active ? 10 : 7,
+                      backgroundColor: active
+                        ? "#ffffff"
+                        : passed
+                          ? "#a5b4fc"
+                          : "rgba(148, 163, 184, 0.65)",
+                      boxShadow: active
+                        ? "0 0 0 3px rgba(99, 102, 241, 0.45)"
+                        : "none",
+                    }}
+                  />
+                );
+              })}
+
+              {/* Subtle hover tooltip for chapter ticks */}
+              {hoverChapterIdx !== null && (
+                <div
+                  className="pointer-events-none absolute -top-7 -translate-x-1/2 whitespace-nowrap rounded-md px-2 py-0.5 text-[10px] font-semibold"
+                  style={{
+                    left: `${Math.max(8, Math.min(92, (TOUR_CHAPTERS[hoverChapterIdx].startMs / TOTAL_TOUR_MS) * 100))}%`,
+                    backgroundColor: "#0f172a",
+                    color: "#e2e8f0",
+                    border: "1px solid rgba(148, 163, 184, 0.25)",
+                  }}
+                >
+                  {TOUR_CHAPTERS[hoverChapterIdx].label}
+                </div>
+              )}
+            </div>
+
+            <span
+              className="shrink-0 font-mono text-[11px] font-medium tabular-nums"
+              style={{ color: "#cbd5e1" }}
+            >
+              {formatTime(elapsedMs)} / {formatTime(TOTAL_TOUR_MS)}
+            </span>
           </div>
+
+          {/* Right Action Buttons (hidden in recordMode for ultra-clean .mp4 export) */}
+          {!recordMode && (
+            <div className="flex shrink-0 items-center gap-1.5 border-l border-slate-700/80 pl-2.5">
+              <button
+                type="button"
+                onClick={handleTryYourself}
+                className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-[11.5px] font-semibold text-white transition-all hover:brightness-110"
+                style={{ backgroundColor: "#6366f1" }}
+              >
+                {canSubmit && <Plus className="h-3.5 w-3.5" aria-hidden="true" />}
+                <span>{canSubmit ? "Try it yourself" : "Explore workspace"}</span>
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Close tour"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-full text-slate-300 transition-colors hover:bg-slate-800 hover:text-white"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+          )}
         </div>
       </div>
     </>

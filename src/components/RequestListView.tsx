@@ -114,7 +114,10 @@ export function RequestListView({
   }
 
   return (
-    <div className="overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-[var(--shadow-card)]">
+    <div
+      data-tour="request-list"
+      className="overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-[var(--shadow-card)]"
+    >
       {/* Bounded Scroll Container with Sticky Headers */}
       <div className="board-scroll max-h-[580px] overflow-y-auto overscroll-contain">
         {/* Desktop Table Header */}

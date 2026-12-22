@@ -259,6 +259,7 @@ function SidebarContent({
         {canSubmit ? (
           <button
             type="button"
+            data-tour="new-request-btn"
             onClick={() => {
               onOpenSubmit();
               onCloseMobile();
@@ -324,6 +325,7 @@ function SidebarContent({
               <li key={item.id}>
                 <button
                   type="button"
+                  data-tour={`nav-${item.id}`}
                   onClick={() => {
                     onSelectNav(item.id);
                     onCloseMobile();

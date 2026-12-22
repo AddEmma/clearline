@@ -7,7 +7,6 @@ import {
   CalendarClock,
   CheckCircle2,
   Clock,
-  FileText,
   GitBranch,
   ShieldCheck,
 } from "lucide-react";
@@ -22,8 +21,15 @@ interface InsightsDashboardViewProps {
   activePersona: Persona;
   onOpenRequest: (req: RequestRecord) => void;
   onNavigateAttention: () => void;
-  onOpenDigest: () => void;
 }
+
+const TEAM_STAGE_LEGEND = [
+  { label: "In progress", color: "#3b82f6" },
+  { label: "Planned", color: "#6366f1" },
+  { label: "Not scheduled", color: "#94a3b8" },
+  { label: "Done", color: "#10b981" },
+  { label: "Declined / Withdrawn", color: "#f43f5e" },
+] as const;
 
 function ProgressRing({
   pct,
@@ -78,7 +84,6 @@ export function InsightsDashboardView({
   activePersona,
   onOpenRequest,
   onNavigateAttention,
-  onOpenDigest,
 }: InsightsDashboardViewProps) {
   const analytics = useMemo(
     () => computeWorkspaceAnalytics(requests, today),
@@ -90,6 +95,10 @@ export function InsightsDashboardView({
     for (const r of requests) map.set(r.id, r);
     return map;
   }, [requests]);
+
+  const onTrackCount = analytics.openCount - analytics.needsUpdateCount;
+  const withDateCount =
+    analytics.timingBreakdown.committed + analytics.timingBreakdown.estimate;
 
   const timingOpenTotal = Math.max(1, analytics.openCount);
   const committedPct = Math.round(
@@ -110,66 +119,86 @@ export function InsightsDashboardView({
     ...analytics.teamBreakdown.map((t) => t.total)
   );
 
+  const scheduleRows = [
+    {
+      key: "committed",
+      label: "Firm delivery date",
+      sub: "Agreed target date for Planned or In Progress work",
+      count: analytics.timingBreakdown.committed,
+      pct: committedPct,
+      color: "#10b981",
+      textVar: "var(--committed-text)",
+      interactive: false,
+    },
+    {
+      key: "estimate",
+      label: "Rough estimate",
+      sub: "Tentative timeframe that may still move",
+      count: analytics.timingBreakdown.estimate,
+      pct: estimatePct,
+      color: "#6366f1",
+      textVar: "var(--estimate-text)",
+      interactive: false,
+    },
+    {
+      key: "waiting",
+      label: "Waiting for next review",
+      sub: "Too early for a date — next review date is scheduled",
+      count: analytics.timingBreakdown.notEstimatedReviewed,
+      pct: notEstPct,
+      color: "#64748b",
+      textVar: "var(--text-secondary)",
+      interactive: false,
+    },
+    {
+      key: "needs_update",
+      label: "Needs an update",
+      sub: "Target date passed, or no review date set yet",
+      count: analytics.timingBreakdown.needsUpdate,
+      pct: needsUpdPct,
+      color: "#f59e0b",
+      textVar: "var(--amber-text)",
+      interactive: analytics.timingBreakdown.needsUpdate > 0,
+    },
+  ];
+
   return (
     <div className="space-y-5">
-      {/* Banner Header */}
-      <section
-        className="flex flex-wrap items-center justify-between gap-4 rounded-xl border p-5"
-        style={{
-          backgroundColor: "var(--bg-surface)",
-          borderColor: "var(--border-hairline)",
-          boxShadow: "var(--shadow-card)",
-        }}
-      >
-        <div className="max-w-2xl">
-          <div className="flex flex-wrap items-center gap-2">
+      {/* Lightweight Header Summary Strip */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-sm text-[var(--text-secondary)]">
+          A snapshot of open work, delivery dates, and recent schedule changes.
+        </p>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {activePersona.role !== "product" && (
             <span
-              className="rounded-full border px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.06em]"
+              className="rounded-full border px-2.5 py-1 text-xs font-medium"
               style={{
-                backgroundColor: "var(--accent-soft)",
-                borderColor: "var(--accent-border)",
-                color: "var(--accent-text)",
+                backgroundColor: "var(--bg-subtle)",
+                borderColor: "var(--border-hairline)",
+                color: "var(--text-muted)",
               }}
             >
-              Overview
+              {activePersona.team} team only
             </span>
-            {activePersona.role !== "product" && (
-              <span
-                className="rounded-full border px-2 py-0.5 text-[10px] font-medium"
-                style={{
-                  backgroundColor: "var(--bg-subtle)",
-                  borderColor: "var(--border-hairline)",
-                  color: "var(--text-muted)",
-                }}
-              >
-                {activePersona.team} team scope
-              </span>
-            )}
-          </div>
-          <h2
-            className="mt-2 font-display text-lg font-semibold tracking-tight"
-            style={{ color: "var(--text-primary)" }}
-          >
-            How requests are moving
-          </h2>
-          <p
-            className="mt-1 text-xs leading-[18px]"
-            style={{ color: "var(--text-secondary)" }}
-          >
-            See which requests are on track, which dates moved, and what&apos;s
-            coming up next.
-          </p>
+          )}
+          <span className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-1 text-xs font-medium text-[var(--text-secondary)]">
+            <strong className="font-semibold tabular-nums text-[var(--text-primary)]">
+              {analytics.totalCount}
+            </strong>{" "}
+            total ·{" "}
+            <strong className="font-semibold tabular-nums text-[var(--text-primary)]">
+              {analytics.openCount}
+            </strong>{" "}
+            open ·{" "}
+            <strong className="font-semibold tabular-nums text-[var(--text-primary)]">
+              {analytics.closedCount}
+            </strong>{" "}
+            closed
+          </span>
         </div>
-
-        <button
-          type="button"
-          onClick={onOpenDigest}
-          className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 text-xs font-semibold text-[var(--accent-fg)] shadow-sm transition-all hover:bg-[var(--accent-hover)] active:scale-[0.98]"
-        >
-          <FileText className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>Create Update Digest</span>
-        </button>
-      </section>
+      </div>
 
       {/* 4 Scorecard Tiles */}
       <section
@@ -177,7 +206,7 @@ export function InsightsDashboardView({
         aria-label="Workspace insights summary"
         className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 xl:grid-cols-4"
       >
-        {/* Tile 1: Up-to-Date Requests */}
+        {/* Tile 1: On-Track Requests */}
         <button
           type="button"
           onClick={onNavigateAttention}
@@ -186,7 +215,7 @@ export function InsightsDashboardView({
           <div className="flex w-full items-center justify-between gap-3">
             <div>
               <div className="text-xs font-medium text-[var(--text-secondary)]">
-                Up-to-Date Requests
+                On-Track Requests
               </div>
               <div className="mt-1 font-display text-2xl font-bold tabular-nums text-[var(--text-primary)]">
                 {analytics.timingCoveragePct}%
@@ -203,38 +232,38 @@ export function InsightsDashboardView({
               }
             />
           </div>
-          <div className="mt-2.5 flex items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
-            <span>
-              {analytics.openCount - analytics.needsUpdateCount} of{" "}
-              {analytics.openCount} open have a date or review
+          <div className="mt-3 flex items-center justify-between gap-2 text-[11px]">
+            <span className="text-[var(--text-muted)]">
+              {onTrackCount} of {analytics.openCount} open are up to date
             </span>
             {analytics.needsUpdateCount > 0 && (
               <span
-                className="font-semibold group-hover:underline"
+                className="shrink-0 whitespace-nowrap font-semibold group-hover:underline"
                 style={{ color: "var(--amber-text)" }}
               >
-                {analytics.needsUpdateCount} overdue →
+                {analytics.needsUpdateCount} need update →
               </span>
             )}
           </div>
         </button>
 
-        {/* Tile 2: Updates Explained */}
-        <div
-          className="flex h-full flex-col justify-between rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 shadow-[var(--shadow-card)]"
-        >
+        {/* Tile 2: Changes with a Reason */}
+        <div className="flex h-full flex-col justify-between rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 shadow-[var(--shadow-card)]">
           <div className="flex w-full items-center justify-between gap-3">
             <div>
               <div className="text-xs font-medium text-[var(--text-secondary)]">
-                Updates Explained
+                Changes with a Reason
               </div>
               <div className="mt-1 font-display text-2xl font-bold tabular-nums text-[var(--text-primary)]">
                 {analytics.reasonCoveragePct}%
               </div>
             </div>
-            <ProgressRing pct={analytics.reasonCoveragePct} color="#4f46e5" />
+            <ProgressRing
+              pct={analytics.reasonCoveragePct}
+              color={analytics.reasonCoveragePct === 100 ? "#10b981" : "#6366f1"}
+            />
           </div>
-          <div className="mt-2.5 flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
+          <div className="mt-3 flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
             <CheckCircle2
               className="h-3.5 w-3.5 shrink-0"
               style={{ color: "var(--committed-text)" }}
@@ -242,18 +271,16 @@ export function InsightsDashboardView({
             />
             <span>
               {analytics.explainedDecisionUpdates} of{" "}
-              {analytics.totalDecisionUpdates} changes include a reason
+              {analytics.totalDecisionUpdates} updates explain why
             </span>
           </div>
         </div>
 
-        {/* Tile 3: Dates Set */}
-        <div
-          className="flex h-full flex-col justify-between rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 shadow-[var(--shadow-card)]"
-        >
+        {/* Tile 3: Open Requests with a Date */}
+        <div className="flex h-full flex-col justify-between rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 shadow-[var(--shadow-card)]">
           <div className="flex w-full items-center justify-between gap-2">
             <span className="text-xs font-medium text-[var(--text-secondary)]">
-              Dates Set
+              Open Requests with a Date
             </span>
             <span
               className="flex h-7 w-7 items-center justify-center rounded-lg"
@@ -265,57 +292,64 @@ export function InsightsDashboardView({
               <ShieldCheck className="h-4 w-4" aria-hidden="true" />
             </span>
           </div>
-          <div className="mt-2 flex items-baseline gap-2">
-            <span
-              className="font-display text-2xl font-bold tabular-nums"
-              style={{ color: "var(--committed-text)" }}
-            >
-              {analytics.timingBreakdown.committed}
+          <div className="mt-2 flex items-baseline gap-1.5">
+            <span className="font-display text-2xl font-bold tabular-nums text-[var(--text-primary)]">
+              {withDateCount}
             </span>
-            <span className="text-xs text-[var(--text-muted)]">committed</span>
-            <span className="text-xs text-[var(--border-strong)]">/</span>
-            <span
-              className="font-display text-xl font-bold tabular-nums"
-              style={{ color: "var(--estimate-text)" }}
-            >
-              {analytics.timingBreakdown.estimate}
+            <span className="text-xs font-medium text-[var(--text-muted)]">
+              of {analytics.openCount} open
             </span>
-            <span className="text-xs text-[var(--text-muted)]">estimated</span>
           </div>
-          <div className="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
-            <div className="flex h-full w-full">
-              {committedPct > 0 && (
-                <div
-                  style={{ width: `${committedPct}%`, backgroundColor: "#10b981" }}
-                  title={`${analytics.timingBreakdown.committed} committed`}
+          <div>
+            <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--text-muted)]">
+              <span className="inline-flex items-center gap-1.5">
+                <span
+                  className="h-2 w-2 rounded-full"
+                  style={{ backgroundColor: "#10b981" }}
+                  aria-hidden="true"
                 />
-              )}
-              {estimatePct > 0 && (
-                <div
-                  style={{ width: `${estimatePct}%`, backgroundColor: "#6366f1" }}
-                  title={`${analytics.timingBreakdown.estimate} estimated`}
+                <span className="tabular-nums">
+                  {analytics.timingBreakdown.committed} firm
+                </span>
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span
+                  className="h-2 w-2 rounded-full"
+                  style={{ backgroundColor: "#6366f1" }}
+                  aria-hidden="true"
                 />
-              )}
-              {notEstPct > 0 && (
-                <div
-                  style={{ width: `${notEstPct}%`, backgroundColor: "#94a3b8" }}
-                  title={`${analytics.timingBreakdown.notEstimatedReviewed} not estimated with review`}
-                />
-              )}
-              {needsUpdPct > 0 && (
-                <div
-                  style={{ width: `${needsUpdPct}%`, backgroundColor: "#f59e0b" }}
-                  title={`${analytics.timingBreakdown.needsUpdate} needs update`}
-                />
-              )}
+                <span className="tabular-nums">
+                  {analytics.timingBreakdown.estimate} estimate
+                </span>
+              </span>
+            </div>
+            <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+              <div className="flex h-full w-full">
+                {committedPct > 0 && (
+                  <div
+                    style={{
+                      width: `${committedPct}%`,
+                      backgroundColor: "#10b981",
+                    }}
+                    title={`${analytics.timingBreakdown.committed} firm delivery date`}
+                  />
+                )}
+                {estimatePct > 0 && (
+                  <div
+                    style={{
+                      width: `${estimatePct}%`,
+                      backgroundColor: "#6366f1",
+                    }}
+                    title={`${analytics.timingBreakdown.estimate} rough estimate`}
+                  />
+                )}
+              </div>
             </div>
           </div>
         </div>
 
         {/* Tile 4: Time to First Review */}
-        <div
-          className="flex h-full flex-col justify-between rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 shadow-[var(--shadow-card)]"
-        >
+        <div className="flex h-full flex-col justify-between rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 shadow-[var(--shadow-card)]">
           <div className="flex w-full items-center justify-between gap-2">
             <span className="text-xs font-medium text-[var(--text-secondary)]">
               Time to First Review
@@ -331,28 +365,39 @@ export function InsightsDashboardView({
             </span>
           </div>
           <div className="mt-2 flex items-baseline gap-1.5">
-            <span className="font-display text-2xl font-bold tabular-nums text-[var(--text-primary)]">
-              {analytics.medianTriageDays === null
-                ? "—"
-                : analytics.medianTriageDays}
-            </span>
-            <span className="text-xs font-medium text-[var(--text-muted)]">
-              {analytics.medianTriageDays === null
-                ? "no triaged items yet"
-                : analytics.medianTriageDays === 1
-                  ? "day median"
-                  : "days median"}
-            </span>
+            {analytics.medianTriageDays === null ? (
+              <>
+                <span className="font-display text-2xl font-bold tabular-nums text-[var(--text-primary)]">
+                  —
+                </span>
+                <span className="text-xs font-medium text-[var(--text-muted)]">
+                  no reviews yet
+                </span>
+              </>
+            ) : (
+              <>
+                <span className="font-display text-2xl font-bold tabular-nums text-[var(--text-primary)]">
+                  {analytics.medianTriageDays}{" "}
+                  {analytics.medianTriageDays === 1 ? "day" : "days"}
+                </span>
+                <span className="text-xs text-[var(--text-muted)]">
+                  typical wait
+                </span>
+              </>
+            )}
           </div>
-          <div className="mt-2.5 text-[11px] text-[var(--text-muted)]">
-            {analytics.totalCount} total requests ({analytics.closedCount} closed)
+          <div className="mt-3 text-[11px] text-[var(--text-muted)]">
+            From submission to first Product review
           </div>
         </div>
       </section>
 
       {/* Analytical 2-Column Grid */}
-      <section className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        {/* Team Demand vs Delivery Mix */}
+      <section
+        data-tour="insights-charts"
+        className="grid grid-cols-1 gap-4 lg:grid-cols-2"
+      >
+        {/* Requests by Team */}
         <div
           className="rounded-xl border p-5"
           style={{
@@ -371,7 +416,7 @@ export function InsightsDashboardView({
             className="mt-0.5 text-xs"
             style={{ color: "var(--text-muted)" }}
           >
-            Status breakdown across teams.
+            All {analytics.totalCount} requests grouped by team and current stage.
           </p>
 
           {analytics.teamBreakdown.length === 0 ? (
@@ -379,91 +424,13 @@ export function InsightsDashboardView({
               No requests available in this scope yet.
             </p>
           ) : (
-            <div className="mt-4 space-y-3.5">
-              {analytics.teamBreakdown.map((row) => (
-                <div key={row.team} className="space-y-1.5">
-                  <div className="flex items-center justify-between gap-2 text-xs">
-                    <div className="flex items-center gap-2">
-                      <TeamTag team={row.team} />
-                      <span
-                        className="tabular-nums text-[11px]"
-                        style={{ color: "var(--text-muted)" }}
-                      >
-                        {row.done} done · {row.inProgress + row.planned} active ·{" "}
-                        {row.unscheduled} unscheduled
-                      </span>
-                    </div>
-                    <span
-                      className="font-mono text-xs font-semibold tabular-nums"
-                      style={{ color: "var(--text-primary)" }}
-                    >
-                      {row.total}
-                    </span>
-                  </div>
-                  <div className="flex h-3 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
-                    <div
-                      className="flex h-full transition-all duration-300"
-                      style={{ width: `${(row.total / maxTeamTotal) * 100}%` }}
-                    >
-                      {row.inProgress > 0 && (
-                        <div
-                          style={{
-                            width: `${(row.inProgress / row.total) * 100}%`,
-                            backgroundColor: "#3b82f6",
-                          }}
-                          title={`In progress: ${row.inProgress}`}
-                        />
-                      )}
-                      {row.planned > 0 && (
-                        <div
-                          style={{
-                            width: `${(row.planned / row.total) * 100}%`,
-                            backgroundColor: "#6366f1",
-                          }}
-                          title={`Planned: ${row.planned}`}
-                        />
-                      )}
-                      {row.unscheduled > 0 && (
-                        <div
-                          style={{
-                            width: `${(row.unscheduled / row.total) * 100}%`,
-                            backgroundColor: "#94a3b8",
-                          }}
-                          title={`Submitted / Review / Backlog: ${row.unscheduled}`}
-                        />
-                      )}
-                      {row.done > 0 && (
-                        <div
-                          style={{
-                            width: `${(row.done / row.total) * 100}%`,
-                            backgroundColor: "#10b981",
-                          }}
-                          title={`Done: ${row.done}`}
-                        />
-                      )}
-                      {row.closedOther > 0 && (
-                        <div
-                          style={{
-                            width: `${(row.closedOther / row.total) * 100}%`,
-                            backgroundColor: "#f43f5e",
-                          }}
-                          title={`Declined / Withdrawn: ${row.closedOther}`}
-                        />
-                      )}
-                    </div>
-                  </div>
-                </div>
-              ))}
-
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-[var(--border-hairline)] pt-3 text-[11px] text-[var(--text-muted)]">
-                {[
-                  { label: "In progress", color: "#3b82f6" },
-                  { label: "Planned", color: "#6366f1" },
-                  { label: "Unscheduled", color: "#94a3b8" },
-                  { label: "Done", color: "#10b981" },
-                  { label: "Declined / Withdrawn", color: "#f43f5e" },
-                ].map((item) => (
-                  <span key={item.label} className="inline-flex items-center gap-1.5">
+            <>
+              <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 border-b border-[var(--border-hairline)] pb-3 text-[11px] text-[var(--text-muted)]">
+                {TEAM_STAGE_LEGEND.map((item) => (
+                  <span
+                    key={item.label}
+                    className="inline-flex items-center gap-1.5"
+                  >
                     <span
                       className="h-2.5 w-2.5 rounded-sm"
                       style={{ backgroundColor: item.color }}
@@ -473,105 +440,102 @@ export function InsightsDashboardView({
                   </span>
                 ))}
               </div>
-            </div>
+
+              <div className="mt-4 space-y-4">
+                {analytics.teamBreakdown.map((row) => {
+                  const parts: string[] = [];
+                  if (row.inProgress > 0)
+                    parts.push(`${row.inProgress} in progress`);
+                  if (row.planned > 0) parts.push(`${row.planned} planned`);
+                  if (row.unscheduled > 0)
+                    parts.push(`${row.unscheduled} not scheduled`);
+                  if (row.done > 0) parts.push(`${row.done} done`);
+                  if (row.closedOther > 0)
+                    parts.push(`${row.closedOther} declined/withdrawn`);
+
+                  return (
+                    <div key={row.team} className="space-y-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <TeamTag team={row.team} />
+                          <span
+                            className="tabular-nums text-[11px]"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            {parts.join(" · ")}
+                          </span>
+                        </div>
+                        <span className="shrink-0 whitespace-nowrap font-mono text-xs font-semibold tabular-nums text-[var(--text-primary)]">
+                          {row.total}{" "}
+                          <span className="font-sans font-normal text-[var(--text-muted)]">
+                            {row.total === 1 ? "request" : "requests"}
+                          </span>
+                        </span>
+                      </div>
+                      <div className="w-full">
+                        <div
+                          className="flex h-3 gap-[2px] overflow-hidden rounded-full transition-all duration-300"
+                          style={{
+                            width: `${(row.total / maxTeamTotal) * 100}%`,
+                            minWidth: "24px",
+                          }}
+                        >
+                          {row.inProgress > 0 && (
+                            <div
+                              style={{
+                                width: `${(row.inProgress / row.total) * 100}%`,
+                                backgroundColor: "#3b82f6",
+                              }}
+                              title={`In progress: ${row.inProgress}`}
+                            />
+                          )}
+                          {row.planned > 0 && (
+                            <div
+                              style={{
+                                width: `${(row.planned / row.total) * 100}%`,
+                                backgroundColor: "#6366f1",
+                              }}
+                              title={`Planned: ${row.planned}`}
+                            />
+                          )}
+                          {row.unscheduled > 0 && (
+                            <div
+                              style={{
+                                width: `${(row.unscheduled / row.total) * 100}%`,
+                                backgroundColor: "#94a3b8",
+                              }}
+                              title={`Not scheduled: ${row.unscheduled}`}
+                            />
+                          )}
+                          {row.done > 0 && (
+                            <div
+                              style={{
+                                width: `${(row.done / row.total) * 100}%`,
+                                backgroundColor: "#10b981",
+                              }}
+                              title={`Done: ${row.done}`}
+                            />
+                          )}
+                          {row.closedOther > 0 && (
+                            <div
+                              style={{
+                                width: `${(row.closedOther / row.total) * 100}%`,
+                                backgroundColor: "#f43f5e",
+                              }}
+                              title={`Declined / Withdrawn: ${row.closedOther}`}
+                            />
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </>
           )}
         </div>
 
-        {/* Timing Honesty Breakdown */}
-        <div
-          className="rounded-xl border p-5"
-          style={{
-            backgroundColor: "var(--bg-surface)",
-            borderColor: "var(--border-hairline)",
-            boxShadow: "var(--shadow-card)",
-          }}
-        >
-          <h3
-            className="font-display text-sm font-semibold"
-            style={{ color: "var(--text-primary)" }}
-          >
-            When Open Requests Are Due
-          </h3>
-          <p
-            className="mt-0.5 text-xs"
-            style={{ color: "var(--text-muted)" }}
-          >
-            Confirmed dates vs. rough estimates and unscheduled items.
-          </p>
-
-          <div className="mt-4 space-y-3.5">
-            {[
-              {
-                label: "Committed date",
-                sub: "Locked in for Planned or In Progress work",
-                count: analytics.timingBreakdown.committed,
-                pct: committedPct,
-                color: "#10b981",
-                textVar: "var(--committed-text)",
-              },
-              {
-                label: "Rough estimate",
-                sub: "Provisional window that can shift",
-                count: analytics.timingBreakdown.estimate,
-                pct: estimatePct,
-                color: "#6366f1",
-                textVar: "var(--estimate-text)",
-              },
-              {
-                label: "Waiting for review",
-                sub: "Not estimated yet; next review is set",
-                count: analytics.timingBreakdown.notEstimatedReviewed,
-                pct: notEstPct,
-                color: "#64748b",
-                textVar: "var(--text-secondary)",
-              },
-              {
-                label: "Needs an update",
-                sub: "Estimate or review date has passed",
-                count: analytics.timingBreakdown.needsUpdate,
-                pct: needsUpdPct,
-                color: "#f59e0b",
-                textVar: "var(--amber-text)",
-              },
-            ].map((item) => (
-              <div key={item.label} className="space-y-1">
-                <div className="flex items-baseline justify-between gap-2">
-                  <div>
-                    <div
-                      className="text-xs font-semibold"
-                      style={{ color: item.textVar }}
-                    >
-                      {item.label}
-                    </div>
-                    <div className="text-[11px] text-[var(--text-muted)]">
-                      {item.sub}
-                    </div>
-                  </div>
-                  <div className="shrink-0 font-mono text-xs font-semibold tabular-nums text-[var(--text-primary)]">
-                    {item.count}{" "}
-                    <span className="font-sans font-normal text-[var(--text-muted)]">
-                      ({item.pct}%)
-                    </span>
-                  </div>
-                </div>
-                <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
-                  <div
-                    className="h-full rounded-full transition-all duration-300"
-                    style={{
-                      width: `${item.pct}%`,
-                      backgroundColor: item.color,
-                    }}
-                  />
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* Bottom 2-Column Actionable Feeds */}
-      <section className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        {/* Priority & Timing Shifts Feed */}
+        {/* Schedule Status of Open Requests */}
         <div
           className="rounded-xl border p-5"
           style={{
@@ -581,20 +545,137 @@ export function InsightsDashboardView({
           }}
         >
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <GitBranch
-                className="h-4 w-4"
-                style={{ color: "var(--amber-text)" }}
-                aria-hidden="true"
-              />
-              <h3
-                className="font-display text-sm font-semibold"
-                style={{ color: "var(--text-primary)" }}
+            <h3
+              className="font-display text-sm font-semibold"
+              style={{ color: "var(--text-primary)" }}
+            >
+              Schedule Status of Open Requests
+            </h3>
+            <span
+              className="shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-medium tabular-nums"
+              style={{
+                backgroundColor: "var(--bg-subtle)",
+                borderColor: "var(--border-hairline)",
+                color: "var(--text-secondary)",
+              }}
+            >
+              {analytics.openCount} open
+            </span>
+          </div>
+          <p
+            className="mt-0.5 text-xs"
+            style={{ color: "var(--text-muted)" }}
+          >
+            How clear the timeline is for every open request right now.
+          </p>
+
+          <div className="mt-4 space-y-2.5">
+            {scheduleRows.map((item) => {
+              const inner = (
+                <>
+                  <div className="flex items-baseline justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          className="h-2 w-2 shrink-0 rounded-full"
+                          style={{ backgroundColor: item.color }}
+                          aria-hidden="true"
+                        />
+                        <span
+                          className="text-xs font-semibold"
+                          style={{ color: item.textVar }}
+                        >
+                          {item.label}
+                        </span>
+                        {item.interactive && (
+                          <span
+                            className="text-[11px] font-semibold group-hover:underline"
+                            style={{ color: item.textVar }}
+                          >
+                            View →
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-0.5 pl-3.5 text-[11px] text-[var(--text-muted)]">
+                        {item.sub}
+                      </div>
+                    </div>
+                    <div className="shrink-0 whitespace-nowrap font-mono text-xs font-semibold tabular-nums text-[var(--text-primary)]">
+                      {item.count}{" "}
+                      <span className="font-sans font-normal text-[var(--text-muted)]">
+                        ({item.pct}%)
+                      </span>
+                    </div>
+                  </div>
+                  <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+                    <div
+                      className="h-full rounded-full transition-all duration-300"
+                      style={{
+                        width: `${item.pct}%`,
+                        backgroundColor: item.color,
+                      }}
+                    />
+                  </div>
+                </>
+              );
+
+              if (item.interactive) {
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={onNavigateAttention}
+                    className="group -mx-2 block w-[calc(100%+1rem)] rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-[var(--bg-row-hover)]"
+                  >
+                    {inner}
+                  </button>
+                );
+              }
+
+              return (
+                <div key={item.key} className="py-1">
+                  {inner}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+
+      {/* Bottom 2-Column Actionable Feeds */}
+      <section className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        {/* Recent Schedule Changes */}
+        <div
+          className="rounded-xl border p-5"
+          style={{
+            backgroundColor: "var(--bg-surface)",
+            borderColor: "var(--border-hairline)",
+            boxShadow: "var(--shadow-card)",
+          }}
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <div className="flex items-center gap-2">
+                <GitBranch
+                  className="h-4 w-4 shrink-0"
+                  style={{ color: "var(--amber-text)" }}
+                  aria-hidden="true"
+                />
+                <h3
+                  className="font-display text-sm font-semibold"
+                  style={{ color: "var(--text-primary)" }}
+                >
+                  Recent Schedule Changes
+                </h3>
+              </div>
+              <p
+                className="mt-0.5 text-xs"
+                style={{ color: "var(--text-muted)" }}
               >
-                Date Changes
-              </h3>
+                Requests whose target date or priority moved, and why.
+              </p>
             </div>
-            <span className="text-[11px] font-medium text-[var(--text-muted)]">
+            <span className="shrink-0 whitespace-nowrap text-[11px] font-medium text-[var(--text-muted)]">
               {analytics.recentShifts.length} logged
             </span>
           </div>
@@ -608,7 +689,10 @@ export function InsightsDashboardView({
               {analytics.recentShifts.map((shift, idx) => {
                 const req = reqById.get(shift.requestId);
                 return (
-                  <li key={`${shift.requestId}-${shift.date}-${idx}`} className="py-3 first:pt-1 last:pb-0">
+                  <li
+                    key={`${shift.requestId}-${shift.date}-${idx}`}
+                    className="py-3 first:pt-1 last:pb-0"
+                  >
                     <button
                       type="button"
                       onClick={() => req && onOpenRequest(req)}
@@ -629,7 +713,7 @@ export function InsightsDashboardView({
                                 color: "var(--amber-text)",
                               }}
                             >
-                              Displaced by {shift.displacedById}
+                              Bumped by {shift.displacedById}
                             </span>
                           )}
                         </div>
@@ -641,15 +725,22 @@ export function InsightsDashboardView({
                         {shift.title}
                       </div>
                       <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--text-secondary)]">
-                        <span className="line-through opacity-70">{shift.from}</span>
+                        <span className="line-through opacity-70">
+                          {shift.from}
+                        </span>
                         <ArrowRight className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
                         <span className="font-medium text-[var(--text-primary)]">
                           {shift.to}
                         </span>
                       </div>
-                      <p className="mt-1 line-clamp-2 text-[11px] leading-[16px] text-[var(--text-muted)]">
-                        {shift.reason}
-                      </p>
+                      {shift.reason.trim().length > 0 && (
+                        <p className="mt-1 line-clamp-2 text-[11px] leading-[16px] text-[var(--text-muted)]">
+                          <span className="font-medium text-[var(--text-secondary)]">
+                            Why:
+                          </span>{" "}
+                          {shift.reason}
+                        </p>
+                      )}
                     </button>
                   </li>
                 );
@@ -658,7 +749,7 @@ export function InsightsDashboardView({
           )}
         </div>
 
-        {/* Upcoming Review Cadence */}
+        {/* Upcoming Reviews */}
         <div
           className="rounded-xl border p-5"
           style={{
@@ -667,29 +758,37 @@ export function InsightsDashboardView({
             boxShadow: "var(--shadow-card)",
           }}
         >
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <CalendarClock
-                className="h-4 w-4"
-                style={{ color: "var(--accent)" }}
-                aria-hidden="true"
-              />
-              <h3
-                className="font-display text-sm font-semibold"
-                style={{ color: "var(--text-primary)" }}
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <div className="flex items-center gap-2">
+                <CalendarClock
+                  className="h-4 w-4 shrink-0"
+                  style={{ color: "var(--accent)" }}
+                  aria-hidden="true"
+                />
+                <h3
+                  className="font-display text-sm font-semibold"
+                  style={{ color: "var(--text-primary)" }}
+                >
+                  Upcoming Reviews
+                </h3>
+              </div>
+              <p
+                className="mt-0.5 text-xs"
+                style={{ color: "var(--text-muted)" }}
               >
-                Upcoming Reviews
-              </h3>
+                Unscheduled requests with a planned check-in date.
+              </p>
             </div>
             {analytics.needsUpdateCount > 0 && (
               <button
                 type="button"
                 onClick={onNavigateAttention}
-                className="inline-flex items-center gap-1 text-[11px] font-semibold hover:underline"
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-[11px] font-semibold hover:underline"
                 style={{ color: "var(--amber-text)" }}
               >
                 <AlertTriangle className="h-3 w-3" aria-hidden="true" />
-                <span>{analytics.needsUpdateCount} overdue</span>
+                <span>{analytics.needsUpdateCount} need update →</span>
               </button>
             )}
           </div>
@@ -702,8 +801,17 @@ export function InsightsDashboardView({
             <ul className="mt-3 divide-y divide-[var(--border-hairline)]">
               {analytics.upcomingReviews.map((rev) => {
                 const req = reqById.get(rev.requestId);
+                const formattedDate = formatShortDate(rev.nextReviewDate);
+                const showCycleLabel =
+                  Boolean(rev.nextReviewLabel?.trim()) &&
+                  rev.nextReviewLabel.trim() !== formattedDate &&
+                  rev.nextReviewLabel.trim() !== rev.nextReviewDate;
+
                 return (
-                  <li key={rev.requestId} className="py-3 first:pt-1 last:pb-0">
+                  <li
+                    key={rev.requestId}
+                    className="py-3 first:pt-1 last:pb-0"
+                  >
                     <button
                       type="button"
                       onClick={() => req && onOpenRequest(req)}
@@ -725,15 +833,17 @@ export function InsightsDashboardView({
                             color: "var(--text-secondary)",
                           }}
                         >
-                          Due {formatShortDate(rev.nextReviewDate)}
+                          Review {formattedDate}
                         </span>
                       </div>
                       <div className="mt-1 truncate text-xs font-medium text-[var(--text-primary)] group-hover:text-[var(--accent-text)]">
                         {rev.title}
                       </div>
-                      <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
-                        Next review: {rev.nextReviewLabel}
-                      </div>
+                      {showCycleLabel && (
+                        <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                          Cycle: {rev.nextReviewLabel}
+                        </div>
+                      )}
                     </button>
                   </li>
                 );

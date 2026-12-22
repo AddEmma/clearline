@@ -35,15 +35,22 @@ import { BrandLogo } from "./BrandLogo";
 import { FeatureChatAssistant } from "./FeatureChatAssistant";
 import { InsightsDashboardView } from "./InsightsDashboardView";
 import { KpiCards } from "./KpiCards";
-import { ProductTourOverlay } from "./ProductTourOverlay";
+import {
+  ProductTourOverlay,
+  TourStageCursor,
+  type TourCameraState,
+  type TourCursorState,
+} from "./ProductTourOverlay";
 import { RequestBoardView } from "./RequestBoardView";
 import { RequestDetailDrawer } from "./RequestDetailDrawer";
 import { RequestListView } from "./RequestListView";
 import { RequestTimelineView } from "./RequestTimelineView";
 import { Sidebar, type NavSection } from "./Sidebar";
 import { StatusGuideView } from "./StatusGuideView";
-import { SubmitRequestModal } from "./SubmitRequestModal";
-import { UpdateDigestModal } from "./UpdateDigestModal";
+import {
+  SubmitRequestModal,
+  type SubmitRequestDemoDraft,
+} from "./SubmitRequestModal";
 import { UsersManagementModal } from "./UsersManagementModal";
 import { WithdrawModal } from "./WithdrawModal";
 import { WorkspaceHeader } from "./WorkspaceHeader";
@@ -91,7 +98,7 @@ const SECTION_HEADINGS: Record<
   insights: {
     title: "Insights",
     subtitle:
-      "See which requests are on track, which dates moved, and what's coming up next.",
+      "A snapshot of open work, delivery dates, and recent schedule changes.",
   },
   assistant: {
     title: "AI Feature Request Assistant",
@@ -132,8 +139,26 @@ export function RequestTrackerApp({
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [submitOpen, setSubmitOpen] = useState(false);
-  const [digestOpen, setDigestOpen] = useState(false);
   const [tourOpen, setTourOpen] = useState(false);
+  const [tourRecordMode, setTourRecordMode] = useState(false);
+  const [tourCamera, setTourCamera] = useState<TourCameraState>({
+    x: 0,
+    y: 0,
+    scale: 1,
+    durationMs: 750,
+  });
+  const [tourCursor, setTourCursor] = useState<TourCursorState>({
+    x: 640,
+    y: 360,
+    visible: false,
+    pressing: false,
+    clickSeq: 0,
+    clickX: 0,
+    clickY: 0,
+  });
+  const [tourDemoDraft, setTourDemoDraft] =
+    useState<SubmitRequestDemoDraft | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const [switchingDemoRole, setSwitchingDemoRole] = useState<
     "product" | "ops" | "stakeholder" | null
   >(null);
@@ -256,8 +281,23 @@ export function RequestTrackerApp({
       setDrawerMode("overview");
     }
 
+    const themeParam = params.get("theme");
+    if (themeParam === "light" || themeParam === "dark") {
+      document.documentElement.dataset.theme = themeParam;
+      setTheme(themeParam);
+    }
+
+    const tourParam = params.get("tour");
+    if (
+      currentUser.id.startsWith("demo-") &&
+      (tourParam === "video" || tourParam === "record")
+    ) {
+      setTourRecordMode(tourParam === "record");
+      setTourOpen(true);
+    }
+
     setHydrated(true);
-  }, []);
+  }, [currentUser.id]);
 
   // Sync active view and filters back to URL + localStorage after hydration
   useEffect(() => {
@@ -821,7 +861,6 @@ export function RequestTrackerApp({
   const hasOpenOverlay =
     Boolean(activeRequest) ||
     submitOpen ||
-    digestOpen ||
     usersOpen ||
     needsTeamOnboarding ||
     Boolean(withdrawingRequest) ||
@@ -931,7 +970,21 @@ export function RequestTrackerApp({
   }
 
   return (
-    <div className="flex h-dvh overflow-hidden">
+    <div className="relative h-dvh w-screen overflow-hidden bg-[var(--bg-canvas)]">
+      <div
+        ref={stageRef}
+        className="relative flex h-dvh w-screen overflow-hidden"
+        style={
+          tourOpen
+            ? {
+                transform: `translate3d(${tourCamera.x}px, ${tourCamera.y}px, 0) scale(${tourCamera.scale})`,
+                transformOrigin: "0 0",
+                transition: `transform ${tourCamera.durationMs}ms cubic-bezier(0.22, 1, 0.36, 1)`,
+                willChange: "transform",
+              }
+            : undefined
+        }
+      >
       {/* Persistent Left Sidebar (Desktop) + Slide-over (Mobile) */}
       <Sidebar
         activeNav={activeNav}
@@ -990,7 +1043,6 @@ export function RequestTrackerApp({
           sidebarCollapsed={sidebarCollapsed}
           onToggleSidebar={toggleSidebar}
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
-          onOpenDigest={() => setDigestOpen(true)}
           onStartTour={() => setTourOpen(true)}
           onSwitchDemoRole={(target) => void handleSwitchDemoRole(target)}
           switchingDemoRole={switchingDemoRole}
@@ -1094,7 +1146,6 @@ export function RequestTrackerApp({
                 setActiveNav("attention");
                 setStatusFilter("All");
               }}
-              onOpenDigest={() => setDigestOpen(true)}
             />
           ) : activeNav === "assistant" ? (
             <FeatureChatAssistant
@@ -1338,47 +1389,15 @@ export function RequestTrackerApp({
         }}
       />
 
-      {/* Weekly Update Digest Modal */}
-      <UpdateDigestModal
-        open={digestOpen}
-        onClose={() => setDigestOpen(false)}
-        requests={scopedRequests}
-        today={today}
-        activePersona={activePersona}
-        onToast={showToast}
-      />
-
-      {/* Interactive Spotlight Product Tour (Demo Mode Only) */}
-      {activePersona.id.startsWith("demo-") && (
-        <ProductTourOverlay
-          open={tourOpen}
-          activePersona={activePersona}
-          requests={scopedRequests}
-          onClose={() => setTourOpen(false)}
-          onOpenRequestById={(id) => {
-            const target = scopedRequests.find((r) => r.id === id);
-            if (!target) return false;
-            openRequest(target, false);
-            return true;
-          }}
-          onCloseRequest={closeRequest}
-          onSelectNav={(nav) => {
-            setActiveNav(nav);
-            if (nav !== "guide") {
-              setStatusFilter("All");
-            }
-          }}
-          onSetDigestOpen={setDigestOpen}
-          onOpenSubmit={() => setSubmitOpen(true)}
-          onSwitchDemoRole={handleSwitchDemoRole}
-        />
-      )}
-
       {/* New Request Modal */}
       <SubmitRequestModal
         open={submitOpen}
-        onClose={() => setSubmitOpen(false)}
+        onClose={() => {
+          setSubmitOpen(false);
+          setTourDemoDraft(null);
+        }}
         activePersona={activePersona}
+        demoDraft={tourDemoDraft}
         onCreated={handleCreated}
         onOpenAssistant={() => {
           setSubmitOpen(false);
@@ -1430,6 +1449,62 @@ export function RequestTrackerApp({
             <X className="h-3.5 w-3.5" />
           </button>
         </div>
+      )}
+
+      {/* Animated Dribbble-style Cursor inside Camera Stage */}
+      {tourOpen && tourCursor.visible && <TourStageCursor cursor={tourCursor} />}
+      </div>
+
+      {/* Cinematic Tour Player HUD — OUTSIDE transformed stage so controls stay crisp at 1x */}
+      {activePersona.id.startsWith("demo-") && (
+        <ProductTourOverlay
+          open={tourOpen}
+          recordMode={tourRecordMode}
+          stageRef={stageRef}
+          activePersona={activePersona}
+          requests={scopedRequests}
+          onClose={() => {
+            setTourOpen(false);
+            setTourRecordMode(false);
+            setTourDemoDraft(null);
+            setTourCamera({ x: 0, y: 0, scale: 1, durationMs: 400 });
+            setTourCursor((c) => ({ ...c, visible: false, pressing: false }));
+          }}
+          onCameraChange={setTourCamera}
+          onCursorChange={setTourCursor}
+          onDemoDraftChange={setTourDemoDraft}
+          onResetWorkspaceForTour={() => {
+            setActiveNav("all");
+            setViewMode("list");
+            setStatusFilter("All");
+            setSelectedTeam("All");
+            setHideClosed(false);
+            setSearchQuery("");
+            setSidebarCollapsed(false);
+            setActiveRequestId(null);
+            setSubmitOpen(false);
+            setTourDemoDraft(null);
+          }}
+          onOpenRequestById={(id) => {
+            const target = scopedRequests.find((r) => r.id === id);
+            if (!target) return false;
+            openRequest(target, false);
+            return true;
+          }}
+          onCloseRequest={closeRequest}
+          onSelectNav={(nav) => {
+            setActiveNav(nav);
+            if (nav !== "guide") {
+              setStatusFilter("All");
+            }
+          }}
+          onSetSubmitOpen={setSubmitOpen}
+          onOpenRealSubmit={() => {
+            setTourDemoDraft(null);
+            setSubmitOpen(true);
+          }}
+          onSwitchDemoRole={handleSwitchDemoRole}
+        />
       )}
     </div>
   );

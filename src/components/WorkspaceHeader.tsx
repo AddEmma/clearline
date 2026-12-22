@@ -6,7 +6,6 @@ import {
   Calendar,
   Check,
   ChevronDown,
-  FileText,
   Loader2,
   Menu,
   Moon,
@@ -37,7 +36,6 @@ interface WorkspaceHeaderProps {
   sidebarCollapsed: boolean;
   onToggleSidebar: () => void;
   onOpenMobileMenu: () => void;
-  onOpenDigest: () => void;
   onStartTour?: () => void;
   onSwitchDemoRole?: (target: "product" | "ops" | "stakeholder") => void;
   switchingDemoRole?: "product" | "ops" | "stakeholder" | null;
@@ -69,7 +67,6 @@ export function WorkspaceHeader({
   sidebarCollapsed,
   onToggleSidebar,
   onOpenMobileMenu,
-  onOpenDigest,
   onStartTour,
   onSwitchDemoRole,
   switchingDemoRole = null,
@@ -246,7 +243,7 @@ export function WorkspaceHeader({
               <button
                 type="button"
                 onClick={onStartTour}
-                title="Take a 4-step interactive product walkthrough"
+                title="Watch a 28-second cinematic product tour"
                 className="inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2.5 text-[11px] font-semibold text-[var(--accent-text)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--accent-fg)]"
               >
                 <Play className="h-2.5 w-2.5 fill-current" aria-hidden="true" />
@@ -287,18 +284,6 @@ export function WorkspaceHeader({
             </button>
           )}
         </div>
-
-        {/* Update Digest Trigger */}
-        <button
-          type="button"
-          onClick={onOpenDigest}
-          aria-label="Open weekly update digest"
-          title="Generate weekly update digest"
-          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--accent-border)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent-text)]"
-        >
-          <FileText className="h-3.5 w-3.5" strokeWidth={1.85} aria-hidden="true" />
-          <span className="hidden md:inline">Digest</span>
-        </button>
 
         {/* Notifications */}
         <div className="relative" ref={notifRef}>

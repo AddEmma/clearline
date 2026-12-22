@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Info, Lock, Sparkles, X } from "lucide-react";
+import { Check, Info, Lock, Sparkles, X } from "lucide-react";
 import {
   PRIORITIES,
   TEAMS,
@@ -11,12 +11,20 @@ import {
   type TeamName,
 } from "@/lib/types";
 
+export interface SubmitRequestDemoDraft {
+  title: string;
+  problem: string;
+  activeField?: "title" | "problem" | "submit" | null;
+  submittedPreview?: boolean;
+}
+
 interface SubmitRequestModalProps {
   open: boolean;
   onClose: () => void;
   activePersona: Persona;
   onCreated: (created: RequestRecord) => void;
   onOpenAssistant?: () => void;
+  demoDraft?: SubmitRequestDemoDraft | null;
 }
 
 export function SubmitRequestModal({
@@ -25,6 +33,7 @@ export function SubmitRequestModal({
   activePersona,
   onCreated,
   onOpenAssistant,
+  demoDraft = null,
 }: SubmitRequestModalProps) {
   const defaultTeam: TeamName = TEAMS.includes(activePersona.team as TeamName)
     ? (activePersona.team as TeamName)
@@ -72,13 +81,16 @@ export function SubmitRequestModal({
 
   if (!open) return null;
 
-  const titleTrimmed = title.trim();
-  const problemTrimmed = problem.trim();
+  const displayTitle = demoDraft ? demoDraft.title : title;
+  const displayProblem = demoDraft ? demoDraft.problem : problem;
+  const titleTrimmed = displayTitle.trim();
+  const problemTrimmed = displayProblem.trim();
   const titleValid = titleTrimmed.length >= 4;
   const problemValid = problemTrimmed.length >= 10;
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (demoDraft) return;
     setTitleTouched(true);
     setProblemTouched(true);
     setError(null);
@@ -234,7 +246,7 @@ export function SubmitRequestModal({
           )}
 
           {/* What do you need? */}
-          <fieldset className="space-y-3">
+          <fieldset data-tour="submit-modal-fields" className="space-y-3">
             <legend
               className="text-[11px] font-semibold uppercase tracking-[0.07em]"
               style={{ color: "var(--text-muted)" }}
@@ -266,22 +278,29 @@ export function SubmitRequestModal({
                 id="req-title"
                 type="text"
                 maxLength={180}
-                value={title}
+                value={displayTitle}
+                readOnly={Boolean(demoDraft)}
                 onBlur={() => setTitleTouched(true)}
                 onChange={(e) => {
                   setTitle(e.target.value);
                   if (error) setError(null);
                 }}
                 placeholder="e.g., Export monthly warehouse losses to CSV"
-                className="h-10 w-full rounded-lg border px-3 text-sm outline-none"
+                className={`h-10 w-full rounded-lg border px-3 text-sm outline-none transition-shadow ${
+                  demoDraft?.activeField === "title"
+                    ? "ring-2 ring-[var(--accent)]/40"
+                    : ""
+                }`}
                 style={{
                   backgroundColor: "var(--bg-subtle)",
                   borderColor:
-                    titleTouched && !titleValid
-                      ? "var(--rose-border)"
-                      : titleValid
-                        ? "var(--committed-border)"
-                        : "var(--border-hairline)",
+                    demoDraft?.activeField === "title"
+                      ? "var(--accent)"
+                      : titleTouched && !titleValid
+                        ? "var(--rose-border)"
+                        : titleValid
+                          ? "var(--committed-border)"
+                          : "var(--border-hairline)",
                   color: "var(--text-primary)",
                 }}
               />
@@ -320,22 +339,29 @@ export function SubmitRequestModal({
               <textarea
                 id="req-problem"
                 rows={3}
-                value={problem}
+                value={displayProblem}
+                readOnly={Boolean(demoDraft)}
                 onBlur={() => setProblemTouched(true)}
                 onChange={(e) => {
                   setProblem(e.target.value);
                   if (error) setError(null);
                 }}
                 placeholder="Explain what happens today, who it affects, and why it matters."
-                className="w-full rounded-lg border px-3 py-2 text-sm outline-none"
+                className={`w-full rounded-lg border px-3 py-2 text-sm outline-none transition-shadow ${
+                  demoDraft?.activeField === "problem"
+                    ? "ring-2 ring-[var(--accent)]/40"
+                    : ""
+                }`}
                 style={{
                   backgroundColor: "var(--bg-subtle)",
                   borderColor:
-                    problemTouched && !problemValid
-                      ? "var(--rose-border)"
-                      : problemValid
-                        ? "var(--committed-border)"
-                        : "var(--border-hairline)",
+                    demoDraft?.activeField === "problem"
+                      ? "var(--accent)"
+                      : problemTouched && !problemValid
+                        ? "var(--rose-border)"
+                        : problemValid
+                          ? "var(--committed-border)"
+                          : "var(--border-hairline)",
                   color: "var(--text-primary)",
                 }}
               />
@@ -537,14 +563,35 @@ export function SubmitRequestModal({
             </button>
             <button
               type="submit"
+              data-tour="submit-request-btn"
               disabled={submitting}
-              className="h-9 rounded-lg px-5 text-xs font-semibold transition hover:opacity-95 disabled:opacity-60"
-              style={{
-                backgroundColor: "var(--accent)",
-                color: "var(--accent-fg)",
-              }}
+              className={`inline-flex h-9 items-center justify-center gap-1.5 rounded-lg px-5 text-xs font-semibold transition-all hover:opacity-95 disabled:opacity-60 ${
+                demoDraft?.activeField === "submit" && !demoDraft?.submittedPreview
+                  ? "ring-2 ring-[var(--accent)]/45 ring-offset-2 ring-offset-[var(--bg-surface)]"
+                  : ""
+              }`}
+              style={
+                demoDraft?.submittedPreview
+                  ? {
+                      backgroundColor: "#059669",
+                      color: "#ffffff",
+                    }
+                  : {
+                      backgroundColor: "var(--accent)",
+                      color: "var(--accent-fg)",
+                    }
+              }
             >
-              {submitting ? "Submitting..." : "Submit request"}
+              {demoDraft?.submittedPreview ? (
+                <>
+                  <Check className="h-3.5 w-3.5" strokeWidth={2.5} aria-hidden="true" />
+                  <span>Logged as Submitted</span>
+                </>
+              ) : submitting ? (
+                "Submitting..."
+              ) : (
+                "Submit request"
+              )}
             </button>
           </div>
         </form>
