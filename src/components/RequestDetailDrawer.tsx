@@ -705,7 +705,7 @@ export function RequestDetailDrawer({
                       style={{ color: "var(--text-primary)" }}
                     >
                       {request.complianceNote ||
-                        "Pending compliance screening review."}
+                        "Waiting for a policy, legal, or data-privacy check before release."}
                     </p>
                   </div>
                 </div>
@@ -1580,7 +1580,7 @@ export function RequestDetailDrawer({
                       rows={2}
                       value={complianceNote}
                       onChange={(e) => setComplianceNote(e.target.value)}
-                      placeholder="Describe screening requirements, blocker reason, or clearance details."
+                      placeholder="Note what needs review, why it is on hold, or how it was cleared."
                       className="w-full rounded-lg border px-3 py-2 text-sm outline-none"
                       style={{
                         backgroundColor: "var(--bg-subtle)",

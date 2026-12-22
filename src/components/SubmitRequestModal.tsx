@@ -467,7 +467,7 @@ export function SubmitRequestModal({
               className="px-1 text-[11px] font-semibold uppercase tracking-[0.07em]"
               style={{ color: "var(--text-muted)" }}
             >
-              Compliance screening (optional)
+              Compliance & policy check (optional)
             </legend>
             <label className="flex cursor-pointer items-start gap-2.5 text-xs leading-[18px]">
               <input
@@ -476,9 +476,21 @@ export function SubmitRequestModal({
                 onChange={(e) => setFlagCompliance(e.target.checked)}
                 className="mt-0.5 h-4 w-4 rounded accent-[#4f46e5]"
               />
-              <span style={{ color: "var(--text-primary)" }}>
-                Flag for compliance check (data handling, warehouse transfers,
-                or external exports)
+              <span className="block">
+                <span
+                  className="block font-medium"
+                  style={{ color: "var(--text-primary)" }}
+                >
+                  Needs a compliance or policy check before release
+                </span>
+                <span
+                  className="mt-0.5 block text-[11px] leading-4"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  Tick this if it involves payments, financial approvals,
+                  personal/farmer data, legal rules, or sharing data outside
+                  Vitara.
+                </span>
               </span>
             </label>
             {flagCompliance && (
@@ -486,7 +498,7 @@ export function SubmitRequestModal({
                 rows={2}
                 value={complianceNote}
                 onChange={(e) => setComplianceNote(e.target.value)}
-                placeholder="Note which part may need screening (optional)..."
+                placeholder="Briefly mention what needs review — e.g. payment rules, sensitive data, or external sharing (optional)..."
                 className="mt-2.5 w-full rounded-lg border px-3 py-2 text-sm outline-none"
                 style={{
                   backgroundColor: "var(--bg-surface)",

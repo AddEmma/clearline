@@ -83,7 +83,7 @@ const SECTION_HEADINGS: Record<
   compliance: {
     title: "Compliance Queue",
     subtitle:
-      "Requests flagged for data-handling or compliance screening, including blocked items.",
+      "Requests that need a policy, legal, or data-privacy check before release (including any currently on hold).",
   },
   assistant: {
     title: "AI Discovery Assistant",
