@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getCurrentSession } from "@/lib/auth";
-import { getDb } from "@/lib/db";
+import { getDbForUser, isDemoUser } from "@/lib/db";
 import { getRequestById } from "@/lib/queries";
 import { getTodayIso, isOpenStatus } from "@/lib/rules";
 import { mirrorMutationToSheets } from "@/lib/sheetsSync";
@@ -49,7 +49,7 @@ export async function POST(
     }
 
     const input = parsed.data;
-    const db = getDb();
+    const db = getDbForUser(user);
     const existing = getRequestById(id, db);
 
     if (!existing) {
@@ -120,7 +120,7 @@ export async function POST(
     }
 
     const updated = getRequestById(id, db);
-    if (updated) {
+    if (updated && !isDemoUser(user)) {
       void mirrorMutationToSheets({
         action: "withdraw",
         request: updated,

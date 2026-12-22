@@ -135,6 +135,19 @@ export function WorkspaceHeader({
           <Calendar className="h-3 w-3 text-[var(--text-muted)]" aria-hidden="true" />
           <span>As of {formatShortDate(today)}</span>
         </span>
+
+        {activePersona.id.startsWith("demo-") && (
+          <span
+            className="inline-flex items-center gap-1.5 rounded-full border border-[var(--amber-border)] bg-[var(--amber-bg)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--amber-text)]"
+            title="Viewing isolated demo sandbox with sample requests"
+          >
+            <span
+              className="h-1.5 w-1.5 rounded-full bg-[var(--amber-text)]"
+              aria-hidden="true"
+            />
+            <span>Demo mode</span>
+          </span>
+        )}
       </div>
 
       {/* Right: Search + Utility buttons */}

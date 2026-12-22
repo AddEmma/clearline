@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getCurrentSession } from "@/lib/auth";
-import { generateNextId, getDb } from "@/lib/db";
+import { generateNextId, getDbForUser, isDemoUser } from "@/lib/db";
 import { buildCounts, getAllRequestsData, getRequestById } from "@/lib/queries";
 import { getTodayIso, isRequestVisibleToPersona } from "@/lib/rules";
 import { mirrorMutationToSheets } from "@/lib/sheetsSync";
@@ -49,7 +49,7 @@ export async function GET() {
       );
     }
 
-    const data = getAllRequestsData();
+    const data = getAllRequestsData(getDbForUser(user));
     if (user.role !== "product") {
       const scoped = data.requests.filter((r) =>
         isRequestVisibleToPersona(r, user)
@@ -110,7 +110,7 @@ export async function POST(request: Request) {
       user.role === "product" ? input.requesterName : user.name;
     const effectiveRequesterId = user.id;
     const effectiveRequesterRole = user.roleLabel;
-    const db = getDb();
+    const db = getDbForUser(user);
     const today = getTodayIso();
     const id = generateNextId(db, team);
     const priority = input.priority ?? "Not yet assigned";
@@ -191,7 +191,7 @@ export async function POST(request: Request) {
     }
 
     const created = getRequestById(id, db);
-    if (created) {
+    if (created && !isDemoUser(user)) {
       void mirrorMutationToSheets({
         action: "create",
         request: created,

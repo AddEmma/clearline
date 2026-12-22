@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getCurrentSession } from "@/lib/auth";
-import { resetDatabase } from "@/lib/db";
+import { isDemoUser, resetDatabase } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
@@ -19,7 +19,7 @@ export async function POST() {
         { status: 403 }
       );
     }
-    resetDatabase();
+    resetDatabase({ isDemo: isDemoUser(user) });
     return NextResponse.json({ ok: true });
   } catch (err) {
     console.error("POST /api/reset failed:", err);

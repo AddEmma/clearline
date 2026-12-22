@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { RequestTrackerApp } from "@/components/RequestTrackerApp";
 import { getCurrentSession } from "@/lib/auth";
+import { getDbForUser } from "@/lib/db";
 import { buildCounts, getAllRequestsData } from "@/lib/queries";
 import { isRequestVisibleToPersona } from "@/lib/rules";
 
@@ -12,7 +13,7 @@ export default async function HomePage() {
     redirect("/login");
   }
 
-  const { requests, today } = getAllRequestsData();
+  const { requests, today } = getAllRequestsData(getDbForUser(user));
   const visibleRequests =
     user.role === "product"
       ? requests

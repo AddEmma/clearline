@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getCurrentSession } from "@/lib/auth";
-import { getDb } from "@/lib/db";
+import { getDbForUser, isDemoUser } from "@/lib/db";
 import { getRequestById } from "@/lib/queries";
 import {
   DEV_STAGE_LABELS,
@@ -208,7 +208,7 @@ export async function GET(
     }
 
     const { id } = await context.params;
-    const record = getRequestById(id);
+    const record = getRequestById(id, getDbForUser(user));
     if (!record) {
       return NextResponse.json(
         { error: `Request "${id}" not found.` },
@@ -305,7 +305,7 @@ export async function PATCH(
       );
     }
 
-    const db = getDb();
+    const db = getDbForUser(user);
     const existing = getRequestById(id, db);
     if (!existing) {
       return NextResponse.json(
@@ -571,12 +571,14 @@ export async function PATCH(
           ];
         }
       }
-      void mirrorMutationToSheets({
-        action: "update",
-        request: updated,
-        updates: updated.updates.slice(0, 1),
-        notifications: notificationsToMirror,
-      });
+      if (!isDemoUser(user)) {
+        void mirrorMutationToSheets({
+          action: "update",
+          request: updated,
+          updates: updated.updates.slice(0, 1),
+          notifications: notificationsToMirror,
+        });
+      }
     }
     return NextResponse.json(updated);
   } catch (err) {

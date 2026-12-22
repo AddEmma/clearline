@@ -15,7 +15,7 @@ import {
   type SimilarRequestMatch,
 } from "@/lib/ai";
 import { getCurrentSession } from "@/lib/auth";
-import { getDb } from "@/lib/db";
+import { getDbForUser } from "@/lib/db";
 import { getAllRequestsData } from "@/lib/queries";
 import { isRequestVisibleToPersona } from "@/lib/rules";
 import type { PersonaRole } from "@/lib/types";
@@ -123,7 +123,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const db = getDb();
+    const db = getDbForUser(user);
     let msgs = db
       .prepare(
         "SELECT * FROM conversation_messages WHERE conversation_id = ? ORDER BY rowid ASC"

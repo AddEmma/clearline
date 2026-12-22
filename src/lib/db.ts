@@ -9,6 +9,8 @@ import type { TeamName } from "./types";
 const globalForDb = globalThis as unknown as {
   __requestTrackerDb?: DatabaseSync;
   __requestTrackerSchemaVersion?: number;
+  __requestTrackerDemoDb?: DatabaseSync;
+  __requestTrackerDemoSchemaVersion?: number;
 };
 
 const SCHEMA_VERSION = 5;
@@ -35,8 +37,17 @@ function hashPasswordSync(password: string): string {
 
 const DB_DIR = process.env.DATA_DIR?.trim() || path.join(process.cwd(), "data");
 const DB_PATH = path.join(DB_DIR, "request-tracker.db");
+const DEMO_DB_PATH = path.join(DB_DIR, "request-tracker-demo.db");
 
-function initSchema(db: DatabaseSync): void {
+export function isDemoUser(user: { id: string } | null | undefined): boolean {
+  return Boolean(user?.id?.startsWith("demo-"));
+}
+
+function initSchema(
+  db: DatabaseSync,
+  options?: { isDemo?: boolean }
+): void {
+  const isDemo = Boolean(options?.isDemo);
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA foreign_keys = ON;
@@ -190,7 +201,7 @@ function initSchema(db: DatabaseSync): void {
   `);
 
   // One-time cleanup of mock/dummy seed data on Production (preserves real Google & demo accounts)
-  if (!shouldSeedDemoData()) {
+  if (!isDemo && !shouldSeedDemoData()) {
     const cleaned = db
       .prepare("SELECT value FROM app_meta WHERE key = 'prod_mock_cleared_v1'")
       .get() as { value: string } | undefined;
@@ -225,8 +236,8 @@ function initSchema(db: DatabaseSync): void {
     }
   }
 
-  // Seed initial @vitara.ag organization accounts only when demo seeding is enabled
-  if (shouldSeedDemoData()) {
+  // Seed initial @vitara.ag organization accounts for Demo sandbox or local dev
+  if (isDemo || shouldSeedDemoData()) {
     const allowedDomain = (
       process.env.ALLOWED_EMAIL_DOMAIN?.trim().toLowerCase() || "vitara.ag"
     ).replace(/^@/, "");
@@ -412,8 +423,41 @@ export function getDb(): DatabaseSync {
   return db;
 }
 
-export function resetDatabase(): void {
-  const db = getDb();
+export function getDemoDb(): DatabaseSync {
+  if (globalForDb.__requestTrackerDemoDb) {
+    if (globalForDb.__requestTrackerDemoSchemaVersion !== SCHEMA_VERSION) {
+      initSchema(globalForDb.__requestTrackerDemoDb, { isDemo: true });
+      globalForDb.__requestTrackerDemoSchemaVersion = SCHEMA_VERSION;
+    }
+    return globalForDb.__requestTrackerDemoDb;
+  }
+
+  fs.mkdirSync(DB_DIR, { recursive: true });
+  const db = new DatabaseSync(DEMO_DB_PATH);
+  initSchema(db, { isDemo: true });
+
+  const countRow = db
+    .prepare("SELECT COUNT(*) as count FROM requests")
+    .get() as { count: number } | undefined;
+
+  if (!countRow || countRow.count === 0) {
+    seedData(db);
+  }
+
+  globalForDb.__requestTrackerDemoDb = db;
+  globalForDb.__requestTrackerDemoSchemaVersion = SCHEMA_VERSION;
+  return db;
+}
+
+export function getDbForUser(
+  user: { id: string } | null | undefined
+): DatabaseSync {
+  return isDemoUser(user) ? getDemoDb() : getDb();
+}
+
+export function resetDatabase(options?: { isDemo?: boolean }): void {
+  const isDemo = Boolean(options?.isDemo);
+  const db = isDemo ? getDemoDb() : getDb();
   db.exec("BEGIN TRANSACTION;");
   try {
     db.exec("DELETE FROM conversation_messages;");
@@ -426,7 +470,7 @@ export function resetDatabase(): void {
     db.exec("ROLLBACK;");
     throw err;
   }
-  if (shouldSeedDemoData()) {
+  if (isDemo || shouldSeedDemoData()) {
     seedData(db);
   }
 }

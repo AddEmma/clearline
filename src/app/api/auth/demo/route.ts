@@ -7,7 +7,7 @@ import {
   mapUserRowToAuthUser,
   type RawUserRow,
 } from "@/lib/auth";
-import { getDb } from "@/lib/db";
+import { getDb, getDemoDb } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
@@ -71,6 +71,9 @@ export async function POST(request: Request) {
         { status: 500 }
       );
     }
+
+    // Pre-initialize the isolated Demo sandbox database with sample PRD requests
+    getDemoDb();
 
     const { token } = createSession(userRow.id);
     const response = NextResponse.json({

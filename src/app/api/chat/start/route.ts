@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { buildGreeting, getAiModeInfo } from "@/lib/ai";
 import { getCurrentSession } from "@/lib/auth";
-import { getDb } from "@/lib/db";
+import { getDbForUser } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
@@ -38,7 +38,7 @@ export async function POST() {
       );
     }
 
-    const db = getDb();
+    const db = getDbForUser(user);
     const conversationId = crypto.randomUUID();
     const messageId = crypto.randomUUID();
     const greeting = buildGreeting(user.name, user.team);

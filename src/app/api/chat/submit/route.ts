@@ -11,7 +11,7 @@ import {
   type ChatSummary,
 } from "@/lib/ai";
 import { getCurrentSession } from "@/lib/auth";
-import { generateNextId, getDb } from "@/lib/db";
+import { generateNextId, getDbForUser, isDemoUser } from "@/lib/db";
 import { getRequestById } from "@/lib/queries";
 import { getTodayIso } from "@/lib/rules";
 import { mirrorMutationToSheets } from "@/lib/sheetsSync";
@@ -138,7 +138,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const db = getDb();
+    const db = getDbForUser(user);
 
     // Idempotent duplicate check per submissionToken or conversationId
     const existing = db
@@ -244,7 +244,7 @@ export async function POST(request: Request) {
     }
 
     const created = getRequestById(id, db);
-    if (created) {
+    if (created && !isDemoUser(user)) {
       void mirrorMutationToSheets({
         action: "create",
         request: created,

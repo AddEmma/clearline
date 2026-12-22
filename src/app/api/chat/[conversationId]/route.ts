@@ -10,7 +10,7 @@ import {
   type DiscoveryArea,
 } from "@/lib/ai";
 import { getCurrentSession } from "@/lib/auth";
-import { getDb } from "@/lib/db";
+import { getDbForUser } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
@@ -51,7 +51,7 @@ export async function GET(
     const personaId = user.id;
     const personaRole = user.role;
 
-    const db = getDb();
+    const db = getDbForUser(user);
     const msgs = db
       .prepare(
         "SELECT * FROM conversation_messages WHERE conversation_id = ? ORDER BY rowid ASC"

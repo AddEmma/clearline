@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getCurrentSession } from "@/lib/auth";
-import { getDb } from "@/lib/db";
+import { getDbForUser } from "@/lib/db";
 import { getNotificationsForRecipient } from "@/lib/queries";
 
 export const dynamic = "force-dynamic";
@@ -25,7 +25,7 @@ export async function GET() {
       );
     }
 
-    const data = getNotificationsForRecipient(user.id);
+    const data = getNotificationsForRecipient(user.id, getDbForUser(user));
     return NextResponse.json(data);
   } catch (err) {
     console.error("GET /api/notifications failed:", err);
@@ -56,7 +56,7 @@ export async function PATCH(request: Request) {
       );
     }
 
-    const db = getDb();
+    const db = getDbForUser(user);
     if ("markAllRead" in parsed.data) {
       db.prepare(
         "UPDATE notifications SET is_read = 1 WHERE recipient_id = ?"
