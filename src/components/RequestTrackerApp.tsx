@@ -18,18 +18,20 @@ import {
   sortRequests,
 } from "@/lib/rules";
 import {
-  DEMO_PERSONAS,
   REQUESTER_STAGES,
   REQUEST_STATUSES,
+  SIGNUP_TEAMS,
   TEAMS,
+  type AuthUser,
   type NotificationRecord,
-  type Persona,
   type RequestCounts,
   type RequestRecord,
   type RequestStatus,
   type RequesterDisplayStatus,
+  type SignupTeamName,
   type TeamName,
 } from "@/lib/types";
+import { BrandLogo } from "./BrandLogo";
 import { FeatureChatAssistant } from "./FeatureChatAssistant";
 import { KpiCards } from "./KpiCards";
 import { RequestBoardView } from "./RequestBoardView";
@@ -39,6 +41,7 @@ import { RequestTimelineView } from "./RequestTimelineView";
 import { Sidebar, type NavSection } from "./Sidebar";
 import { StatusGuideView } from "./StatusGuideView";
 import { SubmitRequestModal } from "./SubmitRequestModal";
+import { UsersManagementModal } from "./UsersManagementModal";
 import { WithdrawModal } from "./WithdrawModal";
 import { WorkspaceHeader } from "./WorkspaceHeader";
 
@@ -52,6 +55,7 @@ type StatusFilter =
   | RequesterDisplayStatus;
 
 interface RequestTrackerAppProps {
+  currentUser: AuthUser;
   initialRequests: RequestRecord[];
   initialCounts: RequestCounts;
   initialToday: string;
@@ -94,6 +98,7 @@ const SECTION_HEADINGS: Record<
 };
 
 export function RequestTrackerApp({
+  currentUser,
   initialRequests,
   initialCounts,
   initialToday,
@@ -102,8 +107,11 @@ export function RequestTrackerApp({
   const [counts, setCounts] = useState<RequestCounts>(initialCounts);
   const [today, setToday] = useState<string>(initialToday);
 
-  const [activePersona, setActivePersona] = useState<Persona>(DEMO_PERSONAS[0]);
+  const [activePersona, setActivePersona] = useState<AuthUser>(currentUser);
   const [theme, setTheme] = useState<"light" | "dark">("light");
+  const [usersOpen, setUsersOpen] = useState(false);
+  const [onboardingTeam, setOnboardingTeam] = useState<SignupTeamName>("Ops");
+  const [savingTeam, setSavingTeam] = useState(false);
 
   const [activeNav, setActiveNav] = useState<NavSection>("all");
   const [viewMode, setViewMode] = useState<ViewMode>("list");
@@ -156,12 +164,6 @@ export function RequestTrackerApp({
     try {
       const savedSidebar = localStorage.getItem("vi-sidebar-collapsed");
       if (savedSidebar === "1") setSidebarCollapsed(true);
-
-      const savedPersonaId = localStorage.getItem("vi-persona-id");
-      if (savedPersonaId) {
-        const match = DEMO_PERSONAS.find((p) => p.id === savedPersonaId);
-        if (match) setActivePersona(match);
-      }
     } catch {
       // ignore storage errors
     }
@@ -361,18 +363,15 @@ export function RequestTrackerApp({
   }, []);
 
   const refreshRequests = useCallback(
-    async (personaOverride?: Persona) => {
+    async (personaOverride?: AuthUser) => {
       const target = personaOverride ?? activePersona;
       const scopeKey = `${target.role}:${target.team}:${target.id}`;
       const seq = ++requestFetchSeqRef.current;
-      const params = new URLSearchParams({
-        role: target.role,
-        team: target.team,
-        requesterId: target.id,
-      });
-      const res = await fetch(`/api/requests?${params.toString()}`, {
-        cache: "no-store",
-      });
+      const res = await fetch("/api/requests", { cache: "no-store" });
+      if (res.status === 401) {
+        window.location.href = "/login";
+        return;
+      }
       if (!res.ok) return;
       const data = await res.json();
       if (seq !== requestFetchSeqRef.current) return;
@@ -384,11 +383,8 @@ export function RequestTrackerApp({
     [activePersona]
   );
 
-  const refreshNotifications = useCallback(async (recipientId: string) => {
-    const res = await fetch(
-      `/api/notifications?recipientId=${encodeURIComponent(recipientId)}`,
-      { cache: "no-store" }
-    );
+  const refreshNotifications = useCallback(async () => {
+    const res = await fetch("/api/notifications", { cache: "no-store" });
     if (!res.ok) return;
     const data = await res.json();
     setNotifications(data.notifications);
@@ -398,7 +394,7 @@ export function RequestTrackerApp({
   useEffect(() => {
     if (!hydrated) return;
     void refreshRequests(activePersona);
-    void refreshNotifications(activePersona.id);
+    void refreshNotifications();
     if (activePersona.role !== "requester" && activeNav === "mine") {
       setActiveNav("all");
     }
@@ -459,31 +455,25 @@ export function RequestTrackerApp({
         await fetch("/api/notifications", {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            id: notification.id,
-            recipientId: activePersona.id,
-          }),
+          body: JSON.stringify({ id: notification.id }),
         });
-        await refreshNotifications(activePersona.id);
+        await refreshNotifications();
       }
       setActiveNav("all");
       setActiveRequestId(notification.requestId);
       setDrawerMode("overview");
     },
-    [activePersona.id, refreshNotifications]
+    [refreshNotifications]
   );
 
   const handleMarkAllRead = useCallback(async () => {
     await fetch("/api/notifications", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        recipientId: activePersona.id,
-        markAllRead: true,
-      }),
+      body: JSON.stringify({ markAllRead: true }),
     });
-    await refreshNotifications(activePersona.id);
-  }, [activePersona.id, refreshNotifications]);
+    await refreshNotifications();
+  }, [refreshNotifications]);
 
   const handleCreated = useCallback(
     async (created: RequestRecord) => {
@@ -504,11 +494,11 @@ export function RequestTrackerApp({
   const handleUpdated = useCallback(
     async (updated: RequestRecord) => {
       await refreshRequests();
-      await refreshNotifications(activePersona.id);
+      await refreshNotifications();
       setActiveRequestId(updated.id);
       showToast(`Updated ${updated.id} — change logged to audit history.`);
     },
-    [activePersona.id, refreshNotifications, refreshRequests, showToast]
+    [refreshNotifications, refreshRequests, showToast]
   );
 
   const handleWithdrawn = useCallback(
@@ -533,15 +523,35 @@ export function RequestTrackerApp({
     setSearchQuery("");
     closeRequest();
     await refreshRequests();
-    await refreshNotifications(activePersona.id);
+    await refreshNotifications();
     showToast("Sample data restored to 15 requests.");
-  }, [
-    activePersona.id,
-    closeRequest,
-    refreshNotifications,
-    refreshRequests,
-    showToast,
-  ]);
+  }, [closeRequest, refreshNotifications, refreshRequests, showToast]);
+
+  const handleSignOut = useCallback(async () => {
+    await fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
+    window.location.href = "/login";
+  }, []);
+
+  const handleSaveOnboardingTeam = useCallback(async () => {
+    setSavingTeam(true);
+    try {
+      const res = await fetch("/api/auth/me", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ team: onboardingTeam }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.user) {
+        showToast(data?.error || "Could not save your team.");
+        return;
+      }
+      setActivePersona(data.user as AuthUser);
+      await refreshRequests(data.user as AuthUser);
+      showToast(`Welcome! Your workspace is scoped to ${data.user.team}.`);
+    } finally {
+      setSavingTeam(false);
+    }
+  }, [onboardingTeam, refreshRequests, showToast]);
 
   const handleSheetsSync = useCallback(
     async (action: "push" | "pull") => {
@@ -754,10 +764,15 @@ export function RequestTrackerApp({
     showToast,
   ]);
 
+  const needsTeamOnboarding =
+    activePersona.role !== "product" && activePersona.team === "Not stated";
+
   // Freeze dedicated workspace scroll pane while any drawer, modal, or mobile menu is open
   const hasOpenOverlay =
     Boolean(activeRequest) ||
     submitOpen ||
+    usersOpen ||
+    needsTeamOnboarding ||
     Boolean(withdrawingRequest) ||
     mobileMenuOpen;
 
@@ -770,6 +785,99 @@ export function RequestTrackerApp({
     activeNav === "compliance";
 
   const heading = SECTION_HEADINGS[activeNav];
+
+  // Dedicated full-page team selection for first-time Google Sign-In users
+  if (needsTeamOnboarding) {
+    const teamDescriptions: Record<SignupTeamName, string> = {
+      Ops: "Operations & warehouse workflows",
+      Logistics: "Deliveries, transfers & fleet",
+      Finance: "Budgets, payments & audits",
+      BD: "Buyers, pricing & growth",
+    };
+
+    return (
+      <div className="flex min-h-dvh flex-col items-center justify-center bg-[var(--bg-canvas)] px-4 py-10">
+        <div className="w-full max-w-[440px] space-y-6">
+          <div className="flex flex-col items-center text-center">
+            <BrandLogo size={42} className="shadow-sm" />
+            <h1 className="mt-3.5 font-display text-2xl font-bold tracking-tight text-[var(--text-primary)]">
+              Welcome, {activePersona.name}
+            </h1>
+            <p className="mt-1 text-xs text-[var(--text-muted)]">
+              {activePersona.email}
+            </p>
+          </div>
+
+          <div
+            className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6"
+            style={{ boxShadow: "var(--shadow-popover)" }}
+          >
+            <h2 className="font-display text-base font-semibold text-[var(--text-primary)]">
+              Select your team
+            </h2>
+            <p className="mt-1 text-xs leading-[18px] text-[var(--text-secondary)]">
+              Choose the team you belong to so Clearline shows you the right
+              requests and tracks them under your team.
+            </p>
+
+            <div
+              role="radiogroup"
+              aria-label="Select your team"
+              className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2"
+            >
+              {SIGNUP_TEAMS.map((t) => {
+                const selected = onboardingTeam === t;
+                return (
+                  <button
+                    key={t}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    onClick={() => setOnboardingTeam(t)}
+                    className={`flex flex-col items-start rounded-xl border p-3.5 text-left transition-all ${
+                      selected
+                        ? "border-[var(--accent)] bg-[var(--accent-soft)] ring-1 ring-[var(--accent)]"
+                        : "border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-row-hover)]"
+                    }`}
+                  >
+                    <span
+                      className={`text-sm font-semibold ${
+                        selected
+                          ? "text-[var(--accent-text)]"
+                          : "text-[var(--text-primary)]"
+                      }`}
+                    >
+                      {t}
+                    </span>
+                    <span className="mt-0.5 text-[11px] leading-[15px] text-[var(--text-muted)]">
+                      {teamDescriptions[t]}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              disabled={savingTeam}
+              onClick={() => void handleSaveOnboardingTeam()}
+              className="mt-5 h-10 w-full rounded-xl bg-[var(--accent)] text-sm font-semibold text-[var(--accent-fg)] shadow-sm transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-60"
+            >
+              {savingTeam ? "Saving..." : `Continue as ${onboardingTeam}`}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleSignOut()}
+              className="mt-3 w-full text-center text-xs font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
+            >
+              Use a different Google account
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex h-dvh overflow-hidden">
@@ -788,20 +896,10 @@ export function RequestTrackerApp({
         myRequestsCount={myRequestsCount}
         teamCounts={teamCounts}
         activePersona={activePersona}
-        onSelectPersona={(persona) => {
-          const prevCanSeeAll = canViewAllTeams(activePersona.role);
-          const nextCanSeeAll = canViewAllTeams(persona.role);
-          if (prevCanSeeAll !== nextCanSeeAll) {
-            setStatusFilter("All");
-          }
-          setActivePersona(persona);
-          try {
-            localStorage.setItem("vi-persona-id", persona.id);
-          } catch {
-            // ignore storage errors
-          }
-          showToast(`Viewing as ${persona.name} (${persona.roleLabel})`);
-        }}
+        onSignOut={() => void handleSignOut()}
+        onOpenManageUsers={
+          activePersona.role === "product" ? () => setUsersOpen(true) : undefined
+        }
         onOpenSubmit={() => setSubmitOpen(true)}
         onResetDemo={handleResetDemo}
         sheetsConfigured={sheetsConfigured}
@@ -1165,6 +1263,15 @@ export function RequestTrackerApp({
         onClose={() => setWithdrawingRequest(null)}
         onWithdrawn={handleWithdrawn}
       />
+
+      {/* Product Team User Management Modal */}
+      {activePersona.role === "product" && (
+        <UsersManagementModal
+          open={usersOpen}
+          onClose={() => setUsersOpen(false)}
+          currentUserId={activePersona.id}
+        />
+      )}
 
       {/* Toast Notification */}
       {toast && (

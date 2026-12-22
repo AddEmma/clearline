@@ -10,6 +10,7 @@ import {
   validateToken,
   type ChatSummary,
 } from "@/lib/ai";
+import { getCurrentSession } from "@/lib/auth";
 import { generateNextId, getDb } from "@/lib/db";
 import { getRequestById } from "@/lib/queries";
 import { getTodayIso } from "@/lib/rules";
@@ -31,8 +32,30 @@ const submitSchema = z.object({
 
 export async function POST(request: Request) {
   try {
+    const user = await getCurrentSession();
+    if (!user) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: {
+            code: "UNAUTHENTICATED",
+            message: "Please sign in to submit a request.",
+            retryable: false,
+          },
+        },
+        { status: 401 }
+      );
+    }
+
     const body = await request.json().catch(() => ({}));
-    const parsed = submitSchema.safeParse(body);
+    const parsed = submitSchema.safeParse({
+      ...body,
+      personaId: user.id,
+      personaName: user.name,
+      personaTeam: user.team,
+      personaRole: user.role,
+      personaRoleLabel: user.roleLabel,
+    });
     if (!parsed.success) {
       return NextResponse.json(
         {

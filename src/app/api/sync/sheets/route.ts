@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { getCurrentSession } from "@/lib/auth";
 import {
   getSheetsSyncStatus,
   pullFromSheets,
@@ -10,25 +11,29 @@ export const dynamic = "force-dynamic";
 
 const syncPostSchema = z.object({
   action: z.enum(["push", "pull"]),
-  actorRole: z.string().trim().min(1),
 });
 
 export async function GET() {
+  const user = await getCurrentSession();
+  if (!user) {
+    return NextResponse.json(
+      { error: "Authentication required." },
+      { status: 401 }
+    );
+  }
   return NextResponse.json(getSheetsSyncStatus());
 }
 
 export async function POST(request: Request) {
   try {
-    const body = await request.json().catch(() => ({}));
-    const parsed = syncPostSchema.safeParse(body);
-    if (!parsed.success) {
+    const user = await getCurrentSession();
+    if (!user) {
       return NextResponse.json(
-        { ok: false, error: "Invalid sync request payload." },
-        { status: 400 }
+        { ok: false, error: "Authentication required." },
+        { status: 401 }
       );
     }
-
-    if (parsed.data.actorRole !== "product") {
+    if (user.role !== "product") {
       return NextResponse.json(
         {
           ok: false,
@@ -36,6 +41,15 @@ export async function POST(request: Request) {
             "Only Product Team members can run Google Sheets push/pull sync.",
         },
         { status: 403 }
+      );
+    }
+
+    const body = await request.json().catch(() => ({}));
+    const parsed = syncPostSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { ok: false, error: "Invalid sync request payload." },
+        { status: 400 }
       );
     }
 

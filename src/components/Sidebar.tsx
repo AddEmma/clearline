@@ -4,25 +4,25 @@ import { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   BookOpen,
-  Check,
   ChevronsUpDown,
   DownloadCloud,
   Inbox,
   Loader2,
   Lock,
+  LogOut,
   Plus,
   RotateCcw,
   ShieldAlert,
   Sparkles,
   UploadCloud,
   User,
+  Users,
   X,
 } from "lucide-react";
 import { canViewAllTeams } from "@/lib/rules";
 import {
-  DEMO_PERSONAS,
   TEAMS,
-  type Persona,
+  type AuthUser,
   type RequestCounts,
   type TeamName,
 } from "@/lib/types";
@@ -45,8 +45,9 @@ interface SidebarProps {
   counts: RequestCounts;
   myRequestsCount: number;
   teamCounts: Record<TeamName, number>;
-  activePersona: Persona;
-  onSelectPersona: (persona: Persona) => void;
+  activePersona: AuthUser;
+  onSignOut: () => void;
+  onOpenManageUsers?: () => void;
   onOpenSubmit: () => void;
   onResetDemo: () => Promise<void>;
   sheetsConfigured?: boolean;
@@ -75,7 +76,8 @@ function SidebarContent({
   myRequestsCount,
   teamCounts,
   activePersona,
-  onSelectPersona,
+  onSignOut,
+  onOpenManageUsers,
   onOpenSubmit,
   onResetDemo,
   sheetsConfigured = false,
@@ -622,7 +624,7 @@ function SidebarContent({
           )}
       </nav>
 
-      {/* Bottom Persona Switcher */}
+      {/* Bottom Signed-in Account Menu */}
       <div
         className="relative shrink-0 border-t border-[var(--border-hairline)] p-2.5"
         ref={accountRef}
@@ -634,10 +636,10 @@ function SidebarContent({
             setConfirmReset(false);
           }}
           aria-expanded={accountOpen}
-          aria-label="Switch viewing persona"
+          aria-label="Open account menu"
           title={
             collapsed
-              ? `${activePersona.name} · ${activePersona.roleLabel}`
+              ? `${activePersona.name} · ${activePersona.email}`
               : undefined
           }
           className={`flex items-center rounded-lg text-left transition-colors hover:bg-[var(--bg-subtle)] ${
@@ -656,7 +658,7 @@ function SidebarContent({
                   {activePersona.name}
                 </div>
                 <div className="truncate text-[11px] text-[var(--text-muted)]">
-                  {activePersona.roleLabel}
+                  {activePersona.email}
                 </div>
               </div>
               <ChevronsUpDown
@@ -671,96 +673,94 @@ function SidebarContent({
           <div
             className={`animate-scale-in absolute z-50 overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] p-1.5 ${
               collapsed
-                ? "bottom-2 left-full ml-2 w-60"
+                ? "bottom-2 left-full ml-2 w-64"
                 : "bottom-full left-2.5 right-2.5 mb-2"
             }`}
             style={{
               boxShadow: "var(--shadow-popover)",
             }}
           >
-            <div className="px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-[0.07em] text-[var(--text-muted)]">
-              Switch demo persona
+            <div className="px-2.5 py-2">
+              <div className="truncate text-xs font-semibold text-[var(--text-primary)]">
+                {activePersona.name}
+              </div>
+              <div className="truncate text-[11px] text-[var(--text-muted)]">
+                {activePersona.email}
+              </div>
+              <div className="mt-1.5 inline-flex items-center gap-1 rounded-full border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--accent-text)]">
+                {activePersona.roleLabel}
+              </div>
             </div>
-            {DEMO_PERSONAS.map((persona) => {
-              const selected = persona.id === activePersona.id;
-              return (
-                <button
-                  key={persona.id}
-                  type="button"
-                  onClick={() => {
-                    onSelectPersona(persona);
-                    setAccountOpen(false);
-                    onCloseMobile();
-                  }}
-                  className={`flex w-full items-start gap-2 rounded-lg px-2 py-2 text-left transition-colors ${
-                    selected
-                      ? "bg-[var(--accent-soft)]"
-                      : "hover:bg-[var(--bg-subtle)]"
-                  }`}
-                >
-                  <AvatarInitials
-                    name={persona.name}
-                    role={persona.role}
-                    size="xs"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-1">
-                      <span
-                        className={`truncate text-xs font-semibold ${
-                          selected
-                            ? "text-[var(--accent-text)]"
-                            : "text-[var(--text-primary)]"
-                        }`}
-                      >
-                        {persona.name}
-                      </span>
-                      {selected && (
-                        <Check className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
-                      )}
-                    </div>
-                    <div className="text-[11px] text-[var(--text-muted)]">
-                      {persona.roleLabel}
-                    </div>
-                  </div>
-                </button>
-              );
-            })}
 
             <div className="my-1 border-t border-[var(--border-hairline)]" />
 
-            {!confirmReset ? (
-              <button
-                type="button"
-                onClick={() => setConfirmReset(true)}
-                className="flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
-              >
-                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Reset demo data</span>
-              </button>
-            ) : (
-              <div className="p-2">
-                <p className="text-[11px] leading-[16px] text-[var(--text-secondary)]">
-                  Restore the 15 sample requests and histories?
-                </p>
-                <div className="mt-2 flex items-center justify-end gap-1.5">
+            {activePersona.role === "product" && (
+              <>
+                {onOpenManageUsers && (
                   <button
                     type="button"
-                    onClick={() => setConfirmReset(false)}
-                    className="h-7 rounded-md border border-[var(--border-hairline)] px-2 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                    onClick={() => {
+                      setAccountOpen(false);
+                      onCloseMobile();
+                      onOpenManageUsers();
+                    }}
+                    className="flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
                   >
-                    Cancel
+                    <Users className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Manage users</span>
                   </button>
+                )}
+
+                {!confirmReset ? (
                   <button
                     type="button"
-                    disabled={resetting}
-                    onClick={handleConfirmReset}
-                    className="h-7 rounded-md bg-[var(--accent)] px-2 text-[11px] font-semibold text-[var(--accent-fg)] transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-60"
+                    onClick={() => setConfirmReset(true)}
+                    className="flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
                   >
-                    {resetting ? "Resetting..." : "Confirm"}
+                    <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Reset demo data</span>
                   </button>
-                </div>
-              </div>
+                ) : (
+                  <div className="p-2">
+                    <p className="text-[11px] leading-[16px] text-[var(--text-secondary)]">
+                      Restore the 15 sample requests and histories?
+                    </p>
+                    <div className="mt-2 flex items-center justify-end gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setConfirmReset(false)}
+                        className="h-7 rounded-md border border-[var(--border-hairline)] px-2 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        disabled={resetting}
+                        onClick={handleConfirmReset}
+                        className="h-7 rounded-md bg-[var(--accent)] px-2 text-[11px] font-semibold text-[var(--accent-fg)] transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-60"
+                      >
+                        {resetting ? "Resetting..." : "Confirm"}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="my-1 border-t border-[var(--border-hairline)]" />
+              </>
             )}
+
+            <button
+              type="button"
+              onClick={() => {
+                setAccountOpen(false);
+                onCloseMobile();
+                onSignOut();
+              }}
+              className="flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-xs font-medium text-[var(--rose-text)] transition-colors hover:bg-[var(--rose-bg)]"
+            >
+              <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Sign out</span>
+            </button>
           </div>
         )}
       </div>

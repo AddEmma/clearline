@@ -9,6 +9,7 @@ import {
   type ChatSummary,
   type DiscoveryArea,
 } from "@/lib/ai";
+import { getCurrentSession } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
@@ -26,15 +27,29 @@ interface RawMessageRow {
 }
 
 export async function GET(
-  request: Request,
+  _request: Request,
   context: { params: Promise<{ conversationId: string }> }
 ) {
   try {
+    const user = await getCurrentSession();
+    if (!user) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: {
+            code: "UNAUTHENTICATED",
+            message: "Authentication required.",
+            retryable: false,
+          },
+        },
+        { status: 401 }
+      );
+    }
+
     const { conversationId: rawId } = await context.params;
     const conversationId = validateConversationId(rawId);
-    const url = new URL(request.url);
-    const personaId = url.searchParams.get("personaId")?.trim() || "";
-    const personaRole = url.searchParams.get("personaRole")?.trim() || "";
+    const personaId = user.id;
+    const personaRole = user.role;
 
     const db = getDb();
     const msgs = db
@@ -98,11 +113,20 @@ export async function GET(
       ok: true,
       data: {
         conversationId,
-        messages: msgs.map((m) => ({
-          role: m.role === "user" ? "user" : "assistant",
-          text: m.display_text || m.content,
-          clientMessageId: m.client_message_id || "",
-        })),
+        messages: msgs.map((m) => {
+          const obj = m.role === "assistant" ? extractJson(m.content) : null;
+          return {
+            role: m.role === "user" ? "user" : "assistant",
+            text: m.display_text || m.content,
+            clientMessageId: m.client_message_id || "",
+            ...(obj && Array.isArray(obj.quickReplies)
+              ? { quickReplies: obj.quickReplies }
+              : {}),
+            ...(obj && Array.isArray(obj.similarRequests)
+              ? { similarRequests: obj.similarRequests }
+              : {}),
+          };
+        }),
         covered,
         state: last.role === "user" ? "awaiting_reply" : state,
         pendingClientMessageId:

@@ -1,0 +1,209 @@
+import crypto from "node:crypto";
+import { cookies } from "next/headers";
+import type { NextResponse } from "next/server";
+import { getDb } from "./db";
+import type { AuthUser, PersonaRole } from "./types";
+
+export const SESSION_COOKIE_NAME = "cl_session";
+export const OAUTH_STATE_COOKIE_NAME = "cl_oauth_state";
+export const SESSION_TTL_SECONDS = 60 * 60 * 24 * 14; // 14 days
+
+export interface RawUserRow {
+  id: string;
+  email: string;
+  name: string;
+  password_hash: string | null;
+  role: string;
+  team: string;
+  google_sub: string | null;
+  is_active: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export function getAllowedEmailDomain(): string {
+  return (
+    process.env.ALLOWED_EMAIL_DOMAIN?.trim().toLowerCase() || "vitara.ag"
+  ).replace(/^@/, "");
+}
+
+export function normalizeEmail(email: string): string {
+  return String(email || "").trim().toLowerCase();
+}
+
+export function isAllowedOrgEmail(email: string): boolean {
+  const normalized = normalizeEmail(email);
+  const parts = normalized.split("@");
+  if (parts.length !== 2 || !parts[0] || !parts[1]) return false;
+  return parts[1] === getAllowedEmailDomain();
+}
+
+export function isProductAdminEmail(email: string): boolean {
+  const list = (process.env.PRODUCT_ADMIN_EMAILS || "")
+    .split(",")
+    .map((item) => item.trim().toLowerCase())
+    .filter(Boolean);
+  return list.includes(normalizeEmail(email));
+}
+
+export function hashPassword(password: string): string {
+  const salt = crypto.randomBytes(16).toString("hex");
+  const derived = crypto.scryptSync(password, salt, 64).toString("hex");
+  return `${salt}:${derived}`;
+}
+
+export function verifyPassword(
+  password: string,
+  storedHash: string | null | undefined
+): boolean {
+  if (!storedHash || !storedHash.includes(":")) return false;
+  const [salt, keyHex] = storedHash.split(":");
+  if (!salt || !keyHex) return false;
+  try {
+    const keyBuf = Buffer.from(keyHex, "hex");
+    const derived = crypto.scryptSync(password, salt, keyBuf.length);
+    return (
+      derived.length === keyBuf.length &&
+      crypto.timingSafeEqual(derived, keyBuf)
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function hashSessionToken(token: string): string {
+  return crypto.createHash("sha256").update(token).digest("hex");
+}
+
+export function roleLabelFor(role: PersonaRole, team: string): string {
+  if (role === "product") return "Product Team";
+  if (role === "stakeholder") return "Stakeholder / Lead";
+  const labelTeam = !team || team === "Not stated" ? "Team" : team;
+  return `${labelTeam} Requester`;
+}
+
+export function roleDescriptionFor(role: PersonaRole, team: string): string {
+  if (role === "product") {
+    return "Full cross-team backlog visibility. Triage requests, manage dev stages, and manage users.";
+  }
+  if (role === "stakeholder") {
+    return `Read-only view of ${team} requests — planned vs. queued or in review.`;
+  }
+  return `Submit and track ${team} requests, and withdraw your own open requests.`;
+}
+
+export function mapUserRowToAuthUser(row: RawUserRow): AuthUser {
+  const role: PersonaRole =
+    row.role === "product" || row.role === "stakeholder"
+      ? row.role
+      : "requester";
+  return {
+    id: row.id,
+    email: row.email,
+    name: row.name,
+    role,
+    roleLabel: roleLabelFor(role, row.team),
+    team: row.team,
+    description: roleDescriptionFor(role, row.team),
+    isActive: row.is_active === 1,
+  };
+}
+
+export function createSession(userId: string): {
+  token: string;
+  expiresAt: string;
+} {
+  const db = getDb();
+  const token = crypto.randomBytes(32).toString("hex");
+  const tokenHash = hashSessionToken(token);
+  const now = new Date();
+  const expires = new Date(now.getTime() + SESSION_TTL_SECONDS * 1000);
+  const nowIso = now.toISOString();
+  const expiresIso = expires.toISOString();
+
+  db.prepare("DELETE FROM sessions WHERE user_id = ? AND expires_at <= ?").run(
+    userId,
+    nowIso
+  );
+
+  db.prepare(
+    `INSERT INTO sessions (token_hash, user_id, expires_at, created_at)
+     VALUES (?, ?, ?, ?)`
+  ).run(tokenHash, userId, expiresIso, nowIso);
+
+  return { token, expiresAt: expiresIso };
+}
+
+export function destroySessionByToken(token: string | undefined): void {
+  if (!token) return;
+  const db = getDb();
+  db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(
+    hashSessionToken(token)
+  );
+}
+
+export function destroyAllUserSessions(userId: string): void {
+  const db = getDb();
+  db.prepare("DELETE FROM sessions WHERE user_id = ?").run(userId);
+}
+
+export async function getCurrentSession(): Promise<AuthUser | null> {
+  const cookieStore = await cookies();
+  const rawToken = cookieStore.get(SESSION_COOKIE_NAME)?.value;
+  if (!rawToken) return null;
+
+  const db = getDb();
+  const tokenHash = hashSessionToken(rawToken);
+  const nowIso = new Date().toISOString();
+
+  const row = db
+    .prepare(
+      `SELECT u.*
+       FROM sessions s
+       INNER JOIN users u ON u.id = s.user_id
+       WHERE s.token_hash = ? AND s.expires_at > ? AND u.is_active = 1
+       LIMIT 1`
+    )
+    .get(tokenHash, nowIso) as unknown as RawUserRow | undefined;
+
+  if (!row) return null;
+  return mapUserRowToAuthUser(row);
+}
+
+export function attachSessionCookie(
+  response: NextResponse,
+  token: string
+): NextResponse {
+  response.cookies.set(SESSION_COOKIE_NAME, token, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    maxAge: SESSION_TTL_SECONDS,
+  });
+  return response;
+}
+
+export function clearSessionCookie(response: NextResponse): NextResponse {
+  response.cookies.set(SESSION_COOKIE_NAME, "", {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    maxAge: 0,
+  });
+  return response;
+}
+
+export function isGoogleOAuthConfigured(): boolean {
+  return Boolean(
+    process.env.GOOGLE_CLIENT_ID?.trim() &&
+      process.env.GOOGLE_CLIENT_SECRET?.trim()
+  );
+}
+
+export function getAppBaseUrl(request: Request): string {
+  const envUrl = process.env.NEXT_PUBLIC_APP_URL?.trim();
+  if (envUrl) return envUrl.replace(/\/+$/, "");
+  return new URL(request.url).origin;
+}

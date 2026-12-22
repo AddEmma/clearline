@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -10,9 +11,15 @@ const globalForDb = globalThis as unknown as {
   __requestTrackerSchemaVersion?: number;
 };
 
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 
-const DB_DIR = path.join(process.cwd(), "data");
+function hashPasswordSync(password: string): string {
+  const salt = crypto.randomBytes(16).toString("hex");
+  const derived = crypto.scryptSync(password, salt, 64).toString("hex");
+  return `${salt}:${derived}`;
+}
+
+const DB_DIR = process.env.DATA_DIR?.trim() || path.join(process.cwd(), "data");
 const DB_PATH = path.join(DB_DIR, "request-tracker.db");
 
 function initSchema(db: DatabaseSync): void {
@@ -137,7 +144,93 @@ function initSchema(db: DatabaseSync): void {
       ON requests(conversation_id);
     CREATE INDEX IF NOT EXISTS idx_requests_submission_token
       ON requests(submission_token);
+
+    CREATE TABLE IF NOT EXISTS users (
+      id TEXT PRIMARY KEY,
+      email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+      name TEXT NOT NULL,
+      password_hash TEXT,
+      role TEXT NOT NULL DEFAULT 'requester',
+      team TEXT NOT NULL DEFAULT 'Ops',
+      google_sub TEXT,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS sessions (
+      token_hash TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_sessions_user_id
+      ON sessions(user_id);
   `);
+
+  // Seed initial @vitara.ag organization accounts idempotently (matching existing request requester_id values)
+  const allowedDomain = (
+    process.env.ALLOWED_EMAIL_DOMAIN?.trim().toLowerCase() || "vitara.ag"
+  ).replace(/^@/, "");
+  const seedPassword = process.env.SEED_USER_PASSWORD?.trim() || "Vitara@2026";
+  const nowIso = new Date().toISOString();
+
+  const existingUserCount = db
+    .prepare("SELECT COUNT(*) as count FROM users")
+    .get() as { count: number } | undefined;
+
+  if (!existingUserCount || existingUserCount.count === 0) {
+    const insertUser = db.prepare(`
+      INSERT OR IGNORE INTO users (
+        id, email, name, password_hash, role, team, google_sub, is_active, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, NULL, 1, ?, ?)
+    `);
+    const seedUsers: Array<[string, string, string, string, string]> = [
+      ["ops-rashida", `rashida@${allowedDomain}`, "Rashida", "requester", "Ops"],
+      [
+        "logistics-michael",
+        `michael@${allowedDomain}`,
+        "Michael Kyei",
+        "requester",
+        "Logistics",
+      ],
+      [
+        "finance-senyo",
+        `senyo@${allowedDomain}`,
+        "Senyo Dordzi",
+        "requester",
+        "Finance",
+      ],
+      [
+        "product-sarah",
+        `sarah@${allowedDomain}`,
+        "Sarah Chen",
+        "product",
+        "Product",
+      ],
+      [
+        "stakeholder-david",
+        `david@${allowedDomain}`,
+        "David Osei",
+        "stakeholder",
+        "Ops",
+      ],
+    ];
+    for (const [id, email, name, role, team] of seedUsers) {
+      insertUser.run(
+        id,
+        email,
+        name,
+        hashPasswordSync(seedPassword),
+        role,
+        team,
+        nowIso,
+        nowIso
+      );
+    }
+  }
 }
 
 function seedData(db: DatabaseSync): void {

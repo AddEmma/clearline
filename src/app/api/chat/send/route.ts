@@ -6,13 +6,19 @@ import {
   MAX_MESSAGES,
   MAX_MESSAGE_CHARS,
   extractJson,
+  findSimilarRequests,
   generateDiscoveryTurn,
   normalizeCovered,
   normalizeSummary,
   validateConversationId,
   validateToken,
+  type SimilarRequestMatch,
 } from "@/lib/ai";
+import { getCurrentSession } from "@/lib/auth";
 import { getDb } from "@/lib/db";
+import { getAllRequestsData } from "@/lib/queries";
+import { isRequestVisibleToPersona } from "@/lib/rules";
+import type { PersonaRole } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -36,12 +42,34 @@ const sendSchema = z.object({
   personaName: z.string().trim().min(1).max(80),
   personaTeam: z.string().trim().max(80).optional(),
   personaRole: z.string().trim().min(1).max(40),
+  forceSummary: z.boolean().optional(),
 });
 
 export async function POST(request: Request) {
   try {
+    const user = await getCurrentSession();
+    if (!user) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: {
+            code: "UNAUTHENTICATED",
+            message: "Please sign in to continue.",
+            retryable: false,
+          },
+        },
+        { status: 401 }
+      );
+    }
+
     const body = await request.json().catch(() => ({}));
-    const parsed = sendSchema.safeParse(body);
+    const parsed = sendSchema.safeParse({
+      ...body,
+      personaId: user.id,
+      personaName: user.name,
+      personaTeam: user.team,
+      personaRole: user.role,
+    });
     if (!parsed.success) {
       return NextResponse.json(
         {
@@ -152,6 +180,12 @@ export async function POST(request: Request) {
             state,
             message: String(storedReply.display_text || obj.message || ""),
             covered: normalizeCovered(obj.covered) ?? [],
+            quickReplies: Array.isArray(obj.quickReplies)
+              ? obj.quickReplies
+              : [],
+            similarRequests: Array.isArray(obj.similarRequests)
+              ? obj.similarRequests
+              : [],
             summary:
               state === "ready_for_review"
                 ? normalizeSummary(obj.summary)
@@ -201,10 +235,27 @@ export async function POST(request: Request) {
       throw new AiAppError("INVALID_INPUT", "Nothing to answer yet.", false, 400);
     }
 
+    // Check for similar / already-live requests within the persona's team scope (first 2 user turns)
+    const userMsgCount = history.filter((m) => m.role === "user").length;
+    let similarRequests: SimilarRequestMatch[] = [];
+    if (userMsgCount <= 2 && !input.forceSummary) {
+      const { requests: allRequests } = getAllRequestsData(db);
+      const scopedCandidates = allRequests.filter((r) =>
+        isRequestVisibleToPersona(r, {
+          id: input.personaId,
+          role: input.personaRole as PersonaRole,
+          team: input.personaTeam || "",
+        })
+      );
+      similarRequests = findSimilarRequests(text, scopedCandidates, 3);
+    }
+
     const turn = await generateDiscoveryTurn({
       history,
       personaName: input.personaName,
       personaTeam: input.personaTeam,
+      forceSummary: input.forceSummary,
+      similarRequests,
     });
 
     const assistantPayload = JSON.stringify({
@@ -212,8 +263,11 @@ export async function POST(request: Request) {
       message: turn.message,
       covered: turn.covered,
       summary: turn.summary,
+      quickReplies: turn.quickReplies ?? [],
+      similarRequests: turn.similarRequests ?? [],
       ...(turn.collected ? { collected: turn.collected } : {}),
-      ...(typeof turn.step === "number" ? { step: turn.step } : {}),
+      ...(turn.pendingGap ? { pendingGap: turn.pendingGap } : {}),
+      ...(turn.paused ? { paused: true } : {}),
     });
 
     db.prepare(
@@ -237,6 +291,8 @@ export async function POST(request: Request) {
         state: turn.state,
         message: turn.message,
         covered: turn.covered,
+        quickReplies: turn.quickReplies ?? [],
+        similarRequests: turn.similarRequests ?? [],
         summary: turn.summary,
       },
     });

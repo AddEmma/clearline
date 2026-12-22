@@ -15,12 +15,14 @@ import {
   Check,
   CheckCircle2,
   ClipboardList,
+  ExternalLink,
   Lock,
   MessageSquarePlus,
   RotateCcw,
   Send,
   Sparkles,
   User,
+  Zap,
 } from "lucide-react";
 import type { Persona, RequestRecord } from "@/lib/types";
 
@@ -182,10 +184,20 @@ const REQUIRED_KEYS: ReadonlyArray<keyof DraftFields> = FORM_FIELDS.filter(
   (f) => f.required
 ).map((f) => f.key);
 
+interface SimilarMatch {
+  id: string;
+  title: string;
+  stage: string;
+  status: string;
+  releasedAt?: string | null;
+}
+
 interface ChatMsg {
   role: "user" | "assistant";
   text: string;
   clientMessageId?: string;
+  quickReplies?: string[];
+  similarRequests?: SimilarMatch[];
 }
 
 interface OutboxItem {
@@ -290,19 +302,37 @@ function clearStored(personaId: string): void {
   }
 }
 
+function isRestartCommand(text: string): boolean {
+  const cleaned = text
+    .trim()
+    .toLowerCase()
+    .replace(/[.!?,;:'"’]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!cleaned || cleaned.length > 60) return false;
+  return /^(?:let\s*s\s+|lets\s+|please\s+|can\s+we\s+|i\s+want\s+to\s+)?(?:start\s+(?:a\s+)?new(?:\s+(?:one|request|chat|draft))?|start\s+fresh|start\s+over|new\s+request|reset(?:\s+(?:chat|draft|conversation))?|clear\s+chat)$/.test(
+    cleaned
+  );
+}
+
 function mergePersonaDefaults(
   raw: Partial<DraftFields> | null | undefined,
   persona: Persona
 ): DraftFields {
-  return {
+  const merged: DraftFields = {
     ...EMPTY_DRAFT,
     ...(raw ?? {}),
-    requester_name:
-      (raw?.requester_name ?? "").trim() || persona.name,
+    requester_name: (raw?.requester_name ?? "").trim() || persona.name,
     department:
       (raw?.department ?? "").trim() ||
       (persona.team === "Product" ? "Ops" : persona.team),
   };
+  for (const field of FORM_FIELDS) {
+    if (merged[field.key].length > field.max) {
+      merged[field.key] = merged[field.key].slice(0, field.max);
+    }
+  }
+  return merged;
 }
 
 export function FeatureChatAssistant({
@@ -546,7 +576,12 @@ export function FeatureChatAssistant({
   }, [activePersona.id, activePersona.role]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const deliverMessage = useCallback(
-    async (convId: string, item: OutboxItem, token: string) => {
+    async (
+      convId: string,
+      item: OutboxItem,
+      token: string,
+      forceSummary = false
+    ) => {
       if (busyRef.current) return;
       busyRef.current = true;
       setPhase("sending");
@@ -565,6 +600,7 @@ export function FeatureChatAssistant({
             personaName: persona.name,
             personaTeam: persona.team,
             personaRole: persona.role,
+            forceSummary: forceSummary || undefined,
           }),
         });
         const json = await res.json();
@@ -589,7 +625,16 @@ export function FeatureChatAssistant({
         }
         setMessages((prev) => [
           ...prev,
-          { role: "assistant", text: turn.message },
+          {
+            role: "assistant",
+            text: turn.message,
+            quickReplies: Array.isArray(turn.quickReplies)
+              ? turn.quickReplies
+              : [],
+            similarRequests: Array.isArray(turn.similarRequests)
+              ? turn.similarRequests
+              : [],
+          },
         ]);
 
         if (turn.state === "ready_for_review" && turn.summary) {
@@ -630,9 +675,17 @@ export function FeatureChatAssistant({
     []
   );
 
-  function handleSend() {
-    const text = inputText.trim();
+  function sendTextDirect(rawText: string, forceSummary = false) {
+    const text = rawText.trim();
     if (!text || busyRef.current || (phase !== "chatting" && phase !== "review")) {
+      return;
+    }
+    if (!forceSummary && isRestartCommand(text)) {
+      setInputText("");
+      if (textareaRef.current) {
+        textareaRef.current.style.height = "auto";
+      }
+      void startNewConversation(activePersona);
       return;
     }
     if (phase === "review") {
@@ -655,7 +708,11 @@ export function FeatureChatAssistant({
       outbox: item,
       draft: null,
     });
-    void deliverMessage(conversationId, item, submissionToken);
+    void deliverMessage(conversationId, item, submissionToken, forceSummary);
+  }
+
+  function handleSend() {
+    sendTextDirect(inputText, false);
   }
 
   function handleKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
@@ -818,19 +875,19 @@ export function FeatureChatAssistant({
                 <span className="truncate">
                   {aiMode === "openrouter"
                     ? `OpenRouter · ${aiModel}`
-                    : "Guided Local Discovery (no API key required)"}
+                    : "Smart Local Assistant · fast extraction & duplicate check"}
                 </span>
               </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-4">
-            <div className="w-36 sm:w-44">
-              <div className="mb-1 flex items-center justify-between text-[11px]">
-                <span className="font-medium text-[var(--text-secondary)]">
+          <div className="flex items-center gap-3 sm:gap-4">
+            <div className="w-44 sm:w-52">
+              <div className="mb-1 flex items-center justify-between gap-2 text-[11px]">
+                <span className="whitespace-nowrap font-medium text-[var(--text-secondary)]">
                   Discovery progress
                 </span>
-                <span className="font-mono font-semibold tabular-nums text-[var(--text-primary)]">
+                <span className="whitespace-nowrap font-mono font-semibold tabular-nums text-[var(--text-primary)]">
                   {coveredCount} / {DISCOVERY_AREAS.length} areas
                 </span>
               </div>
@@ -854,6 +911,23 @@ export function FeatureChatAssistant({
                 />
               </div>
             </div>
+
+            {covered.includes("problem") && phase === "chatting" && (
+              <button
+                type="button"
+                onClick={() =>
+                  sendTextDirect(
+                    "Generate the summary now with what I've shared so far.",
+                    true
+                  )
+                }
+                className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2.5 text-xs font-semibold text-[var(--accent-text)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--accent-fg)]"
+              >
+                <Zap className="h-3.5 w-3.5" aria-hidden="true" />
+                <span className="hidden md:inline">Generate summary now</span>
+                <span className="md:hidden">Summary</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -895,30 +969,122 @@ export function FeatureChatAssistant({
       >
         {messages.map((msg, i) => {
           const isUser = msg.role === "user";
+          const isLatestAssistant =
+            !isUser && i === messages.length - 1 && phase === "chatting";
           return (
-            <div
-              key={`${msg.clientMessageId || i}-${msg.role}`}
-              className={`flex items-start gap-2.5 ${isUser ? "justify-end" : "justify-start"}`}
-            >
-              {!isUser && (
-                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent)]">
-                  <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                </div>
-              )}
+            <div key={`${msg.clientMessageId || i}-${msg.role}`} className="space-y-2">
               <div
-                className={`max-w-[82%] rounded-2xl px-4 py-2.5 text-sm leading-[21px] sm:max-w-[70%] ${
-                  isUser
-                    ? "rounded-tr-sm bg-[var(--accent)] text-[var(--accent-fg)] shadow-sm"
-                    : "rounded-tl-sm border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)]"
-                }`}
+                className={`flex items-start gap-2.5 ${isUser ? "justify-end" : "justify-start"}`}
               >
-                {renderInlineMarkdown(msg.text)}
-              </div>
-              {isUser && (
-                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-secondary)]">
-                  <User className="h-3.5 w-3.5" aria-hidden="true" />
+                {!isUser && (
+                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent)]">
+                    <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                  </div>
+                )}
+                <div
+                  className={`max-w-[82%] rounded-2xl px-4 py-2.5 text-sm leading-[21px] sm:max-w-[72%] ${
+                    isUser
+                      ? "rounded-tr-sm bg-[var(--accent)] text-[var(--accent-fg)] shadow-sm"
+                      : "rounded-tl-sm border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)]"
+                  }`}
+                >
+                  {renderInlineMarkdown(msg.text)}
                 </div>
-              )}
+                {isUser && (
+                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-secondary)]">
+                    <User className="h-3.5 w-3.5" aria-hidden="true" />
+                  </div>
+                )}
+              </div>
+
+              {/* Related / Similar Existing Requests Card */}
+              {!isUser &&
+                msg.similarRequests &&
+                msg.similarRequests.length > 0 && (
+                  <div className="pl-9">
+                    <div className="max-w-xl overflow-hidden rounded-xl border border-[var(--accent-border)] bg-[var(--accent-soft)]/50">
+                      <div className="flex items-center justify-between border-b border-[var(--accent-border)]/60 px-3.5 py-2 text-[11px] font-semibold text-[var(--accent-text)]">
+                        <span>Related requests already in Clearline</span>
+                        <span className="font-mono text-[10px] opacity-80">
+                          {msg.similarRequests.length} match
+                          {msg.similarRequests.length === 1 ? "" : "es"}
+                        </span>
+                      </div>
+                      <div className="divide-y divide-[var(--border-hairline)] bg-[var(--bg-surface)]">
+                        {msg.similarRequests.map((match) => (
+                          <button
+                            key={match.id}
+                            type="button"
+                            onClick={() => onOpenRequest(match.id)}
+                            className="flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--bg-row-hover)]"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-2">
+                                <span className="font-mono text-[11px] font-semibold text-[var(--accent-text)]">
+                                  {match.id}
+                                </span>
+                                <span
+                                  className="rounded-full border px-2 py-0.5 text-[10px] font-medium"
+                                  style={
+                                    match.stage === "Live / Production"
+                                      ? {
+                                          backgroundColor: "var(--committed-bg)",
+                                          borderColor: "var(--committed-border)",
+                                          color: "var(--committed-text)",
+                                        }
+                                      : {
+                                          backgroundColor: "var(--bg-subtle)",
+                                          borderColor: "var(--border-hairline)",
+                                          color: "var(--text-secondary)",
+                                        }
+                                  }
+                                >
+                                  {match.stage}
+                                </span>
+                              </div>
+                              <div className="mt-0.5 truncate text-xs font-medium text-[var(--text-primary)]">
+                                {match.title}
+                              </div>
+                            </div>
+                            <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-[var(--accent-text)]">
+                              <span>View</span>
+                              <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+              {/* 1-Click Quick-Reply Chips on the latest active assistant question */}
+              {isLatestAssistant &&
+                msg.quickReplies &&
+                msg.quickReplies.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 pl-9">
+                    {msg.quickReplies.map((chip) => (
+                      <button
+                        key={chip}
+                        type="button"
+                        onClick={() => {
+                          if (chip === "Start a new request") {
+                            void startNewConversation(activePersona);
+                          } else if (chip === "Generate summary now") {
+                            sendTextDirect(
+                              "Generate the summary now with what I've shared so far.",
+                              true
+                            );
+                          } else {
+                            sendTextDirect(chip, false);
+                          }
+                        }}
+                        className="inline-flex h-8 items-center rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--text-primary)] shadow-xs transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent-text)]"
+                      >
+                        {chip}
+                      </button>
+                    ))}
+                  </div>
+                )}
             </div>
           );
         })}
@@ -1021,6 +1187,19 @@ export function FeatureChatAssistant({
                             </span>
                           )}
                         </span>
+                        {draft[field.key].length >= field.max * 0.75 && (
+                          <span
+                            className="font-mono text-[10px] tabular-nums"
+                            style={{
+                              color:
+                                draft[field.key].length >= field.max
+                                  ? "var(--rose-text)"
+                                  : "var(--amber-text)",
+                            }}
+                          >
+                            {draft[field.key].length}/{field.max}
+                          </span>
+                        )}
                       </label>
                       {field.long ? (
                         <textarea

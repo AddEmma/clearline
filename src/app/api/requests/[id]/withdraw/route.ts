@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { getCurrentSession } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { getRequestById } from "@/lib/queries";
 import { getTodayIso, isOpenStatus } from "@/lib/rules";
@@ -20,9 +21,22 @@ export async function POST(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
+    const user = await getCurrentSession();
+    if (!user) {
+      return NextResponse.json(
+        { error: "Authentication required." },
+        { status: 401 }
+      );
+    }
+
     const { id } = await context.params;
-    const body = await request.json();
-    const parsed = withdrawSchema.safeParse(body);
+    const body = await request.json().catch(() => ({}));
+    const parsed = withdrawSchema.safeParse({
+      ...body,
+      actorId: user.id,
+      actorName: user.name,
+      actorRoleLabel: user.roleLabel,
+    });
 
     if (!parsed.success) {
       return NextResponse.json(
@@ -54,7 +68,7 @@ export async function POST(
       );
     }
 
-    if (existing.requesterId !== input.actorId) {
+    if (user.role !== "requester" || existing.requesterId !== user.id) {
       return NextResponse.json(
         {
           error: `Only the requester (${existing.requesterName}) can withdraw this request.`,

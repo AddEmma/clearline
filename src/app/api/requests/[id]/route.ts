@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { getCurrentSession } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { getRequestById } from "@/lib/queries";
 import {
@@ -194,10 +195,18 @@ function buildChanges(
 }
 
 export async function GET(
-  request: Request,
+  _request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
   try {
+    const user = await getCurrentSession();
+    if (!user) {
+      return NextResponse.json(
+        { error: "Authentication required." },
+        { status: 401 }
+      );
+    }
+
     const { id } = await context.params;
     const record = getRequestById(id);
     if (!record) {
@@ -207,22 +216,7 @@ export async function GET(
       );
     }
 
-    const url = new URL(request.url);
-    const roleParam = url.searchParams.get("role")?.trim() as
-      | PersonaRole
-      | undefined;
-    const teamParam = url.searchParams.get("team")?.trim() || "";
-    const requesterIdParam = url.searchParams.get("requesterId")?.trim() || "";
-
-    if (
-      roleParam &&
-      roleParam !== "product" &&
-      !isRequestVisibleToPersona(record, {
-        id: requesterIdParam,
-        role: roleParam,
-        team: teamParam,
-      })
-    ) {
+    if (!isRequestVisibleToPersona(record, user)) {
       return NextResponse.json(
         { error: "You can only view requests belonging to your team." },
         { status: 403 }
@@ -244,12 +238,32 @@ export async function PATCH(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
+    const user = await getCurrentSession();
+    if (!user) {
+      return NextResponse.json(
+        { error: "Authentication required." },
+        { status: 401 }
+      );
+    }
+    if (user.role !== "product") {
+      return NextResponse.json(
+        {
+          error:
+            "Only authorized Product Team members can update status, timing, or decisions.",
+        },
+        { status: 403 }
+      );
+    }
+
     const { id } = await context.params;
     const body = await request.json();
 
     // Normalize empty strings to null before regex validation
     const normalizedBody = {
       ...body,
+      actorRole: user.role,
+      actorName: user.name,
+      actorRoleLabel: user.roleLabel,
       roadmapLink:
         body?.roadmapLink === "" ? null : body?.roadmapLink ?? null,
       timingLabel:

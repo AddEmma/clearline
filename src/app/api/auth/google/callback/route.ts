@@ -1,0 +1,159 @@
+import crypto from "node:crypto";
+import { cookies } from "next/headers";
+import { NextResponse } from "next/server";
+import {
+  OAUTH_STATE_COOKIE_NAME,
+  attachSessionCookie,
+  createSession,
+  getAppBaseUrl,
+  isAllowedOrgEmail,
+  isGoogleOAuthConfigured,
+  isProductAdminEmail,
+  normalizeEmail,
+  type RawUserRow,
+} from "@/lib/auth";
+import { getDb } from "@/lib/db";
+
+export const dynamic = "force-dynamic";
+
+function redirectWithError(baseUrl: string, code: string): NextResponse {
+  const res = NextResponse.redirect(`${baseUrl}/login?error=${encodeURIComponent(code)}`);
+  res.cookies.set(OAUTH_STATE_COOKIE_NAME, "", {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    maxAge: 0,
+  });
+  return res;
+}
+
+export async function GET(request: Request) {
+  const baseUrl = getAppBaseUrl(request);
+  if (!isGoogleOAuthConfigured()) {
+    return redirectWithError(baseUrl, "google_not_configured");
+  }
+
+  const url = new URL(request.url);
+  const code = url.searchParams.get("code");
+  const state = url.searchParams.get("state");
+  const oauthError = url.searchParams.get("error");
+
+  if (oauthError) {
+    return redirectWithError(baseUrl, "google_cancelled");
+  }
+
+  const cookieStore = await cookies();
+  const expectedState = cookieStore.get(OAUTH_STATE_COOKIE_NAME)?.value;
+  if (!code || !state || !expectedState || state !== expectedState) {
+    return redirectWithError(baseUrl, "oauth_state_mismatch");
+  }
+
+  try {
+    const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        code,
+        client_id: process.env.GOOGLE_CLIENT_ID!.trim(),
+        client_secret: process.env.GOOGLE_CLIENT_SECRET!.trim(),
+        redirect_uri: `${baseUrl}/api/auth/google/callback`,
+        grant_type: "authorization_code",
+      }),
+    });
+
+    if (!tokenRes.ok) {
+      return redirectWithError(baseUrl, "google_token_failed");
+    }
+
+    const tokenData = (await tokenRes.json()) as { access_token?: string };
+    if (!tokenData.access_token) {
+      return redirectWithError(baseUrl, "google_token_failed");
+    }
+
+    const profileRes = await fetch(
+      "https://openidconnect.googleapis.com/v1/userinfo",
+      {
+        headers: { Authorization: `Bearer ${tokenData.access_token}` },
+      }
+    );
+
+    if (!profileRes.ok) {
+      return redirectWithError(baseUrl, "google_profile_failed");
+    }
+
+    const profile = (await profileRes.json()) as {
+      sub?: string;
+      email?: string;
+      email_verified?: boolean;
+      name?: string;
+    };
+
+    const email = normalizeEmail(profile.email || "");
+    if (!profile.email_verified || !isAllowedOrgEmail(email)) {
+      return redirectWithError(baseUrl, "org_domain_only");
+    }
+
+    const db = getDb();
+    const nowIso = new Date().toISOString();
+    let userRow = db
+      .prepare("SELECT * FROM users WHERE email = ? LIMIT 1")
+      .get(email) as unknown as RawUserRow | undefined;
+
+    const isAdminEmail = isProductAdminEmail(email);
+
+    if (userRow) {
+      if (userRow.is_active !== 1) {
+        return redirectWithError(baseUrl, "account_disabled");
+      }
+      if (isAdminEmail && userRow.role !== "product") {
+        db.prepare(
+          "UPDATE users SET role = 'product', team = 'Product', google_sub = COALESCE(google_sub, ?), updated_at = ? WHERE id = ?"
+        ).run(profile.sub || null, nowIso, userRow.id);
+        userRow = db
+          .prepare("SELECT * FROM users WHERE id = ? LIMIT 1")
+          .get(userRow.id) as unknown as RawUserRow;
+      } else if (!userRow.google_sub && profile.sub) {
+        db.prepare(
+          "UPDATE users SET google_sub = ?, updated_at = ? WHERE id = ?"
+        ).run(profile.sub, nowIso, userRow.id);
+      }
+    } else {
+      const id = `g-${crypto.randomUUID().slice(0, 12)}`;
+      const displayName = profile.name?.trim() || email.split("@")[0];
+      const initialRole = isAdminEmail ? "product" : "requester";
+      const initialTeam = isAdminEmail ? "Product" : "Not stated";
+      db.prepare(
+        `INSERT INTO users (
+          id, email, name, password_hash, role, team, google_sub, is_active, created_at, updated_at
+        ) VALUES (?, ?, ?, NULL, ?, ?, ?, 1, ?, ?)`
+      ).run(
+        id,
+        email,
+        displayName,
+        initialRole,
+        initialTeam,
+        profile.sub || null,
+        nowIso,
+        nowIso
+      );
+      userRow = db
+        .prepare("SELECT * FROM users WHERE id = ? LIMIT 1")
+        .get(id) as unknown as RawUserRow;
+    }
+
+    const { token } = createSession(userRow.id);
+    const response = NextResponse.redirect(`${baseUrl}/`);
+    response.cookies.set(OAUTH_STATE_COOKIE_NAME, "", {
+      httpOnly: true,
+      sameSite: "lax",
+      secure: process.env.NODE_ENV === "production",
+      path: "/",
+      maxAge: 0,
+    });
+    return attachSessionCookie(response, token);
+  } catch (err) {
+    console.error("Google OAuth callback failed:", err);
+    return redirectWithError(baseUrl, "google_failed");
+  }
+}

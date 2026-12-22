@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { getCurrentSession } from "@/lib/auth";
 import { generateNextId, getDb } from "@/lib/db";
 import { buildCounts, getAllRequestsData, getRequestById } from "@/lib/queries";
 import { getTodayIso, isRequestVisibleToPersona } from "@/lib/rules";
@@ -8,7 +9,7 @@ import {
   PRIORITIES,
   TEAMS,
   type FieldChange,
-  type PersonaRole,
+  type TeamName,
 } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -38,23 +39,20 @@ const createRequestSchema = z.object({
   complianceNote: z.string().trim().max(600).optional(),
 });
 
-export async function GET(request: Request) {
+export async function GET() {
   try {
-    const url = new URL(request.url);
-    const roleParam = url.searchParams.get("role")?.trim() as
-      | PersonaRole
-      | undefined;
-    const teamParam = url.searchParams.get("team")?.trim() || "";
-    const requesterIdParam = url.searchParams.get("requesterId")?.trim() || "";
+    const user = await getCurrentSession();
+    if (!user) {
+      return NextResponse.json(
+        { error: "Authentication required." },
+        { status: 401 }
+      );
+    }
 
     const data = getAllRequestsData();
-    if (roleParam && roleParam !== "product") {
+    if (user.role !== "product") {
       const scoped = data.requests.filter((r) =>
-        isRequestVisibleToPersona(r, {
-          id: requesterIdParam,
-          role: roleParam,
-          team: teamParam,
-        })
+        isRequestVisibleToPersona(r, user)
       );
       return NextResponse.json({
         requests: scoped,
@@ -74,6 +72,20 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
+    const user = await getCurrentSession();
+    if (!user) {
+      return NextResponse.json(
+        { error: "Authentication required." },
+        { status: 401 }
+      );
+    }
+    if (user.role === "stakeholder") {
+      return NextResponse.json(
+        { error: "Stakeholder accounts have read-only access." },
+        { status: 403 }
+      );
+    }
+
     const body = await request.json();
     const parsed = createRequestSchema.safeParse(body);
 
@@ -89,9 +101,18 @@ export async function POST(request: Request) {
     }
 
     const input = parsed.data;
+    const lockedTeam =
+      user.role !== "product" && TEAMS.includes(user.team as TeamName)
+        ? (user.team as TeamName)
+        : null;
+    const team: TeamName = lockedTeam ?? input.team;
+    const effectiveRequesterName =
+      user.role === "product" ? input.requesterName : user.name;
+    const effectiveRequesterId = user.id;
+    const effectiveRequesterRole = user.roleLabel;
     const db = getDb();
     const today = getTodayIso();
-    const id = generateNextId(db, input.team);
+    const id = generateNextId(db, team);
     const priority = input.priority ?? "Not yet assigned";
     const source = input.source?.trim() || "Team request form";
     const complianceStatus = input.flagCompliance ? "review" : "none";
@@ -136,9 +157,9 @@ export async function POST(request: Request) {
         id,
         input.title,
         input.problem,
-        input.team,
-        input.requesterName,
-        input.requesterId,
+        team,
+        effectiveRequesterName,
+        effectiveRequesterId,
         source,
         priority,
         nextReviewLabel,
@@ -156,8 +177,8 @@ export async function POST(request: Request) {
         ) VALUES (?, ?, ?, 'submitted', ?, ?, ?)`
       ).run(
         id,
-        input.requesterName,
-        input.requesterRole?.trim() || `${input.team} Requester`,
+        effectiveRequesterName,
+        effectiveRequesterRole,
         JSON.stringify(changes),
         "New request submitted via Request Tracker.",
         today

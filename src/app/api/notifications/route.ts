@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { getCurrentSession } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { getNotificationsForRecipient } from "@/lib/queries";
 
@@ -8,24 +9,23 @@ export const dynamic = "force-dynamic";
 const patchNotificationSchema = z.union([
   z.object({
     id: z.number().int().positive(),
-    recipientId: z.string().trim().min(1).optional(),
   }),
   z.object({
-    recipientId: z.string().trim().min(1),
     markAllRead: z.literal(true),
   }),
 ]);
 
-export async function GET(request: Request) {
+export async function GET() {
   try {
-    const { searchParams } = new URL(request.url);
-    const recipientId = searchParams.get("recipientId")?.trim();
-
-    if (!recipientId) {
-      return NextResponse.json({ notifications: [], unreadCount: 0 });
+    const user = await getCurrentSession();
+    if (!user) {
+      return NextResponse.json(
+        { error: "Authentication required." },
+        { status: 401 }
+      );
     }
 
-    const data = getNotificationsForRecipient(recipientId);
+    const data = getNotificationsForRecipient(user.id);
     return NextResponse.json(data);
   } catch (err) {
     console.error("GET /api/notifications failed:", err);
@@ -38,7 +38,15 @@ export async function GET(request: Request) {
 
 export async function PATCH(request: Request) {
   try {
-    const body = await request.json();
+    const user = await getCurrentSession();
+    if (!user) {
+      return NextResponse.json(
+        { error: "Authentication required." },
+        { status: 401 }
+      );
+    }
+
+    const body = await request.json().catch(() => ({}));
     const parsed = patchNotificationSchema.safeParse(body);
 
     if (!parsed.success) {
@@ -52,21 +60,15 @@ export async function PATCH(request: Request) {
     if ("markAllRead" in parsed.data) {
       db.prepare(
         "UPDATE notifications SET is_read = 1 WHERE recipient_id = ?"
-      ).run(parsed.data.recipientId);
-      const data = getNotificationsForRecipient(parsed.data.recipientId, db);
-      return NextResponse.json(data);
+      ).run(user.id);
+      return NextResponse.json(getNotificationsForRecipient(user.id, db));
     }
 
-    db.prepare("UPDATE notifications SET is_read = 1 WHERE id = ?").run(
-      parsed.data.id
-    );
+    db.prepare(
+      "UPDATE notifications SET is_read = 1 WHERE id = ? AND recipient_id = ?"
+    ).run(parsed.data.id, user.id);
 
-    if (parsed.data.recipientId) {
-      const data = getNotificationsForRecipient(parsed.data.recipientId, db);
-      return NextResponse.json(data);
-    }
-
-    return NextResponse.json({ ok: true });
+    return NextResponse.json(getNotificationsForRecipient(user.id, db));
   } catch (err) {
     console.error("PATCH /api/notifications failed:", err);
     return NextResponse.json(

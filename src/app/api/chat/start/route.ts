@@ -1,39 +1,29 @@
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
-import { z } from "zod";
 import { buildGreeting, getAiModeInfo } from "@/lib/ai";
+import { getCurrentSession } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
-const startSchema = z.object({
-  personaId: z.string().trim().min(1).max(80),
-  personaName: z.string().trim().min(1).max(80),
-  personaTeam: z.string().trim().max(80).optional(),
-  personaRole: z.string().trim().min(1).max(40),
-});
-
-export async function POST(request: Request) {
+export async function POST() {
   try {
-    const body = await request.json().catch(() => ({}));
-    const parsed = startSchema.safeParse(body);
-    if (!parsed.success) {
+    const user = await getCurrentSession();
+    if (!user) {
       return NextResponse.json(
         {
           ok: false,
           error: {
-            code: "INVALID_INPUT",
-            message:
-              parsed.error.issues[0]?.message ?? "Invalid session details.",
+            code: "UNAUTHENTICATED",
+            message: "Please sign in to start a conversation.",
             retryable: false,
           },
         },
-        { status: 400 }
+        { status: 401 }
       );
     }
 
-    const input = parsed.data;
-    if (input.personaRole === "stakeholder") {
+    if (user.role === "stakeholder") {
       return NextResponse.json(
         {
           ok: false,
@@ -51,7 +41,7 @@ export async function POST(request: Request) {
     const db = getDb();
     const conversationId = crypto.randomUUID();
     const messageId = crypto.randomUUID();
-    const greeting = buildGreeting(input.personaName, input.personaTeam);
+    const greeting = buildGreeting(user.name, user.team);
     const createdAt = new Date().toISOString();
 
     const storedPayload = JSON.stringify({
@@ -59,11 +49,11 @@ export async function POST(request: Request) {
       message: greeting,
       covered: [],
       summary: null,
-      step: 0,
       collected: {
-        requester_name: input.personaName,
-        department: input.personaTeam || "",
+        requester_name: user.name,
+        department: user.team || "",
       },
+      pendingGap: "",
     });
 
     db.prepare(
@@ -76,7 +66,7 @@ export async function POST(request: Request) {
       conversationId,
       storedPayload,
       greeting,
-      input.personaId,
+      user.id,
       createdAt
     );
 

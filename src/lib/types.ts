@@ -88,6 +88,9 @@ export type PriorityLevel = (typeof PRIORITIES)[number];
 
 export type PersonaRole = "requester" | "product" | "stakeholder";
 
+export const SIGNUP_TEAMS = ["Ops", "Logistics", "Finance", "BD"] as const;
+export type SignupTeamName = (typeof SIGNUP_TEAMS)[number];
+
 export interface Persona {
   id: string;
   name: string;
@@ -95,6 +98,12 @@ export interface Persona {
   roleLabel: string;
   team: string;
   description: string;
+  email?: string;
+}
+
+export interface AuthUser extends Persona {
+  email: string;
+  isActive: boolean;
 }
 
 export const DEMO_PERSONAS: readonly Persona[] = [

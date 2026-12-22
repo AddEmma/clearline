@@ -1,15 +1,28 @@
+import { redirect } from "next/navigation";
 import { RequestTrackerApp } from "@/components/RequestTrackerApp";
-import { getAllRequestsData } from "@/lib/queries";
+import { getCurrentSession } from "@/lib/auth";
+import { buildCounts, getAllRequestsData } from "@/lib/queries";
+import { isRequestVisibleToPersona } from "@/lib/rules";
 
 export const dynamic = "force-dynamic";
 
-export default function HomePage() {
-  const { requests, counts, today } = getAllRequestsData();
+export default async function HomePage() {
+  const user = await getCurrentSession();
+  if (!user) {
+    redirect("/login");
+  }
+
+  const { requests, today } = getAllRequestsData();
+  const visibleRequests =
+    user.role === "product"
+      ? requests
+      : requests.filter((r) => isRequestVisibleToPersona(r, user));
 
   return (
     <RequestTrackerApp
-      initialRequests={requests}
-      initialCounts={counts}
+      currentUser={user}
+      initialRequests={visibleRequests}
+      initialCounts={buildCounts(visibleRequests)}
       initialToday={today}
     />
   );
