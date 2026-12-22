@@ -6,11 +6,13 @@ import {
   ChevronLeft,
   ChevronRight,
   Edit3,
+  Info,
   Rocket,
   SearchX,
 } from "lucide-react";
 import {
   REQUESTER_STAGE_META,
+  STATUS_META,
   formatShortDate,
   getRequesterStage,
 } from "@/lib/rules";
@@ -24,6 +26,7 @@ import {
   AvatarInitials,
   ComplianceBadge,
   DevStageBadge,
+  StatusDescriptionPopup,
   StatusPill,
   TeamTag,
   TimingBadge,
@@ -90,12 +93,11 @@ const PRODUCT_COLUMNS: Array<{
   },
 ];
 
-// Exact 7-column chronological order for Business Teams
+// Exact 6-column chronological order for Business Teams
 const BUSINESS_COLUMN_STAGES: RequesterStage[] = [
   "Submitted",
   "Queued",
-  "Under Review",
-  "Planned",
+  "Review & Planned",
   "In Development",
   "Testing",
   "Live",
@@ -335,11 +337,7 @@ export function RequestBoardView({
           isDragging ? "cursor-grabbing select-none" : ""
         }`}
       >
-        <div
-          className={`grid gap-3.5 ${
-            isProduct ? "min-w-[1440px] grid-cols-6" : "min-w-[1680px] grid-cols-7"
-          }`}
-        >
+        <div className="grid min-w-[1440px] grid-cols-6 gap-3.5">
         {(isProduct ? PRODUCT_COLUMNS : BUSINESS_COLUMNS).map((col) => {
           const items = isProduct
             ? requests.filter((r) =>
@@ -365,21 +363,43 @@ export function RequestBoardView({
               {/* Sticky Column Header */}
               <div className="flex shrink-0 items-start justify-between gap-2 border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3 py-2.5">
                 <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span
-                      className="h-2 w-2 shrink-0 rounded-full"
-                      style={{ backgroundColor: col.dotColor }}
-                      aria-hidden="true"
-                    />
-                    <h3
-                      className="truncate font-display text-xs font-semibold"
-                      style={{ color: "var(--text-primary)" }}
-                    >
-                      {col.label}
-                    </h3>
-                  </div>
+                  <StatusDescriptionPopup
+                    title={col.label}
+                    description={
+                      isProduct
+                        ? col.id === "closed"
+                          ? "Completed, declined, or withdrawn requests retained for searchable history."
+                          : STATUS_META[
+                              (col as (typeof PRODUCT_COLUMNS)[number])
+                                .statuses[0]
+                            ].definition
+                        : REQUESTER_STAGE_META[
+                            (col as (typeof BUSINESS_COLUMNS)[number]).stage
+                          ].description
+                    }
+                    accentColor={col.dotColor}
+                    category={isProduct ? "Status" : "Stage"}
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        className="h-2 w-2 shrink-0 rounded-full"
+                        style={{ backgroundColor: col.dotColor }}
+                        aria-hidden="true"
+                      />
+                      <h3
+                        className="truncate font-display text-xs font-semibold"
+                        style={{ color: "var(--text-primary)" }}
+                      >
+                        {col.label}
+                      </h3>
+                      <Info
+                        className="h-3 w-3 shrink-0 text-[var(--text-muted)] opacity-70"
+                        aria-hidden="true"
+                      />
+                    </div>
+                  </StatusDescriptionPopup>
                   <p
-                    className="mt-0.5 truncate pl-4 text-[10px]"
+                    className="mt-0.5 truncate pl-3.5 text-[10px]"
                     style={{ color: "var(--text-muted)" }}
                   >
                     {col.subtitle}

@@ -39,6 +39,7 @@ export function SubmitRequestModal({
     ? (activePersona.team as TeamName)
     : "Ops";
 
+  const isProduct = activePersona.role === "product";
   const [title, setTitle] = useState("");
   const [problem, setProblem] = useState("");
   const [team, setTeam] = useState<TeamName>(defaultTeam);
@@ -46,6 +47,8 @@ export function SubmitRequestModal({
   const [priority, setPriority] = useState<PriorityLevel>("Not yet assigned");
   const [flagCompliance, setFlagCompliance] = useState(false);
   const [complianceNote, setComplianceNote] = useState("");
+  const [complianceScreened, setComplianceScreened] = useState(false);
+  const [complianceTouched, setComplianceTouched] = useState(false);
   const [titleTouched, setTitleTouched] = useState(false);
   const [problemTouched, setProblemTouched] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -64,6 +67,8 @@ export function SubmitRequestModal({
       setPriority("Not yet assigned");
       setFlagCompliance(false);
       setComplianceNote("");
+      setComplianceScreened(false);
+      setComplianceTouched(false);
       setTitleTouched(false);
       setProblemTouched(false);
       setError(null);
@@ -87,12 +92,14 @@ export function SubmitRequestModal({
   const problemTrimmed = displayProblem.trim();
   const titleValid = titleTrimmed.length >= 4;
   const problemValid = problemTrimmed.length >= 10;
+  const pmComplianceValid = !isProduct || flagCompliance || complianceScreened;
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (demoDraft) return;
     setTitleTouched(true);
     setProblemTouched(true);
+    setComplianceTouched(true);
     setError(null);
 
     if (!titleValid) {
@@ -102,6 +109,12 @@ export function SubmitRequestModal({
     if (!problemValid) {
       setError(
         "Please describe the problem or need in at least 10 characters."
+      );
+      return;
+    }
+    if (!pmComplianceValid) {
+      setError(
+        "Please complete the compliance screening check before submitting."
       );
       return;
     }
@@ -121,6 +134,9 @@ export function SubmitRequestModal({
           priority,
           flagCompliance,
           complianceNote: flagCompliance ? complianceNote.trim() : undefined,
+          complianceScreened: isProduct
+            ? flagCompliance || complianceScreened
+            : undefined,
         }),
       });
       const data = await res.json();
@@ -491,21 +507,35 @@ export function SubmitRequestModal({
           <fieldset
             className="rounded-xl border p-3.5"
             style={{
-              backgroundColor: "var(--bg-subtle)",
-              borderColor: "var(--border-hairline)",
+              backgroundColor:
+                isProduct && complianceTouched && !pmComplianceValid
+                  ? "var(--rose-bg)"
+                  : "var(--bg-subtle)",
+              borderColor:
+                isProduct && complianceTouched && !pmComplianceValid
+                  ? "var(--rose-border)"
+                  : "var(--border-hairline)",
             }}
           >
             <legend
               className="px-1 text-[11px] font-semibold uppercase tracking-[0.07em]"
               style={{ color: "var(--text-muted)" }}
             >
-              Compliance & policy check (optional)
+              {isProduct
+                ? "Compliance screening (required for PM)"
+                : "Compliance & policy check (optional)"}
             </legend>
             <label className="flex cursor-pointer items-start gap-2.5 text-xs leading-[18px]">
               <input
                 type="checkbox"
                 checked={flagCompliance}
-                onChange={(e) => setFlagCompliance(e.target.checked)}
+                onChange={(e) => {
+                  setFlagCompliance(e.target.checked);
+                  if (e.target.checked) {
+                    setComplianceScreened(true);
+                    if (error) setError(null);
+                  }
+                }}
                 className="mt-0.5 h-4 w-4 rounded accent-[#4f46e5]"
               />
               <span className="block">
@@ -525,6 +555,43 @@ export function SubmitRequestModal({
                 </span>
               </span>
             </label>
+            {isProduct && !flagCompliance && (
+              <label className="mt-3 flex cursor-pointer items-start gap-2.5 border-t border-[var(--border-hairline)] pt-3 text-xs leading-[18px]">
+                <input
+                  type="checkbox"
+                  checked={complianceScreened}
+                  onChange={(e) => {
+                    setComplianceScreened(e.target.checked);
+                    setComplianceTouched(true);
+                    if (error) setError(null);
+                  }}
+                  className="mt-0.5 h-4 w-4 rounded accent-[#4f46e5]"
+                />
+                <span className="block">
+                  <span
+                    className="block font-medium"
+                    style={{
+                      color:
+                        complianceTouched && !pmComplianceValid
+                          ? "var(--rose-text)"
+                          : "var(--text-primary)",
+                    }}
+                  >
+                    I have screened this request and confirmed it has no
+                    compliance or policy impact
+                  </span>
+                </span>
+              </label>
+            )}
+            {isProduct && complianceTouched && !pmComplianceValid && (
+              <p
+                className="mt-1.5 pl-6 text-[11px] font-medium"
+                style={{ color: "var(--rose-text)" }}
+              >
+                Please confirm compliance screening or flag it for review before
+                submitting.
+              </p>
+            )}
             {flagCompliance && (
               <textarea
                 rows={2}

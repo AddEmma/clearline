@@ -2,7 +2,6 @@
 
 import { useEffect, useRef, useState } from "react";
 import {
-  AlertTriangle,
   BarChart3,
   BookOpen,
   ChevronsUpDown,
@@ -13,10 +12,8 @@ import {
   LogOut,
   Plus,
   RotateCcw,
-  ShieldAlert,
   Sparkles,
   UploadCloud,
-  User,
   Users,
   X,
 } from "lucide-react";
@@ -33,8 +30,6 @@ import { AvatarInitials } from "./StatusBadges";
 export type NavSection =
   | "all"
   | "mine"
-  | "attention"
-  | "compliance"
   | "insights"
   | "assistant"
   | "guide";
@@ -45,7 +40,6 @@ interface SidebarProps {
   selectedTeam: "All" | TeamName;
   onSelectTeam: (team: "All" | TeamName) => void;
   counts: RequestCounts;
-  myRequestsCount: number;
   teamCounts: Record<TeamName, number>;
   activePersona: AuthUser;
   onSignOut: () => void;
@@ -75,7 +69,6 @@ function SidebarContent({
   selectedTeam,
   onSelectTeam,
   counts,
-  myRequestsCount,
   teamCounts,
   activePersona,
   onSignOut,
@@ -105,7 +98,7 @@ function SidebarContent({
     return () => document.removeEventListener("mousedown", handleOutside);
   }, []);
 
-  const canSubmit = activePersona.role !== "stakeholder";
+  const canSubmit = activePersona.role === "requester";
   const canSeeAllTeams = canViewAllTeams(activePersona.role);
 
   const navItems: Array<{
@@ -113,65 +106,11 @@ function SidebarContent({
     label: string;
     icon: React.ReactNode;
     badge?: number | string;
-    badgeTone?: "neutral" | "amber" | "rose" | "accent";
+    badgeTone?: "neutral" | "accent";
   }> = [
     {
-      id: "all",
-      label: canSeeAllTeams
-        ? "All Requests"
-        : `${activePersona.team} Requests`,
-      icon: (
-        <Inbox className="h-4 w-4 shrink-0" strokeWidth={1.85} aria-hidden="true" />
-      ),
-      badge: counts.all,
-      badgeTone: "neutral",
-    },
-    ...(activePersona.role === "requester"
-      ? [
-          {
-            id: "mine" as NavSection,
-            label: "My Requests",
-            icon: (
-              <User
-                className="h-4 w-4 shrink-0"
-                strokeWidth={1.85}
-                aria-hidden="true"
-              />
-            ),
-            badge: myRequestsCount,
-            badgeTone: "neutral" as const,
-          },
-        ]
-      : []),
-    {
-      id: "attention",
-      label: "Needs Attention",
-      icon: (
-        <AlertTriangle
-          className="h-4 w-4 shrink-0"
-          strokeWidth={1.85}
-          aria-hidden="true"
-        />
-      ),
-      badge: counts.needsUpdate,
-      badgeTone: "amber",
-    },
-    {
-      id: "compliance",
-      label: "Compliance",
-      icon: (
-        <ShieldAlert
-          className="h-4 w-4 shrink-0"
-          strokeWidth={1.85}
-          aria-hidden="true"
-        />
-      ),
-      badge: counts.compliance,
-      badgeTone: "rose",
-    },
-    {
       id: "insights",
-      label: "Insights",
+      label: "Dashboard",
       icon: (
         <BarChart3
           className="h-4 w-4 shrink-0"
@@ -180,6 +119,37 @@ function SidebarContent({
         />
       ),
     },
+    ...(activePersona.role !== "requester"
+      ? [
+          {
+            id: "all" as NavSection,
+            label: canSeeAllTeams ? "All Requests" : "Requests",
+            icon: (
+              <Inbox
+                className="h-4 w-4 shrink-0"
+                strokeWidth={1.85}
+                aria-hidden="true"
+              />
+            ),
+            badge: counts.all,
+            badgeTone: "neutral" as const,
+          },
+        ]
+      : [
+          {
+            id: "mine" as NavSection,
+            label: "Requests",
+            icon: (
+              <Inbox
+                className="h-4 w-4 shrink-0"
+                strokeWidth={1.85}
+                aria-hidden="true"
+              />
+            ),
+            badge: counts.all,
+            badgeTone: "neutral" as const,
+          },
+        ]),
     {
       id: "assistant",
       label: "AI Assistant",
@@ -255,36 +225,38 @@ function SidebarContent({
       </div>
 
       {/* Primary Action */}
-      <div className={`pb-2 pt-4 ${collapsed ? "px-2" : "px-3"}`}>
-        {canSubmit ? (
-          <button
-            type="button"
-            data-tour="new-request-btn"
-            onClick={() => {
-              onOpenSubmit();
-              onCloseMobile();
-            }}
-            title={collapsed ? "New Request" : undefined}
-            aria-label="New Request"
-            className={`flex h-9 items-center justify-center rounded-lg bg-[var(--accent)] text-xs font-semibold text-[var(--accent-fg)] shadow-sm transition-all hover:bg-[var(--accent-hover)] active:scale-[0.98] ${
-              collapsed ? "mx-auto w-9 px-0" : "w-full gap-1.5"
-            }`}
-          >
-            <Plus className="h-4 w-4 shrink-0" strokeWidth={2.2} aria-hidden="true" />
-            {!collapsed && <span className="whitespace-nowrap">New Request</span>}
-          </button>
-        ) : (
-          <div
-            title={collapsed ? "Read-only view" : undefined}
-            className={`flex h-9 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-secondary)] ${
-              collapsed ? "mx-auto w-9 px-0" : "w-full gap-1.5"
-            }`}
-          >
-            <Lock className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} aria-hidden="true" />
-            {!collapsed && <span className="whitespace-nowrap">Read-only view</span>}
-          </div>
-        )}
-      </div>
+      {activePersona.role !== "product" && (
+        <div className={`pb-2 pt-4 ${collapsed ? "px-2" : "px-3"}`}>
+          {canSubmit ? (
+            <button
+              type="button"
+              data-tour="new-request-btn"
+              onClick={() => {
+                onOpenSubmit();
+                onCloseMobile();
+              }}
+              title={collapsed ? "New Request" : undefined}
+              aria-label="New Request"
+              className={`flex h-9 items-center justify-center rounded-lg bg-[var(--accent)] text-xs font-semibold text-[var(--accent-fg)] shadow-sm transition-all hover:bg-[var(--accent-hover)] active:scale-[0.98] ${
+                collapsed ? "mx-auto w-9 px-0" : "w-full gap-1.5"
+              }`}
+            >
+              <Plus className="h-4 w-4 shrink-0" strokeWidth={2.2} aria-hidden="true" />
+              {!collapsed && <span className="whitespace-nowrap">New Request</span>}
+            </button>
+          ) : (
+            <div
+              title={collapsed ? "Read-only view" : undefined}
+              className={`flex h-9 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-secondary)] ${
+                collapsed ? "mx-auto w-9 px-0" : "w-full gap-1.5"
+              }`}
+            >
+              <Lock className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} aria-hidden="true" />
+              {!collapsed && <span className="whitespace-nowrap">Read-only view</span>}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Navigation Sections */}
       <nav
@@ -304,22 +276,11 @@ function SidebarContent({
             const tooltip =
               item.badge !== undefined ? `${item.label} (${item.badge})` : item.label;
             const badgeClass =
-              item.badgeTone === "amber" && Number(item.badge ?? 0) > 0
-                ? "border-[var(--amber-border)] bg-[var(--amber-bg)] text-[var(--amber-text)]"
-                : item.badgeTone === "rose" && Number(item.badge ?? 0) > 0
-                  ? "border-[var(--rose-border)] bg-[var(--rose-bg)] text-[var(--rose-text)]"
-                  : item.badgeTone === "accent"
-                    ? "border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-text)]"
-                    : active
-                      ? "border-[var(--accent-border)] bg-[var(--bg-surface)] text-[var(--accent-text)]"
-                      : "border-transparent bg-[var(--bg-subtle)] text-[var(--text-muted)]";
-
-            const dotClass =
-              item.badgeTone === "amber" && Number(item.badge ?? 0) > 0
-                ? "bg-[var(--amber-text)]"
-                : item.badgeTone === "rose" && Number(item.badge ?? 0) > 0
-                  ? "bg-[var(--rose-text)]"
-                  : null;
+              item.badgeTone === "accent"
+                ? "border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-text)]"
+                : active
+                  ? "border-[var(--accent-border)] bg-[var(--bg-surface)] text-[var(--accent-text)]"
+                  : "border-transparent bg-[var(--bg-subtle)] text-[var(--text-muted)]";
 
             return (
               <li key={item.id}>
@@ -361,21 +322,14 @@ function SidebarContent({
                       {item.badge}
                     </span>
                   )}
-
-                  {collapsed && dotClass && (
-                    <span
-                      className={`absolute right-1.5 top-1.5 h-2 w-2 rounded-full ring-2 ring-[var(--bg-sidebar)] ${dotClass}`}
-                      aria-hidden="true"
-                    />
-                  )}
                 </button>
               </li>
             );
           })}
         </ul>
 
-        {/* Teams Section */}
-        {canSeeAllTeams ? (
+        {/* Teams Section (Product Team only) */}
+        {canSeeAllTeams && (
           <>
             {collapsed ? (
               <div className="my-3 border-t border-[var(--border-hairline)]" />
@@ -486,60 +440,6 @@ function SidebarContent({
               })}
             </ul>
           </>
-        ) : (
-          <div className="mt-5 border-t border-[var(--border-hairline)] pt-4">
-            {!collapsed && (
-              <div className="mb-1.5 px-2.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--text-muted)]">
-                Your team
-              </div>
-            )}
-            <div
-              title={
-                collapsed
-                  ? `${activePersona.team} only (${counts.all}) — Only requests for your team are visible`
-                  : "Only requests for your team are visible"
-              }
-              className={`flex h-8 items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-primary)] ${
-                collapsed
-                  ? "mx-auto w-9 justify-center px-0"
-                  : "w-full justify-between px-2.5"
-              }`}
-            >
-              {collapsed ? (
-                <span
-                  className="h-2.5 w-2.5 rounded-full"
-                  style={{
-                    backgroundColor:
-                      TEAM_DOT_COLORS[activePersona.team as TeamName] ??
-                      "#64748b",
-                  }}
-                  aria-hidden="true"
-                />
-              ) : (
-                <>
-                  <span className="flex min-w-0 items-center gap-2">
-                    <span
-                      className="h-2 w-2 shrink-0 rounded-full"
-                      style={{
-                        backgroundColor:
-                          TEAM_DOT_COLORS[activePersona.team as TeamName] ??
-                          "#64748b",
-                      }}
-                      aria-hidden="true"
-                    />
-                    <span className="truncate">{activePersona.team}</span>
-                    <Lock
-                      className="h-3 w-3 shrink-0 text-[var(--text-muted)]"
-                      aria-hidden="true"
-                    />
-                  </span>
-                  <span className="text-[11px] tabular-nums text-[var(--text-muted)]">
-                    {counts.all}
-                  </span>
-                </>
-              )}
-            </div>
-          </div>
         )}
 
         {/* Product Team Google Sheets Sync Controls */}

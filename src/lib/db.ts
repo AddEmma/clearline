@@ -13,7 +13,7 @@ const globalForDb = globalThis as unknown as {
   __requestTrackerDemoSchemaVersion?: number;
 };
 
-const SCHEMA_VERSION = 9;
+const SCHEMA_VERSION = 10;
 
 const DEMO_SEED_ID_MAP: Record<string, string> = {
   "ops-rashida": "demo-rashida-ops",
@@ -81,6 +81,8 @@ function initSchema(
       next_review_date TEXT,
       compliance_status TEXT NOT NULL DEFAULT 'none',
       compliance_note TEXT,
+      compliance_screened_by TEXT,
+      compliance_screened_at TEXT,
       latest_update_summary TEXT NOT NULL,
       latest_update_at TEXT NOT NULL,
       submitted_at TEXT NOT NULL,
@@ -156,6 +158,8 @@ function initSchema(
     ["released_at", "TEXT"],
     ["release_note", "TEXT"],
     ["displaced_by_id", "TEXT"],
+    ["compliance_screened_by", "TEXT"],
+    ["compliance_screened_at", "TEXT"],
   ];
 
   for (const [colName, colType] of newCols) {
@@ -175,6 +179,11 @@ function initSchema(
     UPDATE requests
       SET dev_stage = 'user_engagement'
       WHERE status = 'Under review' AND (dev_stage IS NULL OR dev_stage = 'none');
+    UPDATE requests
+      SET compliance_screened_by = COALESCE(compliance_screened_by, 'Product Team'),
+          compliance_screened_at = COALESCE(compliance_screened_at, updated_at)
+      WHERE compliance_status IN ('review', 'cleared', 'blocked')
+        AND compliance_screened_at IS NULL;
   `);
 
   if (isDemo) {

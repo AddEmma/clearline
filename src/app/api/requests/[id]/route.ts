@@ -49,6 +49,7 @@ const updateRequestSchema = z.object({
     .optional(),
   complianceStatus: z.enum(COMPLIANCE_STATUSES),
   complianceNote: z.string().trim().max(600).nullable().optional(),
+  complianceScreened: z.boolean().optional(),
   devStage: z.enum(DEV_STAGES).optional(),
   releasedAt: z
     .string()
@@ -104,6 +105,7 @@ function buildChanges(
     nextReviewLabel: string | null;
     complianceStatus: ComplianceStatus;
     complianceNote: string | null;
+    complianceScreenedAt: string | null;
     devStage: DevStage;
     releasedAt: string | null;
     releaseNote: string | null;
@@ -168,6 +170,16 @@ function buildChanges(
       field: "Compliance note",
       from: existing.complianceNote ? "Previous note" : "None",
       to: next.complianceNote ? "Updated note" : "Cleared",
+    });
+  } else if (
+    !existing.complianceScreenedAt &&
+    next.complianceScreenedAt &&
+    next.complianceStatus === "none"
+  ) {
+    changes.push({
+      field: "Compliance screening",
+      from: "Not screened",
+      to: "Checked (no impact)",
     });
   }
 
@@ -406,6 +418,37 @@ export async function PATCH(
       }
     }
 
+    // PM compliance screening enforcement
+    const isClosingWithoutRelease =
+      nextStatus === "Declined" || nextStatus === "Withdrawn";
+    const alreadyScreened = Boolean(existing.complianceScreenedAt);
+    const screeningConfirmed =
+      Boolean(input.complianceScreened) || alreadyScreened;
+
+    if (!isClosingWithoutRelease && !screeningConfirmed) {
+      return NextResponse.json(
+        {
+          error:
+            "Please complete the Compliance Screening check before saving this update.",
+        },
+        { status: 400 }
+      );
+    }
+
+    if (
+      (nextStatus === "Done" || nextDevStage === "live") &&
+      (input.complianceStatus === "review" ||
+        input.complianceStatus === "blocked")
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            'Requests with a pending or blocked compliance check cannot be marked "Done" / Live until compliance is cleared.',
+        },
+        { status: 400 }
+      );
+    }
+
     // Enforce honest-timing constraints (PRD §5.2 & §5.3)
     let timingType: TimingType = input.timingType;
     let timingLabel: string | null = input.timingLabel ?? null;
@@ -470,6 +513,16 @@ export async function PATCH(
         ? null
         : input.complianceNote?.trim() || null;
 
+    const shouldRecordScreening =
+      Boolean(input.complianceScreened) ||
+      input.complianceStatus !== existing.complianceStatus;
+    const nextComplianceScreenedBy = shouldRecordScreening
+      ? input.actorName
+      : existing.complianceScreenedBy;
+    const nextComplianceScreenedAt = shouldRecordScreening
+      ? today
+      : existing.complianceScreenedAt;
+
     let nextDisplacedById: string | null;
     if (
       nextStatus === "Done" ||
@@ -511,6 +564,7 @@ export async function PATCH(
       nextReviewLabel,
       complianceStatus: input.complianceStatus,
       complianceNote,
+      complianceScreenedAt: nextComplianceScreenedAt,
       devStage: nextDevStage,
       releasedAt: nextReleasedAt,
       releaseNote: nextReleaseNote,
@@ -538,6 +592,8 @@ export async function PATCH(
           next_review_date = ?,
           compliance_status = ?,
           compliance_note = ?,
+          compliance_screened_by = ?,
+          compliance_screened_at = ?,
           dev_stage = ?,
           released_at = ?,
           release_note = ?,
@@ -557,6 +613,8 @@ export async function PATCH(
         nextReviewDate,
         input.complianceStatus,
         complianceNote,
+        nextComplianceScreenedBy,
+        nextComplianceScreenedAt,
         nextDevStage,
         nextReleasedAt,
         nextReleaseNote,

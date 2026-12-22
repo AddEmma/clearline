@@ -1,5 +1,7 @@
 "use client";
 
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   AlertTriangle,
   CalendarClock,
@@ -20,7 +22,12 @@ import {
   XCircle,
 } from "lucide-react";
 import {
+  COMPLIANCE_STATUS_META,
+  DEV_STAGE_DESCRIPTIONS,
   DEV_STAGE_LABELS,
+  REQUESTER_STAGE_META,
+  STATUS_META,
+  UPDATE_NEEDED_DESCRIPTION,
   formatShortDate,
   getRequesterStage,
 } from "@/lib/rules";
@@ -32,6 +39,198 @@ import type {
   TeamName,
   TimingType,
 } from "@/lib/types";
+
+export function StatusDescriptionPopup({
+  title,
+  description,
+  accentColor,
+  category = "Status",
+  disabled = false,
+  children,
+}: {
+  title: string;
+  description: string;
+  accentColor?: string;
+  category?: string;
+  disabled?: boolean;
+  children: React.ReactNode;
+}) {
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const [pinned, setPinned] = useState(false);
+  const [mounted, setMounted] = useState(false);
+  const [coords, setCoords] = useState<{
+    left: number;
+    top: number;
+    placement: "top" | "bottom";
+  } | null>(null);
+  const triggerRef = useRef<HTMLSpanElement | null>(null);
+  const popoverRef = useRef<HTMLDivElement | null>(null);
+  const closeTimerRef = useRef<number | null>(null);
+  const tooltipId = useId();
+
+  const isOpen = !disabled && (hovered || focused || pinned);
+
+  useEffect(() => {
+    setMounted(true);
+    return () => {
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+      }
+    };
+  }, []);
+
+  const updatePosition = useCallback(() => {
+    const el = triggerRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const popoverWidth = 256;
+    const placement: "top" | "bottom" = rect.top < 120 ? "bottom" : "top";
+    const rawLeft = rect.left + rect.width / 2 - popoverWidth / 2;
+    const left = Math.max(
+      12,
+      Math.min(rawLeft, window.innerWidth - popoverWidth - 12)
+    );
+    const top = placement === "top" ? rect.top - 8 : rect.bottom + 8;
+    setCoords({ left, top, placement });
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    updatePosition();
+
+    function handleCloseOnScroll() {
+      setHovered(false);
+      setFocused(false);
+      setPinned(false);
+    }
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        setHovered(false);
+        setFocused(false);
+        setPinned(false);
+      }
+    }
+    function handleOutsideMouseDown(e: MouseEvent) {
+      const target = e.target as Node;
+      if (
+        triggerRef.current?.contains(target) ||
+        popoverRef.current?.contains(target)
+      ) {
+        return;
+      }
+      setPinned(false);
+      setHovered(false);
+      setFocused(false);
+    }
+
+    window.addEventListener("scroll", handleCloseOnScroll, true);
+    window.addEventListener("resize", updatePosition);
+    window.addEventListener("keydown", handleKeyDown);
+    document.addEventListener("mousedown", handleOutsideMouseDown);
+    return () => {
+      window.removeEventListener("scroll", handleCloseOnScroll, true);
+      window.removeEventListener("resize", updatePosition);
+      window.removeEventListener("keydown", handleKeyDown);
+      document.removeEventListener("mousedown", handleOutsideMouseDown);
+    };
+  }, [isOpen, updatePosition]);
+
+  if (disabled) {
+    return <>{children}</>;
+  }
+
+  const handleMouseEnter = () => {
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    setHovered(true);
+  };
+
+  const handleMouseLeave = () => {
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+    }
+    closeTimerRef.current = window.setTimeout(() => {
+      setHovered(false);
+      closeTimerRef.current = null;
+    }, 90);
+  };
+
+  return (
+    <>
+      <span
+        ref={triggerRef}
+        role="button"
+        tabIndex={0}
+        aria-describedby={isOpen ? tooltipId : undefined}
+        onMouseEnter={handleMouseEnter}
+        onMouseLeave={handleMouseLeave}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
+        onClick={(e) => {
+          e.stopPropagation();
+          setPinned((prev) => !prev);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.stopPropagation();
+            e.preventDefault();
+            setPinned((prev) => !prev);
+          }
+        }}
+        className="inline-flex w-fit max-w-full cursor-help items-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
+      >
+        {children}
+      </span>
+
+      {mounted &&
+        isOpen &&
+        coords &&
+        createPortal(
+          <div
+            ref={popoverRef}
+            id={tooltipId}
+            role="tooltip"
+            onClick={(e) => e.stopPropagation()}
+            onMouseEnter={handleMouseEnter}
+            onMouseLeave={handleMouseLeave}
+            className="animate-scale-in pointer-events-auto fixed z-[80] w-64 max-w-[calc(100vw-24px)] rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] p-3 text-left"
+            style={{
+              left: coords.left,
+              top: coords.top,
+              transform:
+                coords.placement === "top" ? "translateY(-100%)" : undefined,
+              boxShadow: "var(--shadow-popover)",
+            }}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex min-w-0 items-center gap-1.5">
+                {accentColor && (
+                  <span
+                    className="h-2 w-2 shrink-0 rounded-full"
+                    style={{ backgroundColor: accentColor }}
+                    aria-hidden="true"
+                  />
+                )}
+                <span className="truncate text-xs font-semibold text-[var(--text-primary)]">
+                  {title}
+                </span>
+              </span>
+              <span className="shrink-0 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-[0.06em] text-[var(--text-muted)]">
+                {category}
+              </span>
+            </div>
+            <p className="mt-1.5 text-xs leading-[17px] text-[var(--text-secondary)]">
+              {description}
+            </p>
+          </div>,
+          document.body
+        )}
+    </>
+  );
+}
 
 const STATUS_STYLE_MAP: Record<
   RequestStatus,
@@ -119,31 +318,41 @@ export function StatusIcon({
 export function StatusPill({
   status,
   size = "sm",
+  disablePopup = false,
 }: {
   status: RequestStatus;
   size?: "xs" | "sm";
+  disablePopup?: boolean;
 }) {
   const style = STATUS_STYLE_MAP[status];
   return (
-    <span
-      className={`inline-flex w-fit items-center gap-1.5 whitespace-nowrap rounded-full border font-medium ${
-        size === "xs"
-          ? "px-2 py-0.5 text-[11px] leading-[16px]"
-          : "px-2.5 py-0.5 text-xs leading-[18px]"
-      }`}
-      style={{
-        backgroundColor: style.bg,
-        borderColor: style.border,
-        color: style.text,
-      }}
+    <StatusDescriptionPopup
+      title={status}
+      description={STATUS_META[status].definition}
+      accentColor={style.text}
+      category="Status"
+      disabled={disablePopup}
     >
-      <StatusIcon
-        status={status}
-        color={style.text}
-        className={size === "xs" ? "h-3 w-3 shrink-0" : "h-3.5 w-3.5 shrink-0"}
-      />
-      <span>{status}</span>
-    </span>
+      <span
+        className={`inline-flex w-fit items-center gap-1.5 whitespace-nowrap rounded-full border font-medium ${
+          size === "xs"
+            ? "px-2 py-0.5 text-[11px] leading-[16px]"
+            : "px-2.5 py-0.5 text-xs leading-[18px]"
+        }`}
+        style={{
+          backgroundColor: style.bg,
+          borderColor: style.border,
+          color: style.text,
+        }}
+      >
+        <StatusIcon
+          status={status}
+          color={style.text}
+          className={size === "xs" ? "h-3 w-3 shrink-0" : "h-3.5 w-3.5 shrink-0"}
+        />
+        <span>{status}</span>
+      </span>
+    </StatusDescriptionPopup>
   );
 }
 
@@ -161,12 +370,7 @@ const REQUESTER_STAGE_STYLES: Record<
     border: "var(--status-submitted-border)",
     text: "var(--status-submitted-text)",
   },
-  "Under Review": {
-    bg: "var(--status-review-bg)",
-    border: "var(--status-review-border)",
-    text: "var(--status-review-text)",
-  },
-  Planned: {
+  "Review & Planned": {
     bg: "var(--status-planned-bg)",
     border: "var(--status-planned-border)",
     text: "var(--status-planned-text)",
@@ -208,9 +412,7 @@ export function RequesterStageIcon({
       return <Layers {...props} />;
     case "Submitted":
       return <Inbox {...props} />;
-    case "Under Review":
-      return <MessageSquare {...props} />;
-    case "Planned":
+    case "Review & Planned":
       return <CalendarRange {...props} />;
     case "In Development":
       return <Wrench {...props} />;
@@ -226,15 +428,19 @@ export function RequesterStagePill({
   devStage,
   releasedAt,
   size = "sm",
+  disablePopup = false,
 }: {
   status: RequestStatus;
   devStage?: DevStage | null;
   releasedAt?: string | null;
   size?: "xs" | "sm";
+  disablePopup?: boolean;
 }) {
   const stage = getRequesterStage({ status, devStage });
   if (stage === "Declined" || stage === "Withdrawn") {
-    return <StatusPill status={stage} size={size} />;
+    return (
+      <StatusPill status={stage} size={size} disablePopup={disablePopup} />
+    );
   }
   const style = REQUESTER_STAGE_STYLES[stage];
   const label =
@@ -243,25 +449,33 @@ export function RequesterStagePill({
       : stage;
 
   return (
-    <span
-      className={`inline-flex w-fit items-center gap-1.5 whitespace-nowrap rounded-full border font-medium ${
-        size === "xs"
-          ? "px-2 py-0.5 text-[11px] leading-[16px]"
-          : "px-2.5 py-0.5 text-xs leading-[18px]"
-      }`}
-      style={{
-        backgroundColor: style.bg,
-        borderColor: style.border,
-        color: style.text,
-      }}
+    <StatusDescriptionPopup
+      title={stage}
+      description={REQUESTER_STAGE_META[stage].description}
+      accentColor={style.text}
+      category="Stage"
+      disabled={disablePopup}
     >
-      <RequesterStageIcon
-        stage={stage}
-        color={style.text}
-        className={size === "xs" ? "h-3 w-3 shrink-0" : "h-3.5 w-3.5 shrink-0"}
-      />
-      <span>{label}</span>
-    </span>
+      <span
+        className={`inline-flex w-fit items-center gap-1.5 whitespace-nowrap rounded-full border font-medium ${
+          size === "xs"
+            ? "px-2 py-0.5 text-[11px] leading-[16px]"
+            : "px-2.5 py-0.5 text-xs leading-[18px]"
+        }`}
+        style={{
+          backgroundColor: style.bg,
+          borderColor: style.border,
+          color: style.text,
+        }}
+      >
+        <RequesterStageIcon
+          stage={stage}
+          color={style.text}
+          className={size === "xs" ? "h-3 w-3 shrink-0" : "h-3.5 w-3.5 shrink-0"}
+        />
+        <span>{label}</span>
+      </span>
+    </StatusDescriptionPopup>
   );
 }
 
@@ -307,45 +521,59 @@ export function DevStageBadge({
     : `Stage: ${DEV_STAGE_LABELS[devStage]}`;
 
   return (
-    <span
-      className="inline-flex w-fit items-center gap-1 whitespace-nowrap rounded-md border px-1.5 py-0.5 text-[10px] font-medium leading-[14px]"
-      style={{
-        backgroundColor: style.bg,
-        borderColor: style.border,
-        color: style.text,
-      }}
+    <StatusDescriptionPopup
+      title={DEV_STAGE_LABELS[devStage]}
+      description={DEV_STAGE_DESCRIPTIONS[devStage]}
+      accentColor={style.text}
+      category="Dev stage"
     >
-      {isLive ? (
-        <Rocket className="h-2.5 w-2.5 shrink-0" strokeWidth={2} aria-hidden="true" />
-      ) : devStage === "testing" ? (
-        <FlaskConical className="h-2.5 w-2.5 shrink-0" strokeWidth={2} aria-hidden="true" />
-      ) : devStage === "in_development" ? (
-        <Wrench className="h-2.5 w-2.5 shrink-0" strokeWidth={2} aria-hidden="true" />
-      ) : (
-        <MessageSquare className="h-2.5 w-2.5 shrink-0" strokeWidth={2} aria-hidden="true" />
-      )}
-      <span>{label}</span>
-    </span>
+      <span
+        className="inline-flex w-fit items-center gap-1 whitespace-nowrap rounded-md border px-1.5 py-0.5 text-[10px] font-medium leading-[14px]"
+        style={{
+          backgroundColor: style.bg,
+          borderColor: style.border,
+          color: style.text,
+        }}
+      >
+        {isLive ? (
+          <Rocket className="h-2.5 w-2.5 shrink-0" strokeWidth={2} aria-hidden="true" />
+        ) : devStage === "testing" ? (
+          <FlaskConical className="h-2.5 w-2.5 shrink-0" strokeWidth={2} aria-hidden="true" />
+        ) : devStage === "in_development" ? (
+          <Wrench className="h-2.5 w-2.5 shrink-0" strokeWidth={2} aria-hidden="true" />
+        ) : (
+          <MessageSquare className="h-2.5 w-2.5 shrink-0" strokeWidth={2} aria-hidden="true" />
+        )}
+        <span>{label}</span>
+      </span>
+    </StatusDescriptionPopup>
   );
 }
 
 export function UpdateNeededBadge({ compact = false }: { compact?: boolean }) {
   return (
-    <span
-      className={`inline-flex w-fit items-center gap-1 whitespace-nowrap rounded-full border font-medium ${
-        compact
-          ? "px-2 py-0.5 text-[11px] leading-[16px]"
-          : "px-2 py-0.5 text-[11px] leading-[16px]"
-      }`}
-      style={{
-        backgroundColor: "var(--amber-bg)",
-        borderColor: "var(--amber-border)",
-        color: "var(--amber-text)",
-      }}
+    <StatusDescriptionPopup
+      title="Needs update"
+      description={UPDATE_NEEDED_DESCRIPTION}
+      accentColor="var(--amber-text)"
+      category="Attention"
     >
-      <AlertTriangle className="h-3 w-3 shrink-0" strokeWidth={2} aria-hidden="true" />
-      <span>Needs update</span>
-    </span>
+      <span
+        className={`inline-flex w-fit items-center gap-1 whitespace-nowrap rounded-full border font-medium ${
+          compact
+            ? "px-2 py-0.5 text-[11px] leading-[16px]"
+            : "px-2 py-0.5 text-[11px] leading-[16px]"
+        }`}
+        style={{
+          backgroundColor: "var(--amber-bg)",
+          borderColor: "var(--amber-border)",
+          color: "var(--amber-text)",
+        }}
+      >
+        <AlertTriangle className="h-3 w-3 shrink-0" strokeWidth={2} aria-hidden="true" />
+        <span>Needs update</span>
+      </span>
+    </StatusDescriptionPopup>
   );
 }
 
@@ -354,32 +582,46 @@ export function ComplianceBadge({ status }: { status: ComplianceStatus }) {
 
   if (status === "cleared") {
     return (
-      <span
-        className="inline-flex w-fit items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-medium leading-[16px]"
-        style={{
-          backgroundColor: "var(--committed-bg)",
-          borderColor: "var(--committed-border)",
-          color: "var(--committed-text)",
-        }}
+      <StatusDescriptionPopup
+        title={COMPLIANCE_STATUS_META.cleared.label}
+        description={COMPLIANCE_STATUS_META.cleared.description}
+        accentColor="var(--committed-text)"
+        category="Compliance"
       >
-        <ShieldCheck className="h-3 w-3 shrink-0" strokeWidth={2} aria-hidden="true" />
-        <span>Compliance cleared</span>
-      </span>
+        <span
+          className="inline-flex w-fit items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-medium leading-[16px]"
+          style={{
+            backgroundColor: "var(--committed-bg)",
+            borderColor: "var(--committed-border)",
+            color: "var(--committed-text)",
+          }}
+        >
+          <ShieldCheck className="h-3 w-3 shrink-0" strokeWidth={2} aria-hidden="true" />
+          <span>Compliance cleared</span>
+        </span>
+      </StatusDescriptionPopup>
     );
   }
 
   return (
-    <span
-      className="inline-flex w-fit items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-medium leading-[16px]"
-      style={{
-        backgroundColor: "var(--rose-bg)",
-        borderColor: "var(--rose-border)",
-        color: "var(--rose-text)",
-      }}
+    <StatusDescriptionPopup
+      title={COMPLIANCE_STATUS_META[status].label}
+      description={COMPLIANCE_STATUS_META[status].description}
+      accentColor="var(--rose-text)"
+      category="Compliance"
     >
-      <ShieldAlert className="h-3 w-3 shrink-0" strokeWidth={2} aria-hidden="true" />
-      <span>{status === "blocked" ? "Compliance blocked" : "Compliance check"}</span>
-    </span>
+      <span
+        className="inline-flex w-fit items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-medium leading-[16px]"
+        style={{
+          backgroundColor: "var(--rose-bg)",
+          borderColor: "var(--rose-border)",
+          color: "var(--rose-text)",
+        }}
+      >
+        <ShieldAlert className="h-3 w-3 shrink-0" strokeWidth={2} aria-hidden="true" />
+        <span>{status === "blocked" ? "Compliance blocked" : "Compliance check"}</span>
+      </span>
+    </StatusDescriptionPopup>
   );
 }
 
@@ -610,8 +852,7 @@ const ACTIVE_STEPS: RequestStatus[] = [
 const REQUESTER_PROGRESS_STEPS: RequesterStage[] = [
   "Submitted",
   "Queued",
-  "Under Review",
-  "Planned",
+  "Review & Planned",
   "In Development",
   "Testing",
   "Live",
@@ -688,7 +929,7 @@ export function LifecycleStepper({
       }}
       aria-label={`Request lifecycle stage: ${activeLabel}`}
     >
-      <div className={`grid gap-1 ${isRequester ? "grid-cols-7" : "grid-cols-6"}`}>
+      <div className="grid grid-cols-6 gap-1">
         {steps.map((step, idx) => {
           const isCompleted = idx < currentIdx;
           const isCurrent = idx === currentIdx;
@@ -709,49 +950,68 @@ export function LifecycleStepper({
                 />
               )}
 
-              <span
-                className="relative z-10 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border text-[10px] font-semibold"
-                style={
-                  isCurrent
-                    ? {
-                        backgroundColor: "var(--accent)",
-                        borderColor: "var(--accent)",
-                        color: "var(--accent-fg)",
-                      }
-                    : isCompleted
-                      ? {
-                          backgroundColor: "var(--committed-bg)",
-                          borderColor: "var(--committed-border)",
-                          color: "var(--committed-text)",
-                        }
-                      : {
-                          backgroundColor: "var(--bg-surface)",
-                          borderColor: "var(--border-strong)",
-                          color: "var(--text-muted)",
-                        }
+              <StatusDescriptionPopup
+                title={step}
+                description={
+                  isRequester
+                    ? REQUESTER_STAGE_META[step as RequesterStage].description
+                    : STATUS_META[step as RequestStatus].definition
                 }
-              >
-                {isCompleted ? (
-                  <Check className="h-3 w-3" strokeWidth={2.5} aria-hidden="true" />
-                ) : (
-                  idx + 1
-                )}
-              </span>
-
-              <span
-                className={`mt-1.5 text-center text-[10px] leading-[13px] sm:text-[11px] ${
-                  isCurrent ? "font-semibold" : "font-medium"
-                }`}
-                style={{
-                  color: isCurrent
-                    ? "var(--text-primary)"
+                accentColor={
+                  isCurrent
+                    ? "var(--accent)"
                     : isCompleted
-                      ? "var(--text-secondary)"
-                      : "var(--text-muted)",
-                }}
+                      ? "var(--committed-text)"
+                      : "var(--text-muted)"
+                }
+                category={isRequester ? "Stage" : "Status"}
               >
-                {step}
-              </span>
+                <span className="relative z-10 flex flex-col items-center">
+                  <span
+                    className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border text-[10px] font-semibold"
+                    style={
+                      isCurrent
+                        ? {
+                            backgroundColor: "var(--accent)",
+                            borderColor: "var(--accent)",
+                            color: "var(--accent-fg)",
+                          }
+                        : isCompleted
+                          ? {
+                              backgroundColor: "var(--committed-bg)",
+                              borderColor: "var(--committed-border)",
+                              color: "var(--committed-text)",
+                            }
+                          : {
+                              backgroundColor: "var(--bg-surface)",
+                              borderColor: "var(--border-strong)",
+                              color: "var(--text-muted)",
+                            }
+                    }
+                  >
+                    {isCompleted ? (
+                      <Check className="h-3 w-3" strokeWidth={2.5} aria-hidden="true" />
+                    ) : (
+                      idx + 1
+                    )}
+                  </span>
+
+                  <span
+                    className={`mt-1.5 text-center text-[10px] leading-[13px] sm:text-[11px] ${
+                      isCurrent ? "font-semibold" : "font-medium"
+                    }`}
+                    style={{
+                      color: isCurrent
+                        ? "var(--text-primary)"
+                        : isCompleted
+                          ? "var(--text-secondary)"
+                          : "var(--text-muted)",
+                    }}
+                  >
+                    {step}
+                  </span>
+                </span>
+              </StatusDescriptionPopup>
             </div>
           );
         })}

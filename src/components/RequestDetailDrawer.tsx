@@ -22,7 +22,9 @@ import {
   X,
 } from "lucide-react";
 import {
+  COMPLIANCE_STATUS_META,
   DEV_STAGE_LABELS,
+  STATUS_META,
   canUseCommittedTiming,
   formatShortDate,
   formatStatusForAudience,
@@ -65,10 +67,10 @@ interface RequestDetailDrawerProps {
 }
 
 const COMPLIANCE_OPTIONS: Array<{ value: ComplianceStatus; label: string }> = [
-  { value: "none", label: "None" },
-  { value: "review", label: "Review" },
-  { value: "cleared", label: "Cleared" },
-  { value: "blocked", label: "Blocked" },
+  { value: "none", label: COMPLIANCE_STATUS_META.none.shortLabel },
+  { value: "review", label: COMPLIANCE_STATUS_META.review.shortLabel },
+  { value: "cleared", label: COMPLIANCE_STATUS_META.cleared.shortLabel },
+  { value: "blocked", label: COMPLIANCE_STATUS_META.blocked.shortLabel },
 ];
 
 export function RequestDetailDrawer({
@@ -99,6 +101,8 @@ export function RequestDetailDrawer({
   const [complianceStatus, setComplianceStatus] =
     useState<ComplianceStatus>("none");
   const [complianceNote, setComplianceNote] = useState("");
+  const [complianceScreened, setComplianceScreened] = useState(false);
+  const [complianceTouched, setComplianceTouched] = useState(false);
   const [devStage, setDevStage] = useState<DevStage>("none");
   const [releasedAt, setReleasedAt] = useState("");
   const [releaseNote, setReleaseNote] = useState("");
@@ -130,6 +134,8 @@ export function RequestDetailDrawer({
     setNextReviewDate(request.nextReviewDate ?? "");
     setComplianceStatus(request.complianceStatus);
     setComplianceNote(request.complianceNote ?? "");
+    setComplianceScreened(Boolean(request.complianceScreenedAt));
+    setComplianceTouched(false);
     setDevStage(
       presetDecline
         ? "none"
@@ -209,6 +215,8 @@ export function RequestDetailDrawer({
     setNextReviewDate(request.nextReviewDate ?? "");
     setComplianceStatus(request.complianceStatus);
     setComplianceNote(request.complianceNote ?? "");
+    setComplianceScreened(Boolean(request.complianceScreenedAt));
+    setComplianceTouched(false);
     setDevStage(decline ? "none" : request.devStage);
     setReleasedAt(request.releasedAt ?? "");
     setReleaseNote(request.releaseNote ?? "");
@@ -270,6 +278,7 @@ export function RequestDetailDrawer({
     if (!request) return;
     setReasonTouched(true);
     setTimingLabelTouched(true);
+    setComplianceTouched(true);
     setError(null);
 
     if (!timingLabelValid) {
@@ -277,6 +286,27 @@ export function RequestDetailDrawer({
         timingType === "committed"
           ? "Enter a committed delivery date label."
           : "Enter an estimated timeframe (e.g., 18 Jan 2027 – 29 Jan 2027)."
+      );
+      return;
+    }
+
+    if (
+      status !== "Declined" &&
+      status !== "Withdrawn" &&
+      !complianceScreened
+    ) {
+      setError(
+        "Please complete the Compliance Screening check before saving this update."
+      );
+      return;
+    }
+
+    if (
+      (status === "Done" || devStage === "live") &&
+      (complianceStatus === "review" || complianceStatus === "blocked")
+    ) {
+      setError(
+        'Requests with a pending or blocked compliance check cannot be marked "Done" / Live until compliance is cleared.'
       );
       return;
     }
@@ -321,6 +351,7 @@ export function RequestDetailDrawer({
             complianceStatus,
             complianceNote:
               complianceStatus === "none" ? null : complianceNote.trim() || null,
+            complianceScreened,
             devStage:
               status === "Done"
                 ? "live"
@@ -397,44 +428,14 @@ export function RequestDetailDrawer({
           </div>
 
           <div className="flex items-center gap-2">
-            {isProduct && (
-              <div
-                className="inline-flex rounded-lg border p-0.5"
-                style={{
-                  backgroundColor: "var(--bg-subtle)",
-                  borderColor: "var(--border-hairline)",
-                }}
-                role="tablist"
-                aria-label="Request drawer mode"
+            {isProduct && mode === "triage" && (
+              <button
+                type="button"
+                onClick={() => setMode("overview")}
+                className="inline-flex h-8 items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
               >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={mode === "overview"}
-                  onClick={() => setMode("overview")}
-                  className={`h-7 rounded-md px-2.5 text-xs font-medium transition-colors ${
-                    mode === "overview"
-                      ? "bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-[var(--shadow-card)]"
-                      : "text-[var(--text-muted)] hover:bg-[var(--bg-surface)]/60 hover:text-[var(--text-primary)]"
-                  }`}
-                >
-                  Overview
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={mode === "triage"}
-                  onClick={() => enterTriage(false)}
-                  className={`inline-flex h-7 items-center gap-1 rounded-md px-2.5 text-xs font-medium transition-colors ${
-                    mode === "triage"
-                      ? "bg-[var(--accent)] text-[var(--accent-fg)]"
-                      : "text-[var(--text-muted)] hover:bg-[var(--bg-surface)]/60 hover:text-[var(--text-primary)]"
-                  }`}
-                >
-                  <Edit3 className="h-3 w-3" aria-hidden="true" />
-                  <span>Triage & Update</span>
-                </button>
-              </div>
+                Overview
+              </button>
             )}
 
             <button
@@ -858,7 +859,65 @@ export function RequestDetailDrawer({
                       {request.complianceNote ||
                         "Waiting for a policy, legal, or data-privacy check before release."}
                     </p>
+                    {request.complianceScreenedAt && (
+                      <p
+                        className="mt-1 text-[11px]"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        Screened by{" "}
+                        {request.complianceScreenedBy || "Product Team"} ·{" "}
+                        {formatShortDate(request.complianceScreenedAt)}
+                      </p>
+                    )}
                   </div>
+                </div>
+              )}
+
+              {/* Pending PM Compliance Screening Banner */}
+              {isProduct && open && !request.complianceScreenedAt && (
+                <div
+                  className="flex flex-wrap items-start justify-between gap-3 rounded-xl border px-4 py-3"
+                  style={{
+                    backgroundColor: "var(--amber-bg)",
+                    borderColor: "var(--amber-border)",
+                  }}
+                >
+                  <div className="flex items-start gap-2.5">
+                    <ShieldAlert
+                      className="mt-0.5 h-4 w-4 shrink-0"
+                      style={{ color: "var(--amber-text)" }}
+                      aria-hidden="true"
+                    />
+                    <div>
+                      <div
+                        className="text-xs font-semibold"
+                        style={{ color: "var(--amber-text)" }}
+                      >
+                        Compliance screening · PM check required
+                      </div>
+                      <p
+                        className="mt-0.5 text-xs leading-[18px]"
+                        style={{ color: "var(--text-primary)" }}
+                      >
+                        Screen this request for payments, financial approvals,
+                        personal/farmer data, legal rules, or external data
+                        sharing before moving it forward.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => enterTriage(false)}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition hover:brightness-95"
+                    style={{
+                      backgroundColor: "var(--bg-surface)",
+                      borderColor: "var(--amber-border)",
+                      color: "var(--amber-text)",
+                    }}
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Screen & triage</span>
+                  </button>
                 </div>
               )}
 
@@ -971,6 +1030,35 @@ export function RequestDetailDrawer({
                       style={{ color: "var(--text-primary)" }}
                     >
                       {formatShortDate(request.latestUpdateAt)}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt
+                      className="text-[11px]"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      Compliance screening
+                    </dt>
+                    <dd
+                      className="mt-0.5 text-xs font-medium"
+                      style={{
+                        color:
+                          open && !request.complianceScreenedAt
+                            ? "var(--amber-text)"
+                            : request.complianceStatus === "cleared"
+                              ? "var(--committed-text)"
+                              : request.complianceStatus === "review" ||
+                                  request.complianceStatus === "blocked"
+                                ? "var(--rose-text)"
+                                : "var(--text-primary)",
+                      }}
+                    >
+                      {request.complianceScreenedAt
+                        ? `${COMPLIANCE_STATUS_META[request.complianceStatus].shortLabel} · Screened ${formatShortDate(request.complianceScreenedAt)}`
+                        : open
+                          ? "Pending PM check"
+                          : COMPLIANCE_STATUS_META[request.complianceStatus]
+                              .shortLabel}
                     </dd>
                   </div>
                 </dl>
@@ -1147,42 +1235,53 @@ export function RequestDetailDrawer({
 
                       {entry.changes.length > 0 && (
                         <div className="mt-2 flex flex-wrap gap-1.5">
-                          {entry.changes.map((c, idx) => (
-                            <span
-                              key={`${entry.id}-${idx}`}
-                              className="inline-flex flex-wrap items-center gap-1 rounded-md border px-2 py-0.5 text-[11px]"
-                              style={{
-                                backgroundColor: "var(--bg-subtle)",
-                                borderColor: "var(--border-hairline)",
-                                color: "var(--text-secondary)",
-                              }}
-                            >
+                          {entry.changes.map((c, idx) => {
+                            const fromLabel =
+                              c.field === "Status"
+                                ? formatStatusForAudience(c.from, isProduct)
+                                : c.from;
+                            const toLabel =
+                              c.field === "Status"
+                                ? formatStatusForAudience(c.to, isProduct)
+                                : c.to;
+                            const showFrom =
+                              Boolean(c.from) &&
+                              c.from !== "—" &&
+                              fromLabel !== toLabel;
+
+                            return (
                               <span
-                                className="font-medium"
-                                style={{ color: "var(--text-muted)" }}
+                                key={`${entry.id}-${idx}`}
+                                className="inline-flex flex-wrap items-center gap-1 rounded-md border px-2 py-0.5 text-[11px]"
+                                style={{
+                                  backgroundColor: "var(--bg-subtle)",
+                                  borderColor: "var(--border-hairline)",
+                                  color: "var(--text-secondary)",
+                                }}
                               >
-                                {c.field}:
+                                <span
+                                  className="font-medium"
+                                  style={{ color: "var(--text-muted)" }}
+                                >
+                                  {c.field}:
+                                </span>
+                                {showFrom && (
+                                  <>
+                                    <span className="line-through opacity-75">
+                                      {fromLabel}
+                                    </span>
+                                    <ArrowRight className="h-3 w-3 opacity-60" />
+                                  </>
+                                )}
+                                <span
+                                  className="font-semibold"
+                                  style={{ color: "var(--text-primary)" }}
+                                >
+                                  {toLabel}
+                                </span>
                               </span>
-                              {c.from && c.from !== "—" && (
-                                <>
-                                  <span className="line-through opacity-75">
-                                    {c.field === "Status"
-                                      ? formatStatusForAudience(c.from, isProduct)
-                                      : c.from}
-                                  </span>
-                                  <ArrowRight className="h-3 w-3 opacity-60" />
-                                </>
-                              )}
-                              <span
-                                className="font-semibold"
-                                style={{ color: "var(--text-primary)" }}
-                              >
-                                {c.field === "Status"
-                                  ? formatStatusForAudience(c.to, isProduct)
-                                  : c.to}
-                              </span>
-                            </span>
-                          ))}
+                            );
+                          })}
                         </div>
                       )}
 
@@ -1340,6 +1439,12 @@ export function RequestDetailDrawer({
                         </option>
                       ))}
                     </select>
+                    <p
+                      className="mt-1 text-[11px] leading-[15px]"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      {STATUS_META[status].definition}
+                    </p>
                   </div>
 
                   <div>
@@ -1714,14 +1819,30 @@ export function RequestDetailDrawer({
 
               <hr style={{ borderColor: "var(--border-hairline)" }} />
 
-              {/* Section 3: Compliance & roadmap */}
+              {/* Section 3: Compliance screening & roadmap */}
               <fieldset className="space-y-3">
                 <legend
                   className="text-[11px] font-semibold uppercase tracking-[0.07em]"
                   style={{ color: "var(--text-muted)" }}
                 >
-                  3. Compliance & roadmap
+                  3. Compliance screening & roadmap
                 </legend>
+
+                <div
+                  className="rounded-lg border px-3 py-2.5 text-[11px] leading-[16px]"
+                  style={{
+                    backgroundColor: "var(--bg-subtle)",
+                    borderColor: "var(--border-hairline)",
+                    color: "var(--text-secondary)",
+                  }}
+                >
+                  <strong style={{ color: "var(--text-primary)" }}>
+                    PM screening checklist:
+                  </strong>{" "}
+                  Check whether this request involves payments, financial
+                  approvals, personal/farmer data, legal/regulatory rules, or
+                  sharing data outside Vitara.
+                </div>
 
                 <div>
                   <span
@@ -1750,7 +1871,13 @@ export function RequestDetailDrawer({
                           type="button"
                           role="radio"
                           aria-checked={selected}
-                          onClick={() => setComplianceStatus(opt.value)}
+                          onClick={() => {
+                            setComplianceStatus(opt.value);
+                            if (opt.value !== "none") {
+                              setComplianceScreened(true);
+                              if (error) setError(null);
+                            }
+                          }}
                           className={`h-9 rounded-lg border text-xs font-medium transition-colors ${
                             selected
                               ? activeClass
@@ -1762,7 +1889,101 @@ export function RequestDetailDrawer({
                       );
                     })}
                   </div>
+                  <p
+                    className="mt-1.5 text-[11px] leading-[15px]"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    {COMPLIANCE_STATUS_META[complianceStatus].description}
+                  </p>
                 </div>
+
+                {status !== "Declined" && status !== "Withdrawn" && (
+                  <div
+                    className="rounded-xl border p-3"
+                    style={
+                      complianceTouched && !complianceScreened
+                        ? {
+                            backgroundColor: "var(--rose-bg)",
+                            borderColor: "var(--rose-border)",
+                          }
+                        : complianceScreened
+                          ? {
+                              backgroundColor: "var(--committed-bg)",
+                              borderColor: "var(--committed-border)",
+                            }
+                          : {
+                              backgroundColor: "var(--amber-bg)",
+                              borderColor: "var(--amber-border)",
+                            }
+                    }
+                  >
+                    <label className="flex cursor-pointer items-start gap-2.5 text-xs leading-[18px]">
+                      <input
+                        type="checkbox"
+                        checked={complianceScreened}
+                        onChange={(e) => {
+                          setComplianceScreened(e.target.checked);
+                          setComplianceTouched(true);
+                          if (error) setError(null);
+                        }}
+                        className="mt-0.5 h-4 w-4 rounded accent-[#4f46e5]"
+                      />
+                      <span className="block">
+                        <span
+                          className="block font-semibold"
+                          style={{
+                            color:
+                              complianceTouched && !complianceScreened
+                                ? "var(--rose-text)"
+                                : complianceScreened
+                                  ? "var(--committed-text)"
+                                  : "var(--text-primary)",
+                          }}
+                        >
+                          I have checked this request for compliance screening
+                        </span>
+                        <span
+                          className="mt-0.5 block text-[11px] leading-4"
+                          style={{ color: "var(--text-secondary)" }}
+                        >
+                          {request.complianceScreenedAt
+                            ? `Previously screened by ${request.complianceScreenedBy || "Product Team"} on ${formatShortDate(request.complianceScreenedAt)}.`
+                            : "Required for Product Managers before saving updates to an open request."}
+                        </span>
+                      </span>
+                    </label>
+                    {complianceTouched && !complianceScreened && (
+                      <p
+                        className="mt-1.5 pl-6 text-[11px] font-medium"
+                        style={{ color: "var(--rose-text)" }}
+                      >
+                        Please confirm compliance screening before saving.
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {(status === "Done" || devStage === "live") &&
+                  (complianceStatus === "review" ||
+                    complianceStatus === "blocked") && (
+                    <div
+                      className="flex items-start gap-2 rounded-lg border px-3 py-2.5 text-xs leading-[17px]"
+                      style={{
+                        backgroundColor: "var(--rose-bg)",
+                        borderColor: "var(--rose-border)",
+                        color: "var(--rose-text)",
+                      }}
+                    >
+                      <ShieldAlert
+                        className="mt-0.5 h-3.5 w-3.5 shrink-0"
+                        aria-hidden="true"
+                      />
+                      <span>
+                        Compliance must be marked <strong>Cleared</strong>{" "}
+                        before this request can be marked Done / Live.
+                      </span>
+                    </div>
+                  )}
 
                 {complianceStatus !== "none" && (
                   <div>

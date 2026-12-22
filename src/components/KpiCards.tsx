@@ -7,11 +7,12 @@ import {
   PlayCircle,
   ShieldCheck,
 } from "lucide-react";
-import { isOpenStatus } from "@/lib/rules";
+import { getRequesterStage, isOpenStatus } from "@/lib/rules";
 import type { RequestRecord } from "@/lib/types";
 
 interface KpiCardsProps {
   requests: RequestRecord[];
+  isProduct?: boolean;
   onFilterOpen: () => void;
   onFilterAttention: () => void;
   onFilterUnscheduled: () => void;
@@ -20,6 +21,7 @@ interface KpiCardsProps {
 
 export function KpiCards({
   requests,
+  isProduct = true,
   onFilterOpen,
   onFilterAttention,
   onFilterUnscheduled,
@@ -35,6 +37,17 @@ export function KpiCards({
   const underReview = openItems.filter((r) => r.status === "Under review").length;
   const backlog = openItems.filter((r) => r.status === "Backlog").length;
   const unscheduled = submitted + underReview + backlog;
+
+  const bizStages = openItems.map((r) => getRequesterStage(r));
+  const inDevOrTesting = bizStages.filter(
+    (s) => s === "In Development" || s === "Testing"
+  ).length;
+  const reviewAndPlanned = bizStages.filter(
+    (s) => s === "Review & Planned"
+  ).length;
+  const submittedBiz = bizStages.filter((s) => s === "Submitted").length;
+  const queuedBiz = bizStages.filter((s) => s === "Queued").length;
+  const waitingCount = submittedBiz + queuedBiz;
 
   const committed = openItems.filter((r) => r.timingType === "committed").length;
   const estimates = openItems.filter((r) => r.timingType === "estimate").length;
@@ -71,7 +84,9 @@ export function KpiCards({
           </span>
         </div>
         <div className="mt-1.5 text-[11px] leading-[16px] text-[var(--text-muted)]">
-          {inProgress} in progress · {planned} planned · {unscheduled} waiting
+          {isProduct
+            ? `${inProgress} in progress · ${planned} planned · ${unscheduled} waiting`
+            : `${inDevOrTesting} in dev/testing · ${reviewAndPlanned} review & planned · ${waitingCount} waiting`}
         </div>
       </button>
 
@@ -128,10 +143,12 @@ export function KpiCards({
           </span>
         </div>
         <div className="mt-2 font-display text-2xl font-bold tabular-nums tracking-tight text-[var(--text-primary)]">
-          {unscheduled}
+          {isProduct ? unscheduled : waitingCount}
         </div>
         <div className="mt-1.5 text-[11px] leading-[16px] text-[var(--text-muted)]">
-          {submitted} new · {underReview} in review · {backlog} in backlog
+          {isProduct
+            ? `${submitted} new · ${underReview} in review · ${backlog} in backlog`
+            : `${submittedBiz} submitted · ${queuedBiz} queued`}
         </div>
       </button>
 

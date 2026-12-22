@@ -328,7 +328,7 @@ export function StatusGuideView() {
                 className="flex flex-col gap-1.5 px-4 py-3 sm:flex-row sm:items-center sm:gap-4"
               >
                 <div className="w-36 shrink-0">
-                  <StatusPill status={status} size="sm" />
+                  <StatusPill status={status} size="sm" disablePopup />
                 </div>
                 <p
                   className="text-xs leading-[18px]"
@@ -373,7 +373,7 @@ export function StatusGuideView() {
                 className="flex flex-col gap-1.5 px-4 py-3 sm:flex-row sm:items-center sm:gap-4"
               >
                 <div className="w-36 shrink-0">
-                  <StatusPill status={status} size="sm" />
+                  <StatusPill status={status} size="sm" disablePopup />
                 </div>
                 <p
                   className="text-xs leading-[18px]"

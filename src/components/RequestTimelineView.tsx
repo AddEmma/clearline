@@ -11,12 +11,19 @@ import {
   Edit3,
   ShieldCheck,
 } from "lucide-react";
-import { formatShortDate, getRequesterStage, isOpenStatus } from "@/lib/rules";
-import type { Persona, RequestRecord } from "@/lib/types";
+import {
+  REQUESTER_STAGE_META,
+  STATUS_META,
+  formatShortDate,
+  getRequesterStage,
+  isOpenStatus,
+} from "@/lib/rules";
+import type { Persona, RequestRecord, RequesterStage } from "@/lib/types";
 import {
   AvatarInitials,
   ComplianceBadge,
   RequesterStagePill,
+  StatusDescriptionPopup,
   StatusPill,
   TeamTag,
   UpdateNeededBadge,
@@ -632,9 +639,44 @@ export function RequestTimelineView({
                               <span className="shrink-0">·</span>
                               <span className="shrink-0">{req.team}</span>
                               <span className="shrink-0">·</span>
-                              <span className="shrink-0 whitespace-nowrap">
-                                {isProduct ? req.status : getRequesterStage(req)}
-                              </span>
+                              <StatusDescriptionPopup
+                                title={
+                                  isProduct ? req.status : getRequesterStage(req)
+                                }
+                                description={
+                                  isProduct
+                                    ? STATUS_META[req.status].definition
+                                    : (() => {
+                                        const stage = getRequesterStage(req);
+                                        return stage === "Declined" ||
+                                          stage === "Withdrawn"
+                                          ? STATUS_META[stage].definition
+                                          : REQUESTER_STAGE_META[
+                                              stage as RequesterStage
+                                            ].description;
+                                      })()
+                                }
+                                accentColor={
+                                  isProduct
+                                    ? STATUS_META[req.status].color
+                                    : (() => {
+                                        const stage = getRequesterStage(req);
+                                        return stage === "Declined" ||
+                                          stage === "Withdrawn"
+                                          ? STATUS_META[stage].color
+                                          : REQUESTER_STAGE_META[
+                                              stage as RequesterStage
+                                            ].dotColor;
+                                      })()
+                                }
+                                category={isProduct ? "Status" : "Stage"}
+                              >
+                                <span className="shrink-0 whitespace-nowrap underline decoration-dotted decoration-[var(--border-strong)] underline-offset-2">
+                                  {isProduct
+                                    ? req.status
+                                    : getRequesterStage(req)}
+                                </span>
+                              </StatusDescriptionPopup>
                             </div>
                           </div>
 
@@ -755,7 +797,38 @@ export function RequestTimelineView({
                     <AvatarInitials name={req.requesterName} size="xs" />
                     <span>{req.requesterName}</span>
                     <span>·</span>
-                    <span>{isProduct ? req.status : getRequesterStage(req)}</span>
+                    <StatusDescriptionPopup
+                      title={isProduct ? req.status : getRequesterStage(req)}
+                      description={
+                        isProduct
+                          ? STATUS_META[req.status].definition
+                          : (() => {
+                              const stage = getRequesterStage(req);
+                              return stage === "Declined" ||
+                                stage === "Withdrawn"
+                                ? STATUS_META[stage].definition
+                                : REQUESTER_STAGE_META[stage as RequesterStage]
+                                    .description;
+                            })()
+                      }
+                      accentColor={
+                        isProduct
+                          ? STATUS_META[req.status].color
+                          : (() => {
+                              const stage = getRequesterStage(req);
+                              return stage === "Declined" ||
+                                stage === "Withdrawn"
+                                ? STATUS_META[stage].color
+                                : REQUESTER_STAGE_META[stage as RequesterStage]
+                                    .dotColor;
+                            })()
+                      }
+                      category={isProduct ? "Status" : "Stage"}
+                    >
+                      <span className="underline decoration-dotted decoration-[var(--border-strong)] underline-offset-2">
+                        {isProduct ? req.status : getRequesterStage(req)}
+                      </span>
+                    </StatusDescriptionPopup>
                   </div>
                 </div>
               </button>

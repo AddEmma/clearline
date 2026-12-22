@@ -24,8 +24,7 @@ export type DevStage = (typeof DEV_STAGES)[number];
 export const REQUESTER_STAGES = [
   "Submitted",
   "Queued",
-  "Under Review",
-  "Planned",
+  "Review & Planned",
   "In Development",
   "Testing",
   "Live",
@@ -201,6 +200,8 @@ export interface RequestRecord {
   nextReviewDate: string | null;
   complianceStatus: ComplianceStatus;
   complianceNote: string | null;
+  complianceScreenedBy: string | null;
+  complianceScreenedAt: string | null;
   latestUpdateSummary: string;
   latestUpdateAt: string;
   submittedAt: string;

@@ -1,6 +1,7 @@
 import {
   OPEN_STATUSES,
   REQUEST_STATUSES,
+  type ComplianceStatus,
   type DevStage,
   type Persona,
   type PersonaRole,
@@ -362,6 +363,48 @@ export const DEV_STAGE_LABELS: Record<DevStage, string> = {
   live: "Live",
 };
 
+export const DEV_STAGE_DESCRIPTIONS: Record<DevStage, string> = {
+  none: "Not yet assigned to an active engineering stage.",
+  user_engagement:
+    "Product is reviewing details and workflows with the requesting team.",
+  in_development: "Engineers are actively building this request.",
+  testing: "Built and undergoing QA / validation before production launch.",
+  live: "Released to production and ready for teams to use.",
+};
+
+export const COMPLIANCE_STATUS_META: Record<
+  ComplianceStatus,
+  { label: string; shortLabel: string; description: string }
+> = {
+  none: {
+    label: "No compliance impact",
+    shortLabel: "No impact",
+    description:
+      "No payments, financial approvals, personal/farmer data, legal rules, or external data sharing impact identified.",
+  },
+  review: {
+    label: "Compliance review needed",
+    shortLabel: "Needs review",
+    description:
+      "Flagged for a policy, legal, payment, or data-privacy compliance review before release.",
+  },
+  cleared: {
+    label: "Compliance cleared",
+    shortLabel: "Cleared",
+    description:
+      "Compliance screening completed and approved to proceed to release.",
+  },
+  blocked: {
+    label: "Compliance blocked",
+    shortLabel: "Blocked",
+    description:
+      "On hold due to a policy, legal, or data-privacy compliance requirement.",
+  },
+};
+
+export const UPDATE_NEEDED_DESCRIPTION =
+  "The target delivery date or review window has passed, or no next review date has been set yet.";
+
 export const REQUESTER_STAGE_META: Record<
   RequesterStage,
   { subtitle: string; dotColor: string; description: string }
@@ -376,16 +419,11 @@ export const REQUESTER_STAGE_META: Record<
     dotColor: "#94a3b8",
     description: "Logged and waiting for the Product Team to review it.",
   },
-  "Under Review": {
-    subtitle: "Being reviewed with your team",
-    dotColor: "#f59e0b",
+  "Review & Planned": {
+    subtitle: "Being reviewed or scheduled",
+    dotColor: "#6366f1",
     description:
-      "Product is checking details and workflows with your team.",
-  },
-  Planned: {
-    subtitle: "Scheduled for an upcoming cycle",
-    dotColor: "#8e6ce6",
-    description: "Scheduled for an upcoming delivery window.",
+      "Product is reviewing details with your team or has scheduled this for an upcoming delivery window.",
   },
   "In Development": {
     subtitle: "Engineers are building it",
@@ -416,11 +454,12 @@ export function getRequesterStage(req: {
   }
   if (req.devStage === "testing") return "Testing";
   if (req.devStage === "in_development") return "In Development";
-  if (req.devStage === "user_engagement") return "Under Review";
+  if (req.devStage === "user_engagement") return "Review & Planned";
   if (req.status === "Submitted") return "Submitted";
-  if (req.status === "Under review") return "Under Review";
+  if (req.status === "Under review" || req.status === "Planned") {
+    return "Review & Planned";
+  }
   if (req.status === "In progress") return "In Development";
-  if (req.status === "Planned") return "Planned";
   return "Queued";
 }
 
@@ -433,7 +472,8 @@ export function formatStatusForAudience(
     case "Backlog":
       return "Queued";
     case "Under review":
-      return "Under Review";
+    case "Planned":
+      return "Review & Planned";
     case "In progress":
       return "In Development";
     case "Done":

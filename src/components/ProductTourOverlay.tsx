@@ -78,8 +78,8 @@ export const TOUR_CHAPTERS: readonly TourChapterDef[] = [
   },
   {
     id: "insights",
-    label: "Live insights",
-    caption: "Live insights — proof that nothing goes dark",
+    label: "Dashboard",
+    caption: "Live dashboard — proof that nothing goes dark",
     startMs: 21500,
     endMs: 28000,
   },

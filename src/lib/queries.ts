@@ -35,6 +35,8 @@ interface RawRequestRow {
   next_review_date: string | null;
   compliance_status: string;
   compliance_note: string | null;
+  compliance_screened_by: string | null;
+  compliance_screened_at: string | null;
   latest_update_summary: string;
   latest_update_at: string;
   submitted_at: string;
@@ -172,6 +174,8 @@ function mapRequestRow(
     nextReviewDate: row.next_review_date,
     complianceStatus,
     complianceNote: row.compliance_note,
+    complianceScreenedBy: row.compliance_screened_by ?? null,
+    complianceScreenedAt: row.compliance_screened_at ?? null,
     latestUpdateSummary: row.latest_update_summary,
     latestUpdateAt: row.latest_update_at,
     submittedAt: row.submitted_at,

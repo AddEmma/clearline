@@ -14,6 +14,7 @@ import { computeWorkspaceAnalytics } from "@/lib/analytics";
 import { formatShortDate } from "@/lib/rules";
 import type { Persona, RequestRecord } from "@/lib/types";
 import { StatusPill, TeamTag } from "./StatusBadges";
+import { KpiCards } from "./KpiCards";
 
 interface InsightsDashboardViewProps {
   requests: RequestRecord[];
@@ -21,6 +22,9 @@ interface InsightsDashboardViewProps {
   activePersona: Persona;
   onOpenRequest: (req: RequestRecord) => void;
   onNavigateAttention: () => void;
+  onFilterOpen: () => void;
+  onFilterUnscheduled: () => void;
+  onOpenTimeline: () => void;
 }
 
 const TEAM_STAGE_LEGEND = [
@@ -84,6 +88,9 @@ export function InsightsDashboardView({
   activePersona,
   onOpenRequest,
   onNavigateAttention,
+  onFilterOpen,
+  onFilterUnscheduled,
+  onOpenTimeline,
 }: InsightsDashboardViewProps) {
   const analytics = useMemo(
     () => computeWorkspaceAnalytics(requests, today),
@@ -200,10 +207,20 @@ export function InsightsDashboardView({
         </div>
       </div>
 
+      {/* 4 KPI Summary Cards */}
+      <KpiCards
+        requests={requests}
+        isProduct={activePersona.role === "product"}
+        onFilterOpen={onFilterOpen}
+        onFilterUnscheduled={onFilterUnscheduled}
+        onFilterAttention={onNavigateAttention}
+        onOpenTimeline={onOpenTimeline}
+      />
+
       {/* 4 Scorecard Tiles */}
       <section
         data-tour="insights-scorecard"
-        aria-label="Workspace insights summary"
+        aria-label="Workspace dashboard summary"
         className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 xl:grid-cols-4"
       >
         {/* Tile 1: On-Track Requests */}

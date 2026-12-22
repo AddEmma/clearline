@@ -37,6 +37,7 @@ const createRequestSchema = z.object({
   source: z.string().trim().min(2).max(80).optional(),
   flagCompliance: z.boolean().optional(),
   complianceNote: z.string().trim().max(600).optional(),
+  complianceScreened: z.boolean().optional(),
 });
 
 export async function GET() {
@@ -107,6 +108,19 @@ export async function POST(request: Request) {
     }
 
     const input = parsed.data;
+    if (
+      user.role === "product" &&
+      !input.flagCompliance &&
+      !input.complianceScreened
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            "Product Managers must complete the Compliance Screening check before submitting a request.",
+        },
+        { status: 400 }
+      );
+    }
     const lockedTeam =
       user.role !== "product" && TEAMS.includes(user.team as TeamName)
         ? (user.team as TeamName)
@@ -126,6 +140,11 @@ export async function POST(request: Request) {
       ? input.complianceNote?.trim() ||
         "Flagged by requester for compliance screening during intake."
       : null;
+    const isPmScreened =
+      user.role === "product" &&
+      Boolean(input.complianceScreened || input.flagCompliance);
+    const complianceScreenedBy = isPmScreened ? user.name : null;
+    const complianceScreenedAt = isPmScreened ? today : null;
     const nextReviewLabel = "Next weekly product intake";
     const latestSummary =
       "Received; queued for the next weekly intake review.";
@@ -143,6 +162,12 @@ export async function POST(request: Request) {
         from: "—",
         to: "Review needed",
       });
+    } else if (isPmScreened) {
+      changes.push({
+        field: "Compliance screening",
+        from: "—",
+        to: "Checked (no impact)",
+      });
     }
 
     db.exec("BEGIN TRANSACTION;");
@@ -152,11 +177,13 @@ export async function POST(request: Request) {
           id, title, problem, team, requester_name, requester_id, source,
           status, priority, roadmap_link, timing_type, timing_label, timing_end_date,
           next_review_label, next_review_date, compliance_status, compliance_note,
+          compliance_screened_by, compliance_screened_at,
           latest_update_summary, latest_update_at, submitted_at, updated_at
         ) VALUES (
           ?, ?, ?, ?, ?, ?, ?,
           'Submitted', ?, NULL, 'not_estimated', NULL, NULL,
           ?, NULL, ?, ?,
+          ?, ?,
           ?, ?, ?, ?
         )`
       ).run(
@@ -171,6 +198,8 @@ export async function POST(request: Request) {
         nextReviewLabel,
         complianceStatus,
         complianceNote,
+        complianceScreenedBy,
+        complianceScreenedAt,
         latestSummary,
         today,
         today,

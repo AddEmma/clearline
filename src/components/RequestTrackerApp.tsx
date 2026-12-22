@@ -34,7 +34,6 @@ import {
 import { BrandLogo } from "./BrandLogo";
 import { FeatureChatAssistant } from "./FeatureChatAssistant";
 import { InsightsDashboardView } from "./InsightsDashboardView";
-import { KpiCards } from "./KpiCards";
 import {
   ProductTourOverlay,
   TourStageCursor,
@@ -61,6 +60,8 @@ type StatusFilter =
   | "All"
   | "Open"
   | "Unscheduled"
+  | "NeedsAttention"
+  | "Compliance"
   | RequestStatus
   | RequesterDisplayStatus;
 
@@ -81,22 +82,12 @@ const SECTION_HEADINGS: Record<
       "Every submitted request across teams — see what is committed, estimated, or waiting for review.",
   },
   mine: {
-    title: "My Requests",
+    title: "Requests",
     subtitle:
-      "Requests you submitted. Track status changes, timing updates, or withdraw open items.",
-  },
-  attention: {
-    title: "Needs Attention",
-    subtitle:
-      "Open requests whose estimate or review date has passed, or that still need a next review cycle.",
-  },
-  compliance: {
-    title: "Compliance",
-    subtitle:
-      "Requests that need a policy, legal, or privacy check before release.",
+      "Track your team's submitted requests, status changes, and timing updates — or withdraw your own open items.",
   },
   insights: {
-    title: "Insights",
+    title: "Dashboard",
     subtitle:
       "A snapshot of open work, delivery dates, and recent schedule changes.",
   },
@@ -128,7 +119,11 @@ export function RequestTrackerApp({
   const [onboardingTeam, setOnboardingTeam] = useState<SignupTeamName>("Ops");
   const [savingTeam, setSavingTeam] = useState(false);
 
-  const [activeNav, setActiveNav] = useState<NavSection>("all");
+  const [activeNav, setActiveNav] = useState<NavSection>(
+    currentUser.role === "requester" ? "mine" : "all"
+  );
+  const defaultRequestsNav: NavSection =
+    activePersona.role === "requester" ? "mine" : "all";
   const [viewMode, setViewMode] = useState<ViewMode>("list");
   const [selectedTeam, setSelectedTeam] = useState<"All" | TeamName>("All");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("All");
@@ -225,27 +220,44 @@ export function RequestTrackerApp({
     const validNavs: readonly NavSection[] = [
       "all",
       "mine",
-      "attention",
-      "compliance",
       "insights",
       "assistant",
       "guide",
     ];
-    const navParam = params.get("nav") as NavSection | null;
-    if (navParam && validNavs.includes(navParam)) {
-      setActiveNav(navParam);
+    const initialReqNav: NavSection =
+      currentUser.role === "requester" ? "mine" : "all";
+    const navParam = params.get("nav");
+    if (navParam === "attention") {
+      setActiveNav(initialReqNav);
+      setStatusFilter("NeedsAttention");
+    } else if (navParam === "compliance") {
+      setActiveNav(initialReqNav);
+      setStatusFilter("Compliance");
+    } else if (navParam === "dashboard") {
+      setActiveNav("insights");
+    } else if (navParam === "all" && currentUser.role === "requester") {
+      setActiveNav("mine");
+    } else if (navParam && validNavs.includes(navParam as NavSection)) {
+      setActiveNav(navParam as NavSection);
     }
 
-    const statusParam = params.get("status") as StatusFilter | null;
+    const statusParam = params.get("status");
     const validStatuses: readonly string[] = [
       "All",
       "Open",
       "Unscheduled",
+      "NeedsAttention",
+      "Compliance",
       ...REQUEST_STATUSES,
       ...REQUESTER_STAGES,
     ];
-    if (statusParam && validStatuses.includes(statusParam)) {
-      setStatusFilter(statusParam);
+    if (
+      !canViewAllTeams(currentUser.role) &&
+      (statusParam === "Under Review" || statusParam === "Planned")
+    ) {
+      setStatusFilter("Review & Planned");
+    } else if (statusParam && validStatuses.includes(statusParam)) {
+      setStatusFilter(statusParam as StatusFilter);
     }
 
     const teamParam = params.get("team") as ("All" | TeamName) | null;
@@ -292,7 +304,7 @@ export function RequestTrackerApp({
     }
 
     setHydrated(true);
-  }, [currentUser.id]);
+  }, [currentUser.id, currentUser.role]);
 
   // Sync active view and filters back to URL + localStorage after hydration
   useEffect(() => {
@@ -312,7 +324,7 @@ export function RequestTrackerApp({
       };
 
       setOrDelete("view", viewMode !== "list" ? viewMode : null);
-      setOrDelete("nav", activeNav !== "all" ? activeNav : null);
+      setOrDelete("nav", activeNav !== defaultRequestsNav ? activeNav : null);
       setOrDelete("status", statusFilter !== "All" ? statusFilter : null);
       setOrDelete("team", selectedTeam !== "All" ? selectedTeam : null);
       setOrDelete("sort", sortBy !== "active" ? sortBy : null);
@@ -327,6 +339,7 @@ export function RequestTrackerApp({
     hydrated,
     viewMode,
     activeNav,
+    defaultRequestsNav,
     statusFilter,
     selectedTeam,
     sortBy,
@@ -379,7 +392,7 @@ export function RequestTrackerApp({
       } else if (
         (e.key === "n" || e.key === "N") &&
         !anyDialogOpen &&
-        activePersona.role !== "stakeholder"
+        activePersona.role === "requester"
       ) {
         e.preventDefault();
         setSubmitOpen(true);
@@ -458,6 +471,9 @@ export function RequestTrackerApp({
     if (activePersona.role !== "requester" && activeNav === "mine") {
       setActiveNav("all");
     }
+    if (activePersona.role === "requester" && activeNav === "all") {
+      setActiveNav("mine");
+    }
     if (!canViewAllTeams(activePersona.role) && selectedTeam !== "All") {
       setSelectedTeam("All");
     }
@@ -496,10 +512,7 @@ export function RequestTrackerApp({
     setStatusFilter("All");
     setSelectedTeam("All");
     setSearchQuery("");
-    if (activeNav === "attention" || activeNav === "compliance") {
-      setActiveNav("all");
-    }
-  }, [activeNav]);
+  }, []);
 
   const handleOpenNotification = useCallback(
     async (notification: NotificationRecord) => {
@@ -511,11 +524,11 @@ export function RequestTrackerApp({
         });
         await refreshNotifications();
       }
-      setActiveNav("all");
+      setActiveNav(defaultRequestsNav);
       setActiveRequestId(notification.requestId);
       setDrawerMode("overview");
     },
-    [refreshNotifications]
+    [defaultRequestsNav, refreshNotifications]
   );
 
   const handleMarkAllRead = useCallback(async () => {
@@ -530,7 +543,7 @@ export function RequestTrackerApp({
   const handleCreated = useCallback(
     async (created: RequestRecord) => {
       await refreshRequests();
-      setActiveNav("all");
+      setActiveNav(defaultRequestsNav);
       setStatusFilter("All");
       setSelectedTeam("All");
       setSearchQuery("");
@@ -540,7 +553,7 @@ export function RequestTrackerApp({
         `Submitted ${created.id} — queued for the next weekly Product Team review.`
       );
     },
-    [refreshRequests, showToast]
+    [defaultRequestsNav, refreshRequests, showToast]
   );
 
   const handleUpdated = useCallback(
@@ -569,7 +582,7 @@ export function RequestTrackerApp({
       showToast("Failed to reset demo data.");
       return;
     }
-    setActiveNav("all");
+    setActiveNav(defaultRequestsNav);
     setStatusFilter("All");
     setSelectedTeam("All");
     setSearchQuery("");
@@ -577,7 +590,13 @@ export function RequestTrackerApp({
     await refreshRequests();
     await refreshNotifications();
     showToast("Sample data restored to 15 requests.");
-  }, [closeRequest, refreshNotifications, refreshRequests, showToast]);
+  }, [
+    closeRequest,
+    defaultRequestsNav,
+    refreshNotifications,
+    refreshRequests,
+    showToast,
+  ]);
 
   const handleSignOut = useCallback(async () => {
     await fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
@@ -686,14 +705,17 @@ export function RequestTrackerApp({
     [refreshRequests, showToast]
   );
 
-  const handleOpenChatRequest = useCallback((requestId: string) => {
-    setActiveNav("all");
-    setStatusFilter("All");
-    setSelectedTeam("All");
-    setSearchQuery("");
-    setActiveRequestId(requestId);
-    setDrawerMode("overview");
-  }, []);
+  const handleOpenChatRequest = useCallback(
+    (requestId: string) => {
+      setActiveNav(defaultRequestsNav);
+      setStatusFilter("All");
+      setSelectedTeam("All");
+      setSearchQuery("");
+      setActiveRequestId(requestId);
+      setDrawerMode("overview");
+    },
+    [defaultRequestsNav]
+  );
 
   const canSeeAllTeams = canViewAllTeams(activePersona.role);
   const currentScopeKey = `${activePersona.role}:${activePersona.team}:${activePersona.id}`;
@@ -720,12 +742,6 @@ export function RequestTrackerApp({
     return map;
   }, [scopedRequests]);
 
-  const myRequestsCount = useMemo(
-    () =>
-      scopedRequests.filter((r) => r.requesterId === activePersona.id).length,
-    [scopedRequests, activePersona.id]
-  );
-
   const businessStageCounts = useMemo(() => {
     const map: Record<string, number> = {};
     for (const s of REQUESTER_STAGES) map[s] = 0;
@@ -742,37 +758,44 @@ export function RequestTrackerApp({
     const q = searchQuery.trim().toLowerCase();
 
     const list = scopedRequests.filter((r) => {
-      if (activeNav === "mine" && r.requesterId !== activePersona.id) {
-        return false;
-      }
-      if (activeNav === "attention" && !r.needsUpdate) {
-        return false;
-      }
-      if (
-        activeNav === "compliance" &&
-        r.complianceStatus !== "review" &&
-        r.complianceStatus !== "blocked"
-      ) {
-        return false;
-      }
       if (canSeeAllTeams && selectedTeam !== "All" && r.team !== selectedTeam) {
         return false;
       }
       if (statusFilter === "Open" && !isOpenStatus(r.status)) {
         return false;
       }
+      if (statusFilter === "NeedsAttention" && !r.needsUpdate) {
+        return false;
+      }
       if (
-        statusFilter === "Unscheduled" &&
-        r.status !== "Submitted" &&
-        r.status !== "Under review" &&
-        r.status !== "Backlog"
+        statusFilter === "Compliance" &&
+        r.complianceStatus !== "review" &&
+        r.complianceStatus !== "blocked"
       ) {
         return false;
+      }
+      if (statusFilter === "Unscheduled") {
+        if (canSeeAllTeams) {
+          if (
+            r.status !== "Submitted" &&
+            r.status !== "Under review" &&
+            r.status !== "Backlog"
+          ) {
+            return false;
+          }
+        } else {
+          const st = getRequesterStage(r);
+          if (st !== "Submitted" && st !== "Queued") {
+            return false;
+          }
+        }
       }
       if (
         statusFilter !== "All" &&
         statusFilter !== "Open" &&
-        statusFilter !== "Unscheduled"
+        statusFilter !== "Unscheduled" &&
+        statusFilter !== "NeedsAttention" &&
+        statusFilter !== "Compliance"
       ) {
         if (!canSeeAllTeams) {
           if (getRequesterStage(r) !== statusFilter) return false;
@@ -791,8 +814,6 @@ export function RequestTrackerApp({
   }, [
     scopedRequests,
     canSeeAllTeams,
-    activeNav,
-    activePersona.id,
     selectedTeam,
     statusFilter,
     searchQuery,
@@ -847,9 +868,7 @@ export function RequestTrackerApp({
   const hasActiveFilters =
     statusFilter !== "All" ||
     selectedTeam !== "All" ||
-    searchQuery.trim().length > 0 ||
-    activeNav === "attention" ||
-    activeNav === "compliance";
+    searchQuery.trim().length > 0;
 
   const heading = SECTION_HEADINGS[activeNav];
 
@@ -974,7 +993,6 @@ export function RequestTrackerApp({
         selectedTeam={selectedTeam}
         onSelectTeam={setSelectedTeam}
         counts={scopedCounts}
-        myRequestsCount={myRequestsCount}
         teamCounts={teamCounts}
         activePersona={activePersona}
         onSignOut={() => void handleSignOut()}
@@ -1007,7 +1025,7 @@ export function RequestTrackerApp({
                 activeNav === "assistant" ||
                 activeNav === "insights")
             ) {
-              setActiveNav("all");
+              setActiveNav(defaultRequestsNav);
             }
           }}
           searchInputRef={searchInputRef}
@@ -1040,7 +1058,7 @@ export function RequestTrackerApp({
             >
               <span>
                 {activeNav === "all" && !canSeeAllTeams
-                  ? `${activePersona.team} Requests`
+                  ? "Requests"
                   : heading.title}
               </span>
               {!canSeeAllTeams &&
@@ -1120,8 +1138,21 @@ export function RequestTrackerApp({
               activePersona={activePersona}
               onOpenRequest={(req) => openRequest(req, false)}
               onNavigateAttention={() => {
-                setActiveNav("attention");
+                setActiveNav(defaultRequestsNav);
+                setStatusFilter("NeedsAttention");
+              }}
+              onFilterOpen={() => {
+                setActiveNav(defaultRequestsNav);
+                setStatusFilter("Open");
+              }}
+              onFilterUnscheduled={() => {
+                setActiveNav(defaultRequestsNav);
+                setStatusFilter("Unscheduled");
+              }}
+              onOpenTimeline={() => {
+                setActiveNav(defaultRequestsNav);
                 setStatusFilter("All");
+                setViewMode("timeline");
               }}
             />
           ) : activeNav === "assistant" ? (
@@ -1165,28 +1196,6 @@ export function RequestTrackerApp({
                 )}
               </div>
 
-              {/* 4 KPI Summary Cards */}
-              <KpiCards
-                requests={scopedRequests}
-                onFilterOpen={() => {
-                  setActiveNav("all");
-                  setStatusFilter("Open");
-                }}
-                onFilterUnscheduled={() => {
-                  setActiveNav("all");
-                  setStatusFilter("Unscheduled");
-                }}
-                onFilterAttention={() => {
-                  setActiveNav("attention");
-                  setStatusFilter("All");
-                }}
-                onOpenTimeline={() => {
-                  setActiveNav("all");
-                  setStatusFilter("All");
-                  setViewMode("timeline");
-                }}
-              />
-
               {/* Compact Filter & Sort Toolbar */}
               <div className="flex flex-wrap items-center justify-between gap-2.5">
                 <div className="flex flex-wrap items-center gap-2">
@@ -1200,6 +1209,12 @@ export function RequestTrackerApp({
                   >
                     <option value="All">Status: All</option>
                     <option value="Open">Status: Open only</option>
+                    <option value="NeedsAttention">
+                      Needs attention ({scopedCounts.needsUpdate})
+                    </option>
+                    <option value="Compliance">
+                      Compliance check ({scopedCounts.compliance})
+                    </option>
                     {canSeeAllTeams ? (
                       <>
                         <option value="Unscheduled">
@@ -1429,7 +1444,7 @@ export function RequestTrackerApp({
           onCursorChange={setTourCursor}
           onDemoDraftChange={setTourDemoDraft}
           onResetWorkspaceForTour={() => {
-            setActiveNav("all");
+            setActiveNav(defaultRequestsNav);
             setViewMode("list");
             setStatusFilter("All");
             setSelectedTeam("All");
@@ -1447,7 +1462,7 @@ export function RequestTrackerApp({
           }}
           onCloseRequest={closeRequest}
           onSelectNav={(nav) => {
-            setActiveNav(nav);
+            setActiveNav(nav === "all" ? defaultRequestsNav : nav);
             if (nav !== "guide") {
               setStatusFilter("All");
             }

@@ -43,10 +43,8 @@ interface WorkspaceHeaderProps {
 
 const BREADCRUMB_MAP: Record<NavSection, { section: string; page: string }> = {
   all: { section: "Requests", page: "All Requests" },
-  mine: { section: "Requests", page: "My Requests" },
-  attention: { section: "Queue", page: "Needs Attention" },
-  compliance: { section: "Queue", page: "Compliance" },
-  insights: { section: "Workspace", page: "Insights" },
+  mine: { section: "Workspace", page: "Requests" },
+  insights: { section: "Workspace", page: "Dashboard" },
   assistant: { section: "Intake", page: "AI Assistant" },
   guide: { section: "Documentation", page: "Status Guide" },
 };
@@ -94,7 +92,7 @@ export function WorkspaceHeader({
 
   const crumb =
     activeNav === "all" && !canViewAllTeams(activePersona.role)
-      ? { section: "Requests", page: `${activePersona.team} Requests` }
+      ? { section: "Workspace", page: "Requests" }
       : BREADCRUMB_MAP[activeNav];
 
   return (
