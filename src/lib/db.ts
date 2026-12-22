@@ -11,7 +11,21 @@ const globalForDb = globalThis as unknown as {
   __requestTrackerSchemaVersion?: number;
 };
 
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
+
+function shouldSeedDemoData(): boolean {
+  if (process.env.SEED_DEMO_DATA === "true") return true;
+  if (process.env.SEED_DEMO_DATA === "false") return false;
+  return process.env.NODE_ENV !== "production";
+}
+
+const SEEDED_MOCK_USER_IDS = [
+  "ops-rashida",
+  "logistics-michael",
+  "finance-senyo",
+  "product-sarah",
+  "stakeholder-david",
+];
 
 function hashPasswordSync(password: string): string {
   const salt = crypto.randomBytes(16).toString("hex");
@@ -168,67 +182,110 @@ function initSchema(db: DatabaseSync): void {
 
     CREATE INDEX IF NOT EXISTS idx_sessions_user_id
       ON sessions(user_id);
+
+    CREATE TABLE IF NOT EXISTS app_meta (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    );
   `);
 
-  // Seed initial @vitara.ag organization accounts idempotently (matching existing request requester_id values)
-  const allowedDomain = (
-    process.env.ALLOWED_EMAIL_DOMAIN?.trim().toLowerCase() || "vitara.ag"
-  ).replace(/^@/, "");
-  const seedPassword = process.env.SEED_USER_PASSWORD?.trim() || "Vitara@2026";
-  const nowIso = new Date().toISOString();
+  // One-time cleanup of mock/dummy seed data on Production (preserves real Google & demo accounts)
+  if (!shouldSeedDemoData()) {
+    const cleaned = db
+      .prepare("SELECT value FROM app_meta WHERE key = 'prod_mock_cleared_v1'")
+      .get() as { value: string } | undefined;
 
-  const existingUserCount = db
-    .prepare("SELECT COUNT(*) as count FROM users")
-    .get() as { count: number } | undefined;
+    if (!cleaned) {
+      db.exec("BEGIN TRANSACTION;");
+      try {
+        const seedRequestIds = SEED_REQUESTS.map((r) => r.id);
+        if (seedRequestIds.length > 0) {
+          const reqPlaceholders = seedRequestIds.map(() => "?").join(", ");
+          db.prepare(
+            `DELETE FROM requests WHERE id IN (${reqPlaceholders})`
+          ).run(...seedRequestIds);
+        }
 
-  if (!existingUserCount || existingUserCount.count === 0) {
-    const insertUser = db.prepare(`
-      INSERT OR IGNORE INTO users (
-        id, email, name, password_hash, role, team, google_sub, is_active, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, NULL, 1, ?, ?)
-    `);
-    const seedUsers: Array<[string, string, string, string, string]> = [
-      ["ops-rashida", `rashida@${allowedDomain}`, "Rashida", "requester", "Ops"],
-      [
-        "logistics-michael",
-        `michael@${allowedDomain}`,
-        "Michael Kyei",
-        "requester",
-        "Logistics",
-      ],
-      [
-        "finance-senyo",
-        `senyo@${allowedDomain}`,
-        "Senyo Dordzi",
-        "requester",
-        "Finance",
-      ],
-      [
-        "product-sarah",
-        `sarah@${allowedDomain}`,
-        "Sarah Chen",
-        "product",
-        "Product",
-      ],
-      [
-        "stakeholder-david",
-        `david@${allowedDomain}`,
-        "David Osei",
-        "stakeholder",
-        "Ops",
-      ],
-    ];
-    for (const [id, email, name, role, team] of seedUsers) {
-      insertUser.run(
-        id,
-        email,
-        name,
-        hashPasswordSync(seedPassword),
-        role,
-        team,
-        nowIso,
-        nowIso
-      );
+        const userPlaceholders = SEEDED_MOCK_USER_IDS.map(() => "?").join(", ");
+        db.prepare(
+          `DELETE FROM notifications WHERE recipient_id IN (${userPlaceholders})`
+        ).run(...SEEDED_MOCK_USER_IDS);
+        db.prepare(
+          `DELETE FROM users WHERE id IN (${userPlaceholders})`
+        ).run(...SEEDED_MOCK_USER_IDS);
+
+        db.prepare(
+          "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('prod_mock_cleared_v1', '1')"
+        ).run();
+        db.exec("COMMIT;");
+      } catch (err) {
+        db.exec("ROLLBACK;");
+        throw err;
+      }
+    }
+  }
+
+  // Seed initial @vitara.ag organization accounts only when demo seeding is enabled
+  if (shouldSeedDemoData()) {
+    const allowedDomain = (
+      process.env.ALLOWED_EMAIL_DOMAIN?.trim().toLowerCase() || "vitara.ag"
+    ).replace(/^@/, "");
+    const seedPassword = process.env.SEED_USER_PASSWORD?.trim() || "Vitara@2026";
+    const nowIso = new Date().toISOString();
+
+    const existingUserCount = db
+      .prepare("SELECT COUNT(*) as count FROM users")
+      .get() as { count: number } | undefined;
+
+    if (!existingUserCount || existingUserCount.count === 0) {
+      const insertUser = db.prepare(`
+        INSERT OR IGNORE INTO users (
+          id, email, name, password_hash, role, team, google_sub, is_active, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, NULL, 1, ?, ?)
+      `);
+      const seedUsers: Array<[string, string, string, string, string]> = [
+        ["ops-rashida", `rashida@${allowedDomain}`, "Rashida", "requester", "Ops"],
+        [
+          "logistics-michael",
+          `michael@${allowedDomain}`,
+          "Michael Kyei",
+          "requester",
+          "Logistics",
+        ],
+        [
+          "finance-senyo",
+          `senyo@${allowedDomain}`,
+          "Senyo Dordzi",
+          "requester",
+          "Finance",
+        ],
+        [
+          "product-sarah",
+          `sarah@${allowedDomain}`,
+          "Sarah Chen",
+          "product",
+          "Product",
+        ],
+        [
+          "stakeholder-david",
+          `david@${allowedDomain}`,
+          "David Osei",
+          "stakeholder",
+          "Ops",
+        ],
+      ];
+      for (const [id, email, name, role, team] of seedUsers) {
+        insertUser.run(
+          id,
+          email,
+          name,
+          hashPasswordSync(seedPassword),
+          role,
+          team,
+          nowIso,
+          nowIso
+        );
+      }
     }
   }
 }
@@ -346,7 +403,7 @@ export function getDb(): DatabaseSync {
     .prepare("SELECT COUNT(*) as count FROM requests")
     .get() as { count: number } | undefined;
 
-  if (!countRow || countRow.count === 0) {
+  if (shouldSeedDemoData() && (!countRow || countRow.count === 0)) {
     seedData(db);
   }
 
@@ -369,7 +426,9 @@ export function resetDatabase(): void {
     db.exec("ROLLBACK;");
     throw err;
   }
-  seedData(db);
+  if (shouldSeedDemoData()) {
+    seedData(db);
+  }
 }
 
 export function generateNextId(db: DatabaseSync, team: TeamName): string {

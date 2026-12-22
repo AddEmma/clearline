@@ -5,10 +5,40 @@ import {
   AlertCircle,
   Info,
   Moon,
+  Play,
   ShieldCheck,
   Sun,
+  X,
 } from "lucide-react";
 import { BrandLogo } from "./BrandLogo";
+
+type DemoTeamOption = "Ops" | "Logistics" | "Finance" | "BD" | "Product";
+
+const QUICK_DEMO_NAMES: Array<{ name: string; team: DemoTeamOption }> = [
+  { name: "Rashida", team: "Ops" },
+  { name: "Michael Kyei", team: "Logistics" },
+  { name: "Senyo Dordzi", team: "Finance" },
+  { name: "Ama Mensah", team: "BD" },
+  { name: "Sarah Chen", team: "Product" },
+];
+
+const DEMO_TEAMS: Array<{
+  value: DemoTeamOption;
+  label: string;
+  description: string;
+  badge?: string;
+}> = [
+  { value: "Ops", label: "Ops", description: "Operations requester" },
+  { value: "Logistics", label: "Logistics", description: "Logistics requester" },
+  { value: "Finance", label: "Finance", description: "Finance requester" },
+  { value: "BD", label: "BD", description: "Business Development" },
+  {
+    value: "Product",
+    label: "Product Team",
+    description: "Cross-team view, triage, dev stages & releases",
+    badge: "PM",
+  },
+];
 
 interface LoginViewProps {
   googleOAuthEnabled: boolean;
@@ -35,6 +65,12 @@ export function LoginView({
   initialError,
 }: LoginViewProps) {
   const [theme, setTheme] = useState<"light" | "dark">("light");
+  const [demoOpen, setDemoOpen] = useState(false);
+  const [demoName, setDemoName] = useState("");
+  const [demoTeam, setDemoTeam] = useState<DemoTeamOption>("Ops");
+  const [demoTeamTouched, setDemoTeamTouched] = useState(false);
+  const [demoError, setDemoError] = useState<string | null>(null);
+  const [demoLoading, setDemoLoading] = useState(false);
   const error = initialError
     ? ERROR_MESSAGES[initialError] || "Sign-in failed. Please try again."
     : null;
@@ -45,6 +81,43 @@ export function LoginView({
       setTheme(current);
     }
   }, []);
+
+  useEffect(() => {
+    if (!demoOpen) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") setDemoOpen(false);
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [demoOpen]);
+
+  async function handleStartDemo(e: React.FormEvent) {
+    e.preventDefault();
+    const trimmed = demoName.trim();
+    if (trimmed.length < 2) {
+      setDemoError("Please enter a name (at least 2 characters).");
+      return;
+    }
+    setDemoError(null);
+    setDemoLoading(true);
+    try {
+      const res = await fetch("/api/auth/demo", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: trimmed, team: demoTeam }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setDemoError(data?.error || "Could not start demo session.");
+        return;
+      }
+      window.location.assign("/");
+    } catch {
+      setDemoError("Network error. Please try again.");
+    } finally {
+      setDemoLoading(false);
+    }
+  }
 
   function toggleTheme() {
     const next = theme === "light" ? "dark" : "light";
@@ -178,6 +251,27 @@ export function LoginView({
             )}
           </div>
 
+          {/* Demo Mode Button */}
+          <div className="mt-4 flex items-center gap-3">
+            <div className="h-px flex-1 bg-[var(--border-hairline)]" />
+            <span className="text-[11px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
+              or
+            </span>
+            <div className="h-px flex-1 bg-[var(--border-hairline)]" />
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              setDemoError(null);
+              setDemoOpen(true);
+            }}
+            className="mt-3 flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-xs font-semibold text-[var(--text-secondary)] transition-colors hover:border-[var(--accent-border)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent-text)]"
+          >
+            <Play className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
+            <span>Demo</span>
+          </button>
+
           {/* 3-Step Flow */}
           <ol className="mt-5 space-y-2.5 border-t border-[var(--border-hairline)] pt-4 text-xs text-[var(--text-secondary)]">
             <li className="flex items-center gap-2.5">
@@ -231,6 +325,180 @@ export function LoginView({
           External accounts outside @{allowedDomain} are blocked automatically.
         </p>
       </div>
+
+      {/* Demo Mode Picker Modal */}
+      {demoOpen && (
+        <div
+          className="animate-fade-in fixed inset-0 z-50 flex items-center justify-center overflow-hidden overscroll-contain p-4"
+          style={{ backgroundColor: "var(--backdrop)" }}
+          onClick={() => setDemoOpen(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="demo-modal-title"
+        >
+          <div
+            className="animate-scale-in flex max-h-[calc(100vh-2rem)] w-full max-w-[440px] flex-col overflow-hidden rounded-2xl border"
+            style={{
+              backgroundColor: "var(--bg-surface-elevated)",
+              borderColor: "var(--border-strong)",
+              boxShadow: "var(--shadow-popover)",
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex shrink-0 items-start justify-between border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] px-5 py-4">
+              <div>
+                <h2
+                  id="demo-modal-title"
+                  className="font-display text-base font-semibold tracking-tight text-[var(--text-primary)]"
+                >
+                  Demo Mode
+                </h2>
+                <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+                  Select a name and team to test Clearline right away.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDemoOpen(false)}
+                aria-label="Close demo dialog"
+                className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-[var(--border-hairline)] text-[var(--text-muted)] transition hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={handleStartDemo}
+              className="flex min-h-0 flex-1 flex-col"
+            >
+              <div className="flex-1 space-y-4 overflow-y-auto overscroll-contain px-5 py-4">
+                {demoError && (
+                  <div
+                    role="alert"
+                    className="flex items-start gap-2 rounded-lg border border-[var(--rose-border)] bg-[var(--rose-bg)] px-3 py-2 text-xs text-[var(--rose-text)]"
+                  >
+                    <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    <span>{demoError}</span>
+                  </div>
+                )}
+
+                <div>
+                  <label
+                    htmlFor="demo-name"
+                    className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]"
+                  >
+                    Name
+                  </label>
+                  <input
+                    id="demo-name"
+                    type="text"
+                    maxLength={60}
+                    autoFocus
+                    value={demoName}
+                    onChange={(e) => {
+                      setDemoName(e.target.value);
+                      if (demoError) setDemoError(null);
+                    }}
+                    placeholder="Enter a name (e.g. Ama Mensah)"
+                    className="h-10 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3 text-sm text-[var(--text-primary)] outline-none transition focus:border-[var(--accent)]"
+                  />
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {QUICK_DEMO_NAMES.map((preset) => {
+                      const active = demoName.trim() === preset.name;
+                      return (
+                        <button
+                          key={preset.name}
+                          type="button"
+                          onClick={() => {
+                            setDemoName(preset.name);
+                            if (!demoTeamTouched) {
+                              setDemoTeam(preset.team);
+                            }
+                            if (demoError) setDemoError(null);
+                          }}
+                          className={`cursor-pointer rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                            active
+                              ? "border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-text)]"
+                              : "border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                          }`}
+                        >
+                          {preset.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <span className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
+                    Team
+                  </span>
+                  <div className="grid grid-cols-2 gap-2">
+                    {DEMO_TEAMS.map((item) => {
+                      const selected = demoTeam === item.value;
+                      const isProduct = item.value === "Product";
+                      return (
+                        <button
+                          key={item.value}
+                          type="button"
+                          onClick={() => {
+                            setDemoTeam(item.value);
+                            setDemoTeamTouched(true);
+                          }}
+                          className={`cursor-pointer rounded-xl border p-3 text-left transition-colors ${
+                            isProduct ? "col-span-2" : ""
+                          } ${
+                            selected
+                              ? "border-[var(--accent)] bg-[var(--accent-soft)]"
+                              : "border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)]"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span
+                              className={`text-xs font-semibold ${
+                                selected
+                                  ? "text-[var(--accent-text)]"
+                                  : "text-[var(--text-primary)]"
+                              }`}
+                            >
+                              {item.label}
+                            </span>
+                            {item.badge && (
+                              <span className="rounded-md border border-[var(--accent-border)] bg-[var(--bg-surface)] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--accent-text)]">
+                                {item.badge}
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-0.5 text-[11px] leading-[15px] text-[var(--text-muted)]">
+                            {item.description}
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex shrink-0 items-center justify-end gap-2.5 border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] px-5 py-3.5">
+                <button
+                  type="button"
+                  onClick={() => setDemoOpen(false)}
+                  className="h-9 cursor-pointer rounded-lg border border-[var(--border-hairline)] px-4 text-xs font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-subtle)]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={demoLoading || demoName.trim().length < 2}
+                  className="h-9 cursor-pointer rounded-lg bg-[var(--accent)] px-5 text-xs font-semibold text-[var(--accent-fg)] transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {demoLoading ? "Starting..." : "Start Demo"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
