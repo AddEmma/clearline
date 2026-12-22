@@ -235,10 +235,20 @@ export async function POST(request: Request) {
       throw new AiAppError("INVALID_INPUT", "Nothing to answer yet.", false, 400);
     }
 
-    // Check for similar / already-live requests within the persona's team scope (first 2 user turns)
-    const userMsgCount = history.filter((m) => m.role === "user").length;
+    // Check for similar / already-live requests within the persona's team scope (first 2 user turns since last pause)
+    let turnsSincePause = 0;
+    for (const m of history) {
+      if (m.role === "user") {
+        turnsSincePause += 1;
+      } else if (m.role === "assistant") {
+        const obj = extractJson(m.content);
+        if (obj?.paused === true) {
+          turnsSincePause = 0;
+        }
+      }
+    }
     let similarRequests: SimilarRequestMatch[] = [];
-    if (userMsgCount <= 2 && !input.forceSummary) {
+    if (turnsSincePause <= 2 && !input.forceSummary) {
       const { requests: allRequests } = getAllRequestsData(db);
       const scopedCandidates = allRequests.filter((r) =>
         isRequestVisibleToPersona(r, {

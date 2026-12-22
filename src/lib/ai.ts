@@ -869,7 +869,7 @@ function isCancelIntent(text: string): boolean {
     .replace(/[.!?,;:'"’]+/g, " ")
     .replace(/\s+/g, " ")
     .trim();
-  if (!cleaned || cleaned.length > 90) return false;
+  if (!cleaned || cleaned.length > 120) return false;
   return (
     /^(?:then\s+)?(?:it\s*s|its|that\s*s|thats|we\s+are|i\s+am|all)\s+(?:ok|okay|fine|good)(?:\s+then)?$/.test(
       cleaned
@@ -878,10 +878,19 @@ function isCancelIntent(text: string): boolean {
     /^(?:no\s*,?\s*)?(?:never\s*mind|nevermind|cancel(?:\s+(?:this|it|draft|request))?|stop|forget\s+it|drop\s+it|leave\s+it|no\s+thanks|no\s+thank\s+you|abort|dismiss)$/.test(
       cleaned
     ) ||
-    /\b(?:don\s*t|dont|do\s+not|no\s+longer)\s+need\s+(?:it|this|one|another|that)(?:\s+(?:again|anymore|now|then))?\b/.test(
+    /\b(?:stop|cancel|abort|discard|drop|close|end|pause|forget|leave|quit|scrap|skip)\s+(?:this|it|that|the)\b/.test(
       cleaned
     ) ||
-    /\b(?:already\s+(?:exists?|submitted|requested|tracked|logged|covered|in\s+clearline)|it\s*s\s+a\s+duplicate|duplicate\s+request)\b/.test(
+    /\b(?:stop|cancel|abort|discard|drop|close|end|pause|forget|leave|quit|scrap|skip)\s+(?:(?:the|this|my)\s+)?(?:request|draft|chat|ticket|one|submission|feature)\b/.test(
+      cleaned
+    ) ||
+    /\b(?:let\s*s|lets|we\s+can|we\s+should|please|i\s+want\s+to|i\s+d\s+like\s+to|just|better\s+to)\s+(?:stop|cancel|drop|skip|leave|forget|close|discard|pause|end)\b/.test(
+      cleaned
+    ) ||
+    /\b(?:no\s+need|don\s*t\s+(?:need|bother|submit|create|worry|proceed|continue)|do\s+not\s+(?:need|bother|submit|create|proceed|continue)|no\s+longer\s+need|not\s+needed(?:\s+anymore)?|never\s*mind|nevermind)\b/.test(
+      cleaned
+    ) ||
+    /\b(?:already\s+(?:exists?|submitted|requested|tracked|logged|covered|raised|in\s+clearline)|duplicate(?:\s+request)?|same\s+(?:request|issue|one)|that\s+(?:covers|matches)\s+(?:it|mine)|one\s+of\s+those\s+covers)\b/.test(
       cleaned
     )
   );
@@ -908,6 +917,32 @@ function isShortAcknowledgement(text: string): boolean {
     "noted",
     "sounds good",
   ].includes(cleaned);
+}
+
+function isContinueAfterDuplicate(text: string): boolean {
+  const cleaned = text
+    .trim()
+    .toLowerCase()
+    .replace(/[—–\-.,!?'’"]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!cleaned || cleaned.length > 80) return false;
+  return (
+    /\b(?:mine\s+is\s+different|different\s+request|not\s+a\s+duplicate|continue\s+anyway|still\s+need\s+a\s+new\s+one|keep\s+going)\b/.test(
+      cleaned
+    ) || /^(?:continue|proceed|go\s+ahead)$/.test(cleaned)
+  );
+}
+
+function isShortTopicOnly(
+  text: string,
+  extracted: Partial<ChatSummary>
+): boolean {
+  if (Object.keys(extracted).length > 0) return false;
+  const clean = stripMarkdownFormatting(text);
+  if (!clean || clean.length >= 28) return false;
+  const words = clean.split(/\s+/).filter(Boolean);
+  return words.length <= 4;
 }
 
 function deriveShortTitle(problemText: string): string {
@@ -1213,6 +1248,8 @@ function askQuestionForGap(
       : `Thanks — noted for **${title}**.`;
 
   switch (gap) {
+    case "problem":
+      return `Got it — **${title}**. What's the main problem or bottleneck your team is running into today?`;
     case "users":
       return `${prefix}\n\nWho would use this day to day?`;
     case "workaround":
@@ -1389,7 +1426,10 @@ function runLocalGuidedDiscovery({
     };
   }
 
-  if (!wantsSummaryNow) {
+  let continuedAfterDuplicate = false;
+  if (!wantsSummaryNow && isContinueAfterDuplicate(latestUserText)) {
+    continuedAfterDuplicate = true;
+  } else if (!wantsSummaryNow) {
     const extracted = extractSignalsFromText(latestUserText);
 
     // If we asked for a specific gap, map a short direct answer to that gap
@@ -1400,7 +1440,14 @@ function runLocalGuidedDiscovery({
         );
       } else {
         const cleanReply = stripMarkdownFormatting(latestUserText);
-        if (pendingGap === "users" && !collected.intended_users) {
+        if (pendingGap === "problem" && !collected.problem_statement) {
+          collected.problem_statement =
+            extracted.problem_statement || cleanReply;
+          if (!collected.title) {
+            collected.title =
+              extracted.title || deriveShortTitle(collected.problem_statement);
+          }
+        } else if (pendingGap === "users" && !collected.intended_users) {
           collected.intended_users = extracted.intended_users || cleanReply;
         } else if (
           pendingGap === "workaround" &&
@@ -1422,10 +1469,16 @@ function runLocalGuidedDiscovery({
 
     // Merge all extracted signals from the message (handles rich multi-field pastes)
     if (!collected.problem_statement) {
-      const cleanedProblem =
-        extracted.problem_statement || stripMarkdownFormatting(latestUserText);
-      collected.problem_statement = cleanedProblem;
-      collected.title = extracted.title || deriveShortTitle(cleanedProblem);
+      if (!pendingGap && isShortTopicOnly(latestUserText, extracted)) {
+        collected.title = deriveShortTitle(latestUserText);
+      } else {
+        const cleanedProblem =
+          extracted.problem_statement || stripMarkdownFormatting(latestUserText);
+        collected.problem_statement = cleanedProblem;
+        if (!collected.title) {
+          collected.title = extracted.title || deriveShortTitle(cleanedProblem);
+        }
+      }
     } else if (extracted.title && !collected.title) {
       collected.title = extracted.title;
     }
@@ -1478,6 +1531,7 @@ function runLocalGuidedDiscovery({
 
   const covered = computeCoveredFromCollected(collected);
   const gapOrder: DiscoveryArea[] = [
+    "problem",
     "urgency",
     "platform",
     "users",
@@ -1520,23 +1574,44 @@ function runLocalGuidedDiscovery({
     };
   }
 
-  const similarHint =
-    similarRequests.length > 0
-      ? `\n\nI also spotted **${similarRequests.length} similar request${similarRequests.length === 1 ? "" : "s"}** already in Clearline below — worth a quick glance in case your issue is already tracked.`
-      : "";
+  let message: string;
+  let quickReplies = buildQuickRepliesForGap(nextGap);
 
-  const message =
-    askQuestionForGap(
-      nextGap,
-      collected.title || "your request",
-      covered.length
-    ) + similarHint;
+  if (similarRequests.length > 0 && nextGap === "problem" && !continuedAfterDuplicate) {
+    message = `Got it — **${collected.title || "your request"}**. Before we write a new request, I spotted **${similarRequests.length} similar request${similarRequests.length === 1 ? "" : "s"}** already in Clearline below — check if one covers your need, or tell me what's different and what problem you're trying to solve.`;
+    quickReplies = [
+      "Already tracked — stop this request",
+      "Mine is different — continue",
+    ];
+  } else if (continuedAfterDuplicate && nextGap === "problem") {
+    message = `No problem — what specific issue or gap do you need solved for **${collected.title || "this request"}**?`;
+    quickReplies = [];
+  } else {
+    const similarHint =
+      similarRequests.length > 0
+        ? `\n\nI also spotted **${similarRequests.length} similar request${similarRequests.length === 1 ? "" : "s"}** already in Clearline below — worth a quick glance in case your issue is already tracked.`
+        : "";
+
+    message =
+      askQuestionForGap(
+        nextGap,
+        collected.title || "your request",
+        covered.length
+      ) + similarHint;
+
+    if (similarRequests.length > 0) {
+      quickReplies = [
+        "Already tracked — stop",
+        ...quickReplies.filter((q) => q !== "Already tracked — stop"),
+      ].slice(0, 4);
+    }
+  }
 
   return {
     state: "asking",
     message,
     covered,
-    quickReplies: buildQuickRepliesForGap(nextGap),
+    quickReplies,
     similarRequests: similarRequests.length ? similarRequests : undefined,
     summary: null,
     collected,
