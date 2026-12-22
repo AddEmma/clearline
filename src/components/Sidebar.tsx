@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
+  BarChart3,
   BookOpen,
   ChevronsUpDown,
   DownloadCloud,
@@ -34,6 +35,7 @@ export type NavSection =
   | "mine"
   | "attention"
   | "compliance"
+  | "insights"
   | "assistant"
   | "guide";
 
@@ -166,6 +168,17 @@ function SidebarContent({
       ),
       badge: counts.compliance,
       badgeTone: "rose",
+    },
+    {
+      id: "insights",
+      label: "Insights",
+      icon: (
+        <BarChart3
+          className="h-4 w-4 shrink-0"
+          strokeWidth={1.85}
+          aria-hidden="true"
+        />
+      ),
     },
     {
       id: "assistant",

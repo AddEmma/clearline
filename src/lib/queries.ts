@@ -45,6 +45,7 @@ interface RawRequestRow {
   dev_stage: string | null;
   released_at: string | null;
   release_note: string | null;
+  displaced_by_id: string | null;
 }
 
 interface RawUpdateRow {
@@ -97,6 +98,7 @@ export function parseDiscoveryDetails(
       return null;
     }
     const keys: Array<keyof DiscoveryDetails> = [
+      "proposed_solution",
       "intended_users",
       "current_workaround",
       "business_impact",
@@ -180,6 +182,7 @@ function mapRequestRow(
       : "none") as DevStage,
     releasedAt: row.released_at ?? null,
     releaseNote: row.release_note ?? null,
+    displacedById: row.displaced_by_id ?? null,
     needsUpdate,
     needsUpdateReason: reason,
     updates,

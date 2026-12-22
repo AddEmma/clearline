@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import {
   AiAppError,
+  MAX_FOLLOW_UP_QUESTIONS,
   MAX_MESSAGES,
   MAX_MESSAGE_CHARS,
   extractJson,
@@ -43,6 +44,7 @@ const sendSchema = z.object({
   personaTeam: z.string().trim().max(80).optional(),
   personaRole: z.string().trim().min(1).max(40),
   forceSummary: z.boolean().optional(),
+  currentDraft: z.record(z.string(), z.unknown()).optional(),
 });
 
 export async function POST(request: Request) {
@@ -186,6 +188,12 @@ export async function POST(request: Request) {
             similarRequests: Array.isArray(obj.similarRequests)
               ? obj.similarRequests
               : [],
+            questionsAsked:
+              typeof obj.questionsAsked === "number" ? obj.questionsAsked : 0,
+            maxQuestions:
+              typeof obj.maxQuestions === "number"
+                ? obj.maxQuestions
+                : MAX_FOLLOW_UP_QUESTIONS,
             summary:
               state === "ready_for_review"
                 ? normalizeSummary(obj.summary)
@@ -260,12 +268,17 @@ export async function POST(request: Request) {
       similarRequests = findSimilarRequests(text, scopedCandidates, 3);
     }
 
+    const currentDraft = input.currentDraft
+      ? normalizeSummary(input.currentDraft, false)
+      : null;
+
     const turn = await generateDiscoveryTurn({
       history,
       personaName: input.personaName,
       personaTeam: input.personaTeam,
       forceSummary: input.forceSummary,
       similarRequests,
+      currentDraft,
     });
 
     const assistantPayload = JSON.stringify({
@@ -273,8 +286,13 @@ export async function POST(request: Request) {
       message: turn.message,
       covered: turn.covered,
       summary: turn.summary,
+      questionsAsked: turn.questionsAsked,
+      maxQuestions: turn.maxQuestions,
+      askedBundles: turn.askedBundles ?? [],
+      pendingBundle: turn.pendingBundle ?? "",
       quickReplies: turn.quickReplies ?? [],
       similarRequests: turn.similarRequests ?? [],
+      ...(turn.isMetaReply ? { isMetaReply: true } : {}),
       ...(turn.collected ? { collected: turn.collected } : {}),
       ...(turn.pendingGap ? { pendingGap: turn.pendingGap } : {}),
       ...(turn.paused ? { paused: true } : {}),
@@ -303,6 +321,8 @@ export async function POST(request: Request) {
         covered: turn.covered,
         quickReplies: turn.quickReplies ?? [],
         similarRequests: turn.similarRequests ?? [],
+        questionsAsked: turn.questionsAsked,
+        maxQuestions: turn.maxQuestions,
         summary: turn.summary,
       },
     });

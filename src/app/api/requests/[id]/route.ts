@@ -57,6 +57,7 @@ const updateRequestSchema = z.object({
     .nullable()
     .optional(),
   releaseNote: z.string().trim().max(600).nullable().optional(),
+  displacedById: z.string().trim().max(40).nullable().optional(),
   reason: z
     .string()
     .trim()
@@ -106,6 +107,7 @@ function buildChanges(
     devStage: DevStage;
     releasedAt: string | null;
     releaseNote: string | null;
+    displacedById: string | null;
   }
 ): { changes: FieldChange[]; hasMaterialChange: boolean } {
   const changes: FieldChange[] = [];
@@ -187,6 +189,17 @@ function buildChanges(
       field: "Production release",
       from: existing.releasedAt || "—",
       to: next.releasedAt ? `Live (${next.releasedAt})` : "Live",
+    });
+    hasMaterialChange = true;
+  }
+
+  const prevDisplaced = existing.displacedById || null;
+  const nextDisplaced = next.displacedById || null;
+  if (prevDisplaced !== nextDisplaced) {
+    changes.push({
+      field: "Displaced by",
+      from: prevDisplaced || "None",
+      to: nextDisplaced || "None",
     });
     hasMaterialChange = true;
   }
@@ -280,6 +293,12 @@ export async function PATCH(
         body?.releasedAt === "" ? null : body?.releasedAt ?? null,
       releaseNote:
         body?.releaseNote === "" ? null : body?.releaseNote ?? null,
+      displacedById:
+        body?.displacedById === ""
+          ? null
+          : body?.displacedById === undefined
+            ? undefined
+            : body.displacedById,
     };
 
     const parsed = updateRequestSchema.safeParse(normalizedBody);
@@ -418,6 +437,38 @@ export async function PATCH(
         ? null
         : input.complianceNote?.trim() || null;
 
+    let nextDisplacedById: string | null;
+    if (
+      nextStatus === "Done" ||
+      nextStatus === "Declined" ||
+      nextStatus === "Withdrawn"
+    ) {
+      nextDisplacedById = null;
+    } else {
+      nextDisplacedById =
+        input.displacedById !== undefined
+          ? input.displacedById
+          : existing.displacedById;
+    }
+
+    if (nextDisplacedById) {
+      if (nextDisplacedById === id) {
+        return NextResponse.json(
+          { error: "A request cannot be prioritized behind itself." },
+          { status: 400 }
+        );
+      }
+      const refExists = db
+        .prepare("SELECT id FROM requests WHERE id = ?")
+        .get(nextDisplacedById) as { id: string } | undefined;
+      if (!refExists) {
+        return NextResponse.json(
+          { error: `Referenced request "${nextDisplacedById}" does not exist.` },
+          { status: 400 }
+        );
+      }
+    }
+
     const { changes, hasMaterialChange } = buildChanges(existing, {
       status: nextStatus,
       priority: input.priority,
@@ -430,6 +481,7 @@ export async function PATCH(
       devStage: nextDevStage,
       releasedAt: nextReleasedAt,
       releaseNote: nextReleaseNote,
+      displacedById: nextDisplacedById,
     });
 
     const actionType =
@@ -456,6 +508,7 @@ export async function PATCH(
           dev_stage = ?,
           released_at = ?,
           release_note = ?,
+          displaced_by_id = ?,
           latest_update_summary = ?,
           latest_update_at = ?,
           updated_at = ?
@@ -474,6 +527,7 @@ export async function PATCH(
         nextDevStage,
         nextReleasedAt,
         nextReleaseNote,
+        nextDisplacedById,
         input.reason,
         today,
         today,

@@ -71,6 +71,7 @@ export function toSheetRequestRow(req: RequestRecord): Record<string, string> {
     compliance_note: req.complianceNote ?? "",
     latest_update_summary: req.latestUpdateSummary,
     latest_update_at: req.latestUpdateAt,
+    proposed_solution: d.proposed_solution ?? "",
     intended_users: d.intended_users ?? "",
     current_workaround: d.current_workaround ?? "",
     business_impact: d.business_impact ?? "",
@@ -85,6 +86,7 @@ export function toSheetRequestRow(req: RequestRecord): Record<string, string> {
     dev_stage: req.devStage ?? "none",
     released_at: req.releasedAt ?? "",
     release_note: req.releaseNote ?? "",
+    displaced_by_id: req.displacedById ?? "",
     created_at: req.submittedAt,
     submitted_at: req.submittedAt,
     updated_at: req.updatedAt,
@@ -250,6 +252,7 @@ function extractIncomingDiscovery(
   row: Record<string, unknown>
 ): string | null {
   const keys: Array<keyof DiscoveryDetails> = [
+    "proposed_solution",
     "intended_users",
     "current_workaround",
     "business_impact",

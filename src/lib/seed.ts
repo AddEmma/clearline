@@ -37,6 +37,7 @@ export interface SeedRequest {
   latestUpdateAt: string;
   submittedAt: string;
   updatedAt: string;
+  displacedById?: string | null;
   updates: SeedUpdate[];
 }
 
@@ -385,10 +386,11 @@ export const SEED_REQUESTS: SeedRequest[] = [
     complianceStatus: "none",
     complianceNote: null,
     latestUpdateSummary:
-      "Shifted from Q4 Sprint S4 to Q1 Sprint S2 after urgent payment-audit work took priority.",
+      "Shifted from Q4 Sprint S4 to Q1 Sprint S2 after urgent handover discrepancy alert (O6) took P1 engineering capacity.",
     latestUpdateAt: "2026-12-14",
     submittedAt: "2026-09-14",
     updatedAt: "2026-12-14",
+    displacedById: "O6",
     updates: [
       {
         editorName: "Rashida",
@@ -424,9 +426,14 @@ export const SEED_REQUESTS: SeedRequest[] = [
             from: "Estimate: Q4 Sprint S4, 16 Nov 2026 to 27 Nov 2026",
             to: "Estimate: Q1 Sprint S2, 18 Jan 2027 to 29 Jan 2027",
           },
+          {
+            field: "Displaced by",
+            from: "None",
+            to: "O6",
+          },
         ],
         reason:
-          "Shifted from Q4 Sprint S4 to Q1 Sprint S2 after urgent payment-audit work took priority.",
+          "Shifted from Q4 Sprint S4 to Q1 Sprint S2 after urgent handover discrepancy alert (O6) took P1 engineering capacity.",
         createdAt: "2026-12-14",
       },
     ],

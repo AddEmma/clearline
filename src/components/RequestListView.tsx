@@ -231,7 +231,7 @@ export function RequestListView({
                   )}
                 </div>
 
-                <div className="min-w-0">
+                <div className="flex min-w-0 flex-col items-start gap-1">
                   <TimingBadge
                     status={req.status}
                     timingType={req.timingType}
@@ -239,6 +239,18 @@ export function RequestListView({
                     nextReviewLabel={req.nextReviewLabel}
                     variant="cell"
                   />
+                  {req.displacedById && (
+                    <span
+                      className="inline-flex items-center rounded border px-1.5 py-0.5 font-mono text-[10px] font-medium"
+                      style={{
+                        backgroundColor: "var(--amber-bg)",
+                        borderColor: "var(--amber-border)",
+                        color: "var(--amber-text)",
+                      }}
+                    >
+                      Prioritized behind {req.displacedById}
+                    </span>
+                  )}
                 </div>
 
                 <div className="min-w-0">
@@ -330,6 +342,18 @@ export function RequestListView({
                     nextReviewLabel={req.nextReviewLabel}
                     variant="cell"
                   />
+                  {req.displacedById && (
+                    <span
+                      className="inline-flex items-center rounded border px-1.5 py-0.5 font-mono text-[10px] font-medium"
+                      style={{
+                        backgroundColor: "var(--amber-bg)",
+                        borderColor: "var(--amber-border)",
+                        color: "var(--amber-text)",
+                      }}
+                    >
+                      Prioritized behind {req.displacedById}
+                    </span>
+                  )}
                   {isProduct && req.needsUpdate && (
                     <button
                       type="button"
@@ -418,6 +442,18 @@ export function RequestListView({
                     nextReviewLabel={req.nextReviewLabel}
                     variant="card"
                   />
+                  {req.displacedById && (
+                    <span
+                      className="inline-flex items-center rounded border px-1.5 py-0.5 font-mono text-[10px] font-medium"
+                      style={{
+                        backgroundColor: "var(--amber-bg)",
+                        borderColor: "var(--amber-border)",
+                        color: "var(--amber-text)",
+                      }}
+                    >
+                      Prioritized behind {req.displacedById}
+                    </span>
+                  )}
                   {isProduct && req.needsUpdate && (
                     <button
                       type="button"

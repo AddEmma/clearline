@@ -13,7 +13,7 @@ const globalForDb = globalThis as unknown as {
   __requestTrackerDemoSchemaVersion?: number;
 };
 
-const SCHEMA_VERSION = 6;
+const SCHEMA_VERSION = 7;
 
 function shouldSeedDemoData(): boolean {
   return process.env.SEED_DEMO_DATA === "true";
@@ -77,7 +77,8 @@ function initSchema(
       discovery_details_json TEXT,
       dev_stage TEXT NOT NULL DEFAULT 'none',
       released_at TEXT,
-      release_note TEXT
+      release_note TEXT,
+      displaced_by_id TEXT
     );
 
     CREATE TABLE IF NOT EXISTS request_updates (
@@ -141,6 +142,7 @@ function initSchema(
     ["dev_stage", "TEXT NOT NULL DEFAULT 'none'"],
     ["released_at", "TEXT"],
     ["release_note", "TEXT"],
+    ["displaced_by_id", "TEXT"],
   ];
 
   for (const [colName, colType] of newCols) {
@@ -161,6 +163,16 @@ function initSchema(
       SET dev_stage = 'user_engagement'
       WHERE status = 'Under review' AND (dev_stage IS NULL OR dev_stage = 'none');
   `);
+
+  if (isDemo) {
+    db.exec(`
+      UPDATE requests
+        SET displaced_by_id = 'O6'
+        WHERE id = 'L14'
+          AND (displaced_by_id IS NULL OR displaced_by_id = '')
+          AND EXISTS (SELECT 1 FROM requests WHERE id = 'O6');
+    `);
+  }
 
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_requests_conversation_id
@@ -310,13 +322,13 @@ function seedData(db: DatabaseSync): void {
       status, priority, roadmap_link, timing_type, timing_label, timing_end_date,
       next_review_label, next_review_date, compliance_status, compliance_note,
       latest_update_summary, latest_update_at, submitted_at, updated_at,
-      dev_stage, released_at, release_note
+      dev_stage, released_at, release_note, displaced_by_id
     ) VALUES (
       ?, ?, ?, ?, ?, ?, ?,
       ?, ?, ?, ?, ?, ?,
       ?, ?, ?, ?,
       ?, ?, ?, ?,
-      ?, ?, ?
+      ?, ?, ?, ?
     )
   `);
 
@@ -365,7 +377,8 @@ function seedData(db: DatabaseSync): void {
               ? "user_engagement"
               : "none",
         req.status === "Done" ? req.latestUpdateAt : null,
-        null
+        null,
+        req.displacedById ?? null
       );
 
       for (const update of req.updates) {

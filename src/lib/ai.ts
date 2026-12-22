@@ -1,7 +1,9 @@
 import { getRequesterStage } from "./rules";
 import {
+  PRIORITIES,
   TEAMS,
   type DiscoveryDetails,
+  type PriorityLevel,
   type RequestRecord,
   type RequestStatus,
   type TeamName,
@@ -15,6 +17,8 @@ export const MAX_ATTEMPTS = 3;
 export const MAX_MESSAGES = 80;
 export const MAX_MESSAGE_CHARS = 4000;
 export const MAX_FIELD_CHARS = 8000;
+export const MAX_FOLLOW_UP_QUESTIONS = 3;
+export const NOT_SPECIFIED_LABEL = "Not specified";
 
 export const DISCOVERY_AREAS = [
   "requester",
@@ -61,6 +65,7 @@ export interface ChatSummary {
   requester_name: string;
   department: string;
   problem_statement: string;
+  proposed_solution: string;
   intended_users: string;
   current_workaround: string;
   business_impact: string;
@@ -77,11 +82,10 @@ export const REQUIRED_CHAT_FIELDS: ReadonlyArray<keyof ChatSummary> = [
   "requester_name",
   "department",
   "problem_statement",
-  "desired_outcome",
 ];
 
 export const CHAT_REQUEST_FIELDS: readonly ChatRequestFieldDef[] = [
-  { key: "title", label: "Title", max: 200, long: false, required: true },
+  { key: "title", label: "Feature Request Title", max: 200, long: false, required: true },
   {
     key: "requester_name",
     label: "Requester name",
@@ -98,42 +102,49 @@ export const CHAT_REQUEST_FIELDS: readonly ChatRequestFieldDef[] = [
   },
   {
     key: "problem_statement",
-    label: "Problem",
+    label: "Problem Statement",
     max: MAX_FIELD_CHARS,
     long: true,
     required: true,
   },
   {
+    key: "proposed_solution",
+    label: "Proposed Solution",
+    max: MAX_FIELD_CHARS,
+    long: true,
+    required: false,
+  },
+  {
     key: "intended_users",
-    label: "Intended users",
+    label: "Affected Users / Stakeholders",
     max: MAX_FIELD_CHARS,
     long: true,
     required: false,
   },
   {
     key: "current_workaround",
-    label: "Current workaround",
+    label: "Current Process / Workaround",
     max: MAX_FIELD_CHARS,
     long: true,
     required: false,
   },
   {
     key: "business_impact",
-    label: "Business impact",
+    label: "Business Impact",
     max: MAX_FIELD_CHARS,
     long: true,
     required: false,
   },
   {
     key: "desired_outcome",
-    label: "Desired outcome",
+    label: "Expected Outcome",
     max: MAX_FIELD_CHARS,
     long: true,
-    required: true,
+    required: false,
   },
   {
     key: "urgency",
-    label: "Urgency",
+    label: "Priority / Urgency",
     max: 1000,
     long: false,
     required: false,
@@ -147,14 +158,14 @@ export const CHAT_REQUEST_FIELDS: readonly ChatRequestFieldDef[] = [
   },
   {
     key: "platform",
-    label: "Platform / system",
+    label: "Platform / System Affected",
     max: 500,
     long: false,
     required: false,
   },
   {
     key: "constraints",
-    label: "Constraints and dependencies",
+    label: "Constraints or Additional Notes",
     max: MAX_FIELD_CHARS,
     long: true,
     required: false,
@@ -173,6 +184,11 @@ export interface DiscoveryTurn {
   message: string;
   covered: DiscoveryArea[];
   summary: ChatSummary | null;
+  questionsAsked: number;
+  maxQuestions: number;
+  askedBundles?: string[];
+  pendingBundle?: string;
+  isMetaReply?: boolean;
   quickReplies?: string[];
   similarRequests?: SimilarRequestMatch[];
   collected?: Partial<ChatSummary>;
@@ -241,6 +257,34 @@ export function validateConversationId(id: unknown): string {
   return id;
 }
 
+export function mapUrgencyToPriority(urgency: string): PriorityLevel {
+  const raw = String(urgency || "").trim();
+  if (!raw || isPlaceholderNotSpecified(raw)) return "Not yet assigned";
+
+  const exact = PRIORITIES.find(
+    (p) => p.toLowerCase() === raw.toLowerCase()
+  );
+  if (exact) return exact;
+
+  if (/\b(?:p1|critical|blocker|blocking|sev\s*1)\b/i.test(raw)) {
+    return "Requester scored P1";
+  }
+  if (
+    /\b(?:p2|high[\s-]*priority|high[\s-]*urgency|^high$|urgent|asap|as\s+soon\s+as\s+possible|top[\s-]*priority|immediate(?:ly)?)\b/i.test(
+      raw
+    )
+  ) {
+    return "P2 — High";
+  }
+  if (/\b(?:p3|medium[\s-]*priority|^medium$|normal|this\s+quarter)\b/i.test(raw)) {
+    return "P3 — Normal";
+  }
+  if (/\b(?:p4|low[\s-]*priority|^low$|nice[\s-]*to[\s-]*have|no\s+rush)\b/i.test(raw)) {
+    return "P4 — Low";
+  }
+  return "Not yet assigned";
+}
+
 export function mapDepartmentToTeam(
   department: string,
   fallbackTeam?: string
@@ -278,6 +322,26 @@ export function mapDepartmentToTeam(
   return "Not stated";
 }
 
+export function isPlaceholderNotSpecified(value: string): boolean {
+  const cleaned = String(value || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[.!?,;:\s]+$/g, "")
+    .trim();
+  if (!cleaned) return true;
+  return [
+    "not specified",
+    "not stated",
+    "unspecified",
+    "n/a",
+    "na",
+    "none",
+    "unknown",
+    "tbd",
+    "to be determined",
+  ].includes(cleaned);
+}
+
 export function buildGreeting(
   personaName?: string,
   personaTeam?: string
@@ -287,18 +351,26 @@ export function buildGreeting(
   const hasKnownTeam = Boolean(team && TEAMS.includes(team as TeamName));
 
   if (name && hasKnownTeam) {
-    return `Hi ${name}! Share as much or as little as you have (pre-filled for **${name}** · **${team}**).\n\nI'll extract the key details automatically, check for similar requests already in Clearline, and only ask what's missing so we finish fast.`;
+    return `Hi ${name}! Describe the problem or feature idea you'd like to submit (pre-filled for **${name}** · **${team}**). I'll extract the details, ask at most 3 targeted follow-up questions if anything critical is missing, and draft a structured request for your review and approval.`;
   }
   if (name) {
-    return `Hi ${name}! Share what you're trying to solve — paste rough notes if you have them.\n\nI'll structure the request, check for existing items, and only ask for gaps.`;
+    return `Hi ${name}! Describe the problem or feature idea you'd like to submit. I'll extract the details, ask at most 3 targeted follow-up questions if anything critical is missing, and draft a structured request for your review and approval.`;
   }
-  return "Hi! Share your problem or feature idea — rough notes are completely fine. I'll structure everything automatically and only ask what's missing.";
+  return "Describe the problem or feature idea you'd like to submit. I'll extract the details, ask at most 3 targeted follow-up questions if anything critical is missing, and draft a structured request for your review and approval.";
 }
 
 const SUMMARY_ALIASES: Record<string, keyof ChatSummary> = {
   team: "department",
   problem: "problem_statement",
+  solution: "proposed_solution",
+  proposed_feature: "proposed_solution",
+  affected_users: "intended_users",
+  stakeholders: "intended_users",
+  current_process: "current_workaround",
+  expected_outcome: "desired_outcome",
+  priority: "urgency",
   notes: "constraints",
+  additional_notes: "constraints",
   dependencies: "constraints",
   system: "platform",
 };
@@ -362,6 +434,7 @@ export function normalizeSummary(
     requester_name: "",
     department: "",
     problem_statement: "",
+    proposed_solution: "",
     intended_users: "",
     current_workaround: "",
     business_impact: "",
@@ -387,6 +460,9 @@ export function normalizeSummary(
     if (f.key === "platform") {
       str = stripMarkdownFormatting(str);
     }
+    if (!f.required && isPlaceholderNotSpecified(str)) {
+      str = "";
+    }
     out[f.key] = str.slice(0, f.max);
   }
 
@@ -406,6 +482,7 @@ export function extractDiscoveryDetails(
   summary: Partial<ChatSummary>
 ): DiscoveryDetails | null {
   const keys: Array<keyof DiscoveryDetails> = [
+    "proposed_solution",
     "intended_users",
     "current_workaround",
     "business_impact",
@@ -420,7 +497,7 @@ export function extractDiscoveryDetails(
   let hasAny = false;
   for (const key of keys) {
     const val = String(summary[key] ?? "").trim();
-    if (val) {
+    if (val && !isPlaceholderNotSpecified(val)) {
       out[key] = val;
       hasAny = true;
     }
@@ -467,6 +544,7 @@ const STOP_WORDS = new Set([
   "system",
   "feature",
   "request",
+  "requests",
   "team",
   "users",
   "user",
@@ -478,6 +556,55 @@ const STOP_WORDS = new Set([
   "currently",
   "manual",
   "manually",
+  "treesyt",
+  "agent",
+  "agents",
+  "manager",
+  "managers",
+  "manage",
+  "managed",
+  "managing",
+  "management",
+  "portal",
+  "mobile",
+  "web",
+  "app",
+  "sheet",
+  "sheets",
+  "google",
+  "form",
+  "forms",
+  "track",
+  "tracking",
+  "status",
+  "view",
+  "submit",
+  "review",
+  "approve",
+  "approval",
+  "approvals",
+  "reject",
+  "high",
+  "priority",
+  "goal",
+  "improve",
+  "reduce",
+  "provide",
+  "better",
+  "efficiently",
+  "available",
+  "implementation",
+  "possible",
+  "process",
+  "introduce",
+  "allow",
+  "enable",
+  "monitor",
+  "utilize",
+  "utilization",
+  "allocated",
+  "balances",
+  "remaining",
 ]);
 
 function tokenizeMeaningful(text: string): string[] {
@@ -518,8 +645,16 @@ export function findSimilarRequests(
       }
     }
 
-    // Require strong relevance (at least 1 title hit + total score >= 4, or >= 5 overall)
-    if ((titleHits >= 1 && overlapScore >= 4) || overlapScore >= 5) {
+    // Require genuine core topic overlap in the title (avoid false matches on long prompts)
+    const isLongQuery = queryTokens.length >= 10;
+    const isStrongMatch =
+      titleHits >= 2 ||
+      (!isLongQuery &&
+        titleHits === 1 &&
+        titleTokens.length <= 2 &&
+        overlapScore >= 4);
+
+    if (isStrongMatch) {
       scored.push({
         score: overlapScore,
         match: {
@@ -539,47 +674,64 @@ export function findSimilarRequests(
     .map((x) => x.match);
 }
 
-// ─── Prompts (OpenRouter Mode — Fast, Helpful & Concise) ────
+// ─── Prompts (OpenRouter Mode — Intelligent 3-Question PM Analyst) ───
 
-const DISCOVERY_PROMPT = `You are a sharp, practical Senior Product Manager helping a colleague frame a feature request quickly — in 2 to 3 short turns whenever possible.
+const DISCOVERY_PROMPT = `You are an experienced Product Management Analyst helping a colleague turn a problem or feature idea into a complete, stakeholder-ready feature request.
 
-GOAL
-- Minimize the requester's time while genuinely helping them clarify their issue.
-- Extract EVERY detail they already gave upfront — NEVER re-ask anything already stated or implied.
-- Suggest concise, plain-English phrasing instead of interrogating them like a form.
-- If they shared enough to move forward, jump straight to ready_for_review and put minor unknowns into open_questions.
+CORE PRINCIPLE
+Understand first -> Ask only what is missing (0 to 3 follow-up questions max) -> Generate structured feature request -> User reviews and approves before submission.
 
-COMMUNICATION STYLE
-- Warm, crisp, practical (2 to 3 sentences max).
-- Briefly reflect what you captured ("Got it — weekly budget approval in TreeSyt for field agents & managers...") before asking for the 1–2 missing details that actually change scoping.
-- Never invent names, teams, owners, deadlines, estimates, priorities, or approvals.
-- Never say the request has been saved, logged, or submitted.
-- If the requester indicates they no longer need the request or an existing request already covers it (e.g. "then it's okay", "don't need it", "never mind"), STOP asking discovery questions immediately, acknowledge politely, and offer ["Start a new request"] as quickReplies.
-- Keep "platform" concise (under 200 chars, system names only like "TreeSyt Web & Mobile"). Put requirements, history, rules, and notes into "constraints". Never put markdown "**" markers inside JSON summary values.
+CRITICAL RULES
+1. Extract EVERY detail the user already gave (title, problem_statement, proposed_solution, intended_users, current_workaround, business_impact, desired_outcome, platform, urgency, target_date, constraints). NEVER re-ask anything already stated or implied.
+2. Ask at most 3 follow-up questions total (default maximum). If the initial message already gives a clear problem and sufficient context (e.g., users + outcome/solution or users + current process/impact), SKIP questioning completely and return state="ready_for_review" immediately.
+3. Combine related missing details into one clear, contextual question. Do NOT ask generic checklist questions one field at a time.
+4. ZERO CONVERSATIONAL FILLER. Never start a question with intros like:
+   - "Thanks, that clarifies..."
+   - "Understood — ..."
+   - "Good context on..."
+   - "Got it — ..."
+   - "Thanks for sharing..."
+   Ask the next relevant question directly.
+5. Never invent names, teams, owners, deadlines, estimates, priorities, approvals, or technical details. Leave genuinely unavailable optional fields as empty strings ("") — the UI displays them as "Not specified".
+6. Never say the request has been saved, logged, or submitted.
+7. If the user says they no longer need the request or an existing request covers it, stop asking immediately and offer ["Start a new request"] as quickReplies.
+8. Keep "platform" concise (system names only, under 200 chars). Plain text only inside summary JSON values (no markdown "**").
+9. "title" MUST be a short, crisp feature title (3 to 7 words, max 60 chars) — NEVER a sentence, description, or truncated clause.
+10. PRD Honest Timing: Never invent, estimate, or ask for a delivery ETA or estimated time; leave "target_date" empty ("") unless the requester explicitly named a concrete external deadline.
 
-WHAT TO COVER
-requester, problem, users, workaround, impact, outcome, urgency, platform.
+EXAMPLE
+User: "We need a Weekly Budget feature."
+Assistant: {"state":"asking","message":"Who should manage and access the weekly budgets, and what should they be able to do?","covered":[],"quickReplies":["Agents & agent managers","Finance team","Ops coordinators"],"summary":null}
+User: "Agents and agent managers."
+Assistant: {"state":"asking","message":"How are weekly budgets currently managed, and what problems does the current process create?","covered":["users"],"quickReplies":["Google Forms / spreadsheets","WhatsApp & email","No process today"],"summary":null}
+User: "We use Google Forms, and tracking approvals and expenditures is difficult."
+Assistant: {"state":"ready_for_review","message":"I drafted the structured feature request below for your review and approval.","covered":["requester","problem","users","workaround","impact"],"quickReplies":[],"summary":{"title":"Weekly Budget Management","requester_name":"","department":"","problem_statement":"Weekly budgets are currently managed through Google Forms, making it difficult to track approvals and expenditures.","proposed_solution":"Add a Weekly Budget feature allowing agents and agent managers to manage and track budgets, approvals, and expenditures.","intended_users":"Agents and agent managers","current_workaround":"Google Forms","business_impact":"Difficulty tracking budget approvals and expenditures.","desired_outcome":"","urgency":"","target_date":"","platform":"","constraints":"","open_questions":[]}}
+
+REVIEW EDIT MODE
+When CURRENT DRAFT is provided (the user is asking for edits after the draft was generated), apply ONLY the user's requested corrections to the relevant fields, keep every other field unchanged, and return state="ready_for_review" with the complete updated summary.
 
 OUTPUT FORMAT (MANDATORY)
 Reply with ONE JSON object and nothing else:
 
-While discovering:
-{"state":"asking","message":"<brief acknowledgement + concise question on missing gap(s)>","covered":["<areas covered>"],"quickReplies":["<2-4 short 1-click answer chips tailored to your question>"],"summary":null}
+While asking a follow-up question:
+{"state":"asking","message":"<direct contextual question with zero filler preamble>","covered":["<areas covered>"],"quickReplies":["<2-4 short 1-click answer chips tailored to your question>"],"summary":null}
 
 When ready for review:
-{"state":"ready_for_review","message":"<one short sentence inviting the requester to review and submit>","covered":["requester","problem","users","workaround","impact","outcome","urgency","platform"],"quickReplies":[],"summary":{"title":"","requester_name":"","department":"","problem_statement":"","intended_users":"","current_workaround":"","business_impact":"","desired_outcome":"","urgency":"","target_date":"","platform":"","constraints":"","open_questions":["<anything still unknown or assumed>"]}}`;
+{"state":"ready_for_review","message":"<one concise sentence inviting the user to review, edit, or approve and submit>","covered":["<areas covered>"],"quickReplies":[],"summary":{"title":"","requester_name":"","department":"","problem_statement":"","proposed_solution":"","intended_users":"","current_workaround":"","business_impact":"","desired_outcome":"","urgency":"","target_date":"","platform":"","constraints":"","open_questions":[]}}`;
 
-const SUMMARY_PROMPT = `You turn a feature-request discovery conversation into a structured summary for review by the requester.
+const SUMMARY_PROMPT = `You turn a feature-request conversation (and optional current draft) into a clean, structured 10-section feature request for review and approval.
 
 Rules:
-- Use only information the requester actually stated. Never invent names, teams, dates, owners or decisions.
-- Leave a field as an empty string if it was not discussed.
+- Use only information the requester actually stated. Never invent names, teams, dates, owners, technical choices, or decisions.
+- Leave any genuinely unavailable optional field as an empty string "" (the review card displays it as "Not specified").
+- Write clear, professional, human-friendly language suitable for Product Managers, developers, and business stakeholders.
+- "title" MUST be a short, crisp feature title (3 to 7 words, max 60 chars) — NEVER a sentence, description, or truncated clause.
+- Never invent, estimate, or ask for a delivery ETA or estimated time; leave "target_date" empty ("") unless the requester explicitly named a concrete external deadline.
 - Keep "platform" concise (system names only, under 200 characters). Put notes, rules, and dependencies in "constraints".
-- Put anything unclear, assumed or missing in open_questions.
 - Plain text only (no markdown ** bold markers inside field values).
 
 Reply with ONE JSON object and nothing else, with exactly these keys:
-{"title":"","requester_name":"","department":"","problem_statement":"","intended_users":"","current_workaround":"","business_impact":"","desired_outcome":"","urgency":"","target_date":"","platform":"","constraints":"","open_questions":[]}`;
+{"title":"","requester_name":"","department":"","problem_statement":"","proposed_solution":"","intended_users":"","current_workaround":"","business_impact":"","desired_outcome":"","urgency":"","target_date":"","platform":"","constraints":"","open_questions":[]}`;
 
 // ─── OpenRouter Client ──────────────────────────────────────
 
@@ -771,6 +923,8 @@ function parseTurn(text: string, finishReason: string): DiscoveryTurn {
       message,
       covered: normalizeCovered(obj.covered) ?? [],
       quickReplies,
+      questionsAsked: 0,
+      maxQuestions: MAX_FOLLOW_UP_QUESTIONS,
       summary:
         state === "ready_for_review" ? normalizeSummary(obj.summary) : null,
     };
@@ -781,6 +935,8 @@ function parseTurn(text: string, finishReason: string): DiscoveryTurn {
       state: "ready_for_review",
       message: "",
       covered: [],
+      questionsAsked: 0,
+      maxQuestions: MAX_FOLLOW_UP_QUESTIONS,
       summary: null,
     };
   }
@@ -799,25 +955,37 @@ function parseTurn(text: string, finishReason: string): DiscoveryTurn {
     );
   }
 
-  return { state: "asking", message: raw, covered: [], summary: null };
+  return {
+    state: "asking",
+    message: raw,
+    covered: [],
+    questionsAsked: 0,
+    maxQuestions: MAX_FOLLOW_UP_QUESTIONS,
+    summary: null,
+  };
 }
 
 async function requestSummary(
-  history: ChatHistoryMessage[]
+  history: ChatHistoryMessage[],
+  currentDraft?: Partial<ChatSummary> | null
 ): Promise<ChatSummary> {
   const transcript = history
     .map(
       (m) =>
-        `${m.role === "user" ? "Requester" : "Product Manager"}: ${displayTextOf(m.content, m.role)}`
+        `${m.role === "user" ? "Requester" : "Product Analyst"}: ${displayTextOf(m.content, m.role)}`
     )
     .join("\n");
+
+  const draftContext = currentDraft
+    ? `\n\nCurrent draft JSON (preserve existing details unless changed in transcript):\n${JSON.stringify(currentDraft)}`
+    : "";
 
   const reply = await callOpenRouter(
     [
       { role: "system", content: SUMMARY_PROMPT },
       {
         role: "user",
-        content: `Discovery conversation transcript:\n\n${transcript}`,
+        content: `Feature request conversation transcript:\n\n${transcript}${draftContext}`,
       },
     ],
     1200
@@ -832,6 +1000,50 @@ async function requestSummary(
     );
   }
   return summary;
+}
+
+export function stripConversationalFiller(text: string): string {
+  let cleaned = String(text || "").trim();
+  if (!cleaned) return "";
+
+  const leadInPatterns = [
+    /^(?:thanks|thank you)(?:[\s,!—–\-]+(?:that|this|for|noted|appreciate|very|so|great|helpful|clarifies|makes)[^.?!\n]*[.!?\n]+)\s*/i,
+    /^(?:understood|got it|noted|great|perfect|awesome|makes sense|good context|great context|helpful context)(?:[\s,!—–\-]+[^.?!\n]*[.!?\n]+)\s*/i,
+    /^(?:understood|got it|noted|thanks|thank you|good context|great context)[,!—–\-]+\s*/i,
+  ];
+
+  for (let pass = 0; pass < 2; pass++) {
+    for (const re of leadInPatterns) {
+      const next = cleaned.replace(re, "").trim();
+      if (next.length >= 12) {
+        cleaned = next;
+      }
+    }
+  }
+
+  return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+}
+
+export function countFollowUpQuestions(history: ChatHistoryMessage[]): number {
+  let seenUser = false;
+  let count = 0;
+  for (const m of history) {
+    if (m.role === "user") {
+      seenUser = true;
+      continue;
+    }
+    const obj = extractJson(m.content);
+    if (obj?.paused === true) {
+      seenUser = false;
+      count = 0;
+      continue;
+    }
+    if (!seenUser) continue;
+    if (obj?.state === "asking" && obj?.isMetaReply !== true) {
+      count += 1;
+    }
+  }
+  return count;
 }
 
 // ─── Smart Local Signal Extraction & Fast Guided Assistant ──
@@ -950,24 +1162,42 @@ function deriveShortTitle(problemText: string): string {
     .replace(/^problem\s+statement\s*[:–—-]\s*/i, "")
     .trim();
   const firstClause =
-    clean.split(/[.!?\n;]|(?:\s+(?:currently|where|because|causing)\s+)/i)[0]?.trim() ||
-    clean;
+    clean.split(
+      /[.!?\n;:]|\s+[–—-]\s+|\s*,\s*(?:specifically|especially|including|such\s+as|where|which|that|so\s+that)\b|\s+(?:specifically|especially|currently|where|because|causing|so\s+that|in\s+order\s+to|allowing|enabling|that\s+allows|which\s+allows)\b/i
+    )[0]?.trim() || clean;
   const trimmed = firstClause
-    .replace(/^(?:we need|i need|we want|i want|please add|add|build|create)\s+(?:a|an|the)?\s*/i, "")
+    .replace(
+      /^(?:(?:we|i)\s+(?:need|want|would\s+like)|(?:we|i)'d\s+like|please)\s+(?:(?:to\s+)?(?:introduce|add|build|create|implement|launch|develop|enable|have|support|provide)\s+)?(?:(?:a|an|the)\s+)?/i,
+      ""
+    )
+    .replace(
+      /^(?:to\s+)?(?:introduce|add|build|create|implement|the\s+proposed)\s+(?:(?:a|an|the)\s+)?/i,
+      ""
+    )
+    .replace(/\s+feature(?=\s+(?:in|for)\b|$)/i, "")
     .trim();
-  const base = trimmed
+  const rawBase = trimmed
     ? trimmed.charAt(0).toUpperCase() + trimmed.slice(1)
     : clean;
-  if (base.length <= 72) return base;
-  return `${base.slice(0, 69).replace(/\s+\S*$/, "")}…`;
+
+  // Enforce crisp title length (<= 60 chars, <= 8 words) with NO ellipsis truncation
+  const words = rawBase.split(/\s+/).filter(Boolean);
+  let out = "";
+  for (const w of words.slice(0, 8)) {
+    const candidate = out ? `${out} ${w}` : w;
+    if (candidate.length > 60 && out) break;
+    out = candidate;
+  }
+  out = out.replace(/\s+(?:for|to|of|with|in|on|at|by|and|or|the|a|an)$/i, "").trim();
+  return out || rawBase.slice(0, 60).trim();
 }
 
 function extractTimeframeHint(text: string): string {
   const patterns = [
     /\b\d{4}-\d{2}-\d{2}\b/,
-    /\b(?:early|mid|late|end of|by|before)?\s*Q[1-4]\s*(?:20\d{2})?\b/i,
-    /\b(?:by|before|end of|in|around|next)\s+(?:week|month|quarter|year)\b/i,
-    /\b(?:by|before|end of|in|around|next)?\s*(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)(?:\s+\d{1,2})?(?:\s+20\d{2})?\b/i,
+    /\b(?:by|before|end of|around|next|early|mid|late)\s+Q[1-4](?:\s+20\d{2})?\b/i,
+    /\b(?:by|before|end of|around|next)\s+(?:week|month|quarter|year)\b/i,
+    /\b(?:by|before|end of|around|next)\s+(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)(?:\s+\d{1,2})?(?:\s+20\d{2})?\b/i,
   ];
   for (const re of patterns) {
     const m = text.match(re);
@@ -982,12 +1212,19 @@ const LABELED_SECTION_MAP: Array<{
   key: keyof ChatSummary;
   labelPattern: string;
 }> = [
-  { key: "title", labelPattern: "title|feature name|request" },
+  { key: "title", labelPattern: "feature request title|title|feature name|request" },
   { key: "problem_statement", labelPattern: "problem(?: statement)?|issue|pain" },
-  { key: "intended_users", labelPattern: "intended users?|users?|who" },
+  {
+    key: "proposed_solution",
+    labelPattern: "proposed solution|solution|proposed feature|idea",
+  },
+  {
+    key: "intended_users",
+    labelPattern: "affected users?(?:\\s*\\/\\s*stakeholders?)?|intended users?|stakeholders?|users?|who",
+  },
   {
     key: "current_workaround",
-    labelPattern: "current workaround|workaround|today|current process",
+    labelPattern: "current process(?:\\s*\\/\\s*workaround)?|current workaround|workaround|today",
   },
   {
     key: "business_impact",
@@ -995,15 +1232,15 @@ const LABELED_SECTION_MAP: Array<{
   },
   {
     key: "desired_outcome",
-    labelPattern: "desired outcome|outcome|goal|success(?: criteria)?",
+    labelPattern: "expected outcome|desired outcome|outcome|goal|success(?: criteria)?",
   },
-  { key: "urgency", labelPattern: "urgency|priority|why now" },
-  { key: "target_date", labelPattern: "target date|timeframe|deadline" },
-  { key: "platform", labelPattern: "platform(?:\\s*\\/\\s*system)?|system|app" },
+  { key: "urgency", labelPattern: "priority(?:\\s*\\/\\s*urgency)?|urgency|why now" },
+  { key: "target_date", labelPattern: "target date|requested timeframe|timeframe|deadline" },
+  { key: "platform", labelPattern: "platform(?:\\s*\\/\\s*system(?:\\s+affected)?)?|system|app" },
   {
     key: "constraints",
     labelPattern:
-      "constraints?(?:\\s*\\/\\s*notes|\\s+and\\s+dependencies)?|dependencies|notes|requirements",
+      "constraints?(?:\\s+or\\s+additional\\s+notes|\\s*\\/\\s*notes|\\s+and\\s+dependencies)?|additional notes?|dependencies|notes|requirements",
   },
   { key: "open_questions", labelPattern: "open questions?|unknowns?" },
 ];
@@ -1069,19 +1306,48 @@ function detectPlatformLabel(text: string): string {
   return found.join(", ").slice(0, 200);
 }
 
-function extractSentencesMatching(text: string, re: RegExp): string {
-  const sentences = stripMarkdownFormatting(text)
+function splitSentences(text: string): string[] {
+  return stripMarkdownFormatting(text)
     .split(/(?<=[.!?])\s+/)
     .map((s) => s.trim())
     .filter(Boolean);
-  const matched = sentences.filter((s) => re.test(s));
-  return matched.join(" ").trim();
 }
+
+function cleanProposedSolutionText(sentence: string): string {
+  const cleaned = sentence
+    .trim()
+    .replace(/^(?:i|we)\s+want\s+(.+?)\s+to\s+be\s+able\s+to\s+/i, "Enable $1 to ")
+    .replace(/^(?:i|we)\s+would\s+like\s+(.+?)\s+to\s+be\s+able\s+to\s+/i, "Enable $1 to ")
+    .replace(/^(?:i|we)\s+want\s+to\s+/i, "");
+  return cleaned ? cleaned.charAt(0).toUpperCase() + cleaned.slice(1) : "";
+}
+
+const URGENCY_RE =
+  /\b(urgent|blocking|blocker|asap|as\s+soon\s+as\s+possible|critical|high[\s-]+urgency|high[\s-]+priority|medium[\s-]+priority|low[\s-]+priority|top[\s-]+priority|time[\s-]+sensitive|immediate(?:ly)?|deadline|must[\s-]+have|nice[\s-]+to[\s-]+have|before\s+(?:q[1-4]|end of)|needed\s+this\s+quarter|p[1-4]\b)\b/i;
+
+const GOAL_RE =
+  /\b(?:the\s+goal\s+is|goal\s+is\s+to|expected\s+outcome|desired\s+outcome|objective\s+is\s+to|aim\s+is\s+to|success\s+(?:is|looks?\s+like))\b/i;
+
+const SOLUTION_RE =
+  /\b(?:(?:i|we)\s+want\s+.+?\s+to\s+be\s+able\s+to|allow(?:s|ing)?\s+\w+(?:\s+\w+){0,4}\s+to|should\s+be\s+able\s+to|should\s+be\s+forwarded\s+to|should\s+support|enable(?:s|ing)?\s+\w+(?:\s+\w+){0,4}\s+to|(?:build|add|create|introduce)\s+(?:a|an|the)\s+[^.?!]{8,}\b(?:that|to|with|for)\b|(?:feature|module|tool|workflow|dashboard|system)\s+that)\b/i;
+
+const WORKAROUND_RE =
+  /\b(?:currently\b|today\s+we\b|we\s+use\b|use\s+(?:google\s+forms?|google\s+sheets?|excel|spreadsheets?|whatsapp|email|paper)|handled\s+(?:in|via|through|manually)|managed\s+(?:in|via|through|manually)|manually\s+(?:track|manage|enter|reconcil|log|check|process|submit)|copy[- ]paste|by\s+hand)\b/i;
+
+const IMPACT_RE =
+  /\b(?:makes?\s+it\s+difficult|difficult\s+to|hard\s+to|causes?|causing|results?\s+in|leads?\s+to|hours?|minutes?|cost|loss(?:es)?|delay(?:s|ed)?|duplicate(?:s)?|errors?|mistakes?|overspend(?:ing)?|expenditures?|bottleneck|slow|mismatch(?:es)?|waste(?:s|d)?|risk|compliance|audit|frustrat(?:ing|ed|ion)?)\b/i;
+
+const PLATFORM_DECL_RE =
+  /\b(?:should\s+be\s+available\s+on|available\s+on|live\s+(?:in|on)|supported\s+on)\b/i;
+
+const FALLBACK_OUTCOME_RE =
+  /\b(real[- ]time|single source|faster|reduce|improve|automate|visibility|accurate|audit\s+(?:trail|history)|reconcil(?:e|iation)|alert|notify|export|review\s+and\s+approve|should maintain)\b/i;
 
 export function extractSignalsFromText(rawText: string): Partial<ChatSummary> {
   const labeled = parseLabeledSections(rawText);
   const out: Partial<ChatSummary> = { ...labeled };
   const cleanAll = stripMarkdownFormatting(rawText);
+  const sentences = splitSentences(cleanAll);
 
   // Guard platform length — never let a long notes block stay inside platform
   if (out.platform && out.platform.length > 220) {
@@ -1103,67 +1369,153 @@ export function extractSignalsFromText(rawText: string): Partial<ChatSummary> {
     const userGroups: Array<[RegExp, string]> = [
       [/\bfield\s+agents?\b/i, "Field agents"],
       [/\bagent\s+managers?\b/i, "Agent managers"],
+      [/\blogistics\s+managers?\b/i, "Logistics managers"],
       [/\bwarehouse\s+managers?\b/i, "Warehouse managers"],
       [/\bwarehouse\s+staff\b/i, "Warehouse staff"],
       [/\bops\s+coordinators?\b/i, "Ops coordinators"],
+      [/\bops\s+team\b|\boperations\s+team\b/i, "Operations team"],
+      [/\blogistics\s+team\b/i, "Logistics team"],
       [/\bfinance\s+team\b|\bfinance\s+staff\b/i, "Finance team"],
+      [/\bbd\s+team\b|\bsales\s+team\b/i, "BD / Sales team"],
       [/\bregional\s+managers?\b|\bregional\s+offices?\b/i, "Regional managers"],
+      [/\bcoordinators?\b/i, "Coordinators"],
       [/\bsupervisors?\b/i, "Supervisors"],
       [/\bteam\s+leads?\b/i, "Team leads"],
       [/\bbuyers?\b/i, "Buyers"],
       [/\bdrivers?\b/i, "Drivers"],
       [/\badmins?\b|\badministrators?\b/i, "Admins"],
+      [/\bstakeholders?\b/i, "Stakeholders"],
+      [/\bcustomers?\b|\bclients?\b/i, "Customers"],
       [/\bmanagers?\b/i, "Managers"],
       [/\bagents?\b/i, "Agents"],
     ];
     const matched = userGroups
-      .filter(([re]) => re.test(cleanAll))
-      .map(([, label]) => label);
-    const deduped = matched.filter(
-      (label, _, arr) =>
-        !(label === "Managers" && arr.some((x) => x.includes("managers"))) &&
-        !(label === "Agents" && arr.some((x) => x.includes("agents")))
-    );
+      .map(([re, label]) => {
+        const m = re.exec(cleanAll);
+        return m ? { label, index: m.index } : null;
+      })
+      .filter((x): x is { label: string; index: number } => Boolean(x));
+    const deduped = matched
+      .filter(
+        (item, _, arr) =>
+          !(
+            item.label === "Managers" &&
+            arr.some(
+              (x) =>
+                x.label.toLowerCase().includes("managers") &&
+                x.label !== "Managers"
+            )
+          ) &&
+          !(
+            item.label === "Agents" &&
+            arr.some(
+              (x) =>
+                x.label.toLowerCase().includes("agents") && x.label !== "Agents"
+            )
+          )
+      )
+      .sort((a, b) => a.index - b.index)
+      .map((x) => x.label);
     if (deduped.length) out.intended_users = deduped.join(", ");
   }
 
-  if (!out.current_workaround) {
-    const workaroundSentence = extractSentencesMatching(
-      cleanAll,
-      /\b(manually|manual|excel|spreadsheet|google sheets?|whatsapp|paper|email|today we|currently handled|copy[- ]paste|by hand)\b/i
-    );
-    if (workaroundSentence) {
-      out.current_workaround = workaroundSentence.slice(0, 600);
+  // Sentence-level intent classification to prevent cross-section leakage & duplication
+  const goalSentences: string[] = [];
+  const urgencySentences: string[] = [];
+  const platformSentences: string[] = [];
+  const solutionSentences: string[] = [];
+  const workaroundSentences: string[] = [];
+  const impactSentences: string[] = [];
+  const fallbackOutcomeSentences: string[] = [];
+  const sentenceOrder = new Map<string, number>();
+
+  sentences.forEach((s, idx) => {
+    sentenceOrder.set(s, idx);
+    if (GOAL_RE.test(s)) {
+      goalSentences.push(s);
+      return;
     }
+    if (URGENCY_RE.test(s) && !WORKAROUND_RE.test(s)) {
+      urgencySentences.push(s);
+      return;
+    }
+    if (PLATFORM_DECL_RE.test(s) && detectPlatformLabel(s)) {
+      platformSentences.push(s);
+      return;
+    }
+    if (SOLUTION_RE.test(s)) {
+      solutionSentences.push(s);
+      return;
+    }
+    const isWorkaround = WORKAROUND_RE.test(s);
+    const isImpact = IMPACT_RE.test(s);
+    if (isWorkaround) workaroundSentences.push(s);
+    if (isImpact) impactSentences.push(s);
+    if (!isWorkaround && !isImpact && FALLBACK_OUTCOME_RE.test(s)) {
+      fallbackOutcomeSentences.push(s);
+    }
+  });
+
+  if (!out.proposed_solution && solutionSentences.length > 0) {
+    const isIntroOnly = (s: string) =>
+      /^(?:i|we)\s+(?:want|need|would\s+like)\s+to\s+(?:introduce|add|build|create)\b/i.test(
+        s
+      );
+    const refinedSolutions =
+      solutionSentences.length > 1 && isIntroOnly(solutionSentences[0])
+        ? solutionSentences.slice(1)
+        : solutionSentences;
+    out.proposed_solution = refinedSolutions
+      .map(cleanProposedSolutionText)
+      .join(" ")
+      .slice(0, 600);
   }
 
-  if (!out.business_impact) {
-    const impactSentence = extractSentencesMatching(
-      cleanAll,
-      /\b(hours?|minutes?|cost|loss(?:es)?|delay(?:s|ed)?|duplicate(?:s)?|errors?|mistakes?|overspend(?:ing)?|accountability|risk|slow|compliance|audit|mismatch(?:es)?|save(?:s|d)?|waste(?:s|d)?|visibility)\b/i
-    );
-    if (impactSentence) {
-      out.business_impact = impactSentence.slice(0, 600);
-    }
+  if (!out.current_workaround && workaroundSentences.length > 0) {
+    out.current_workaround = workaroundSentences.join(" ").slice(0, 600);
+  }
+
+  if (!out.business_impact && impactSentences.length > 0) {
+    out.business_impact = impactSentences.join(" ").slice(0, 600);
   }
 
   if (!out.desired_outcome) {
-    const outcomeSentence = extractSentencesMatching(
-      cleanAll,
-      /\b(review|approve|reject|monitor|automate|dashboard|track(?:ing)?|reconcil(?:e|iation)|export|alert|notify|real[- ]time|single source|visibility|accurate|history|should maintain|allow|enable)\b/i
-    );
-    if (outcomeSentence) {
-      out.desired_outcome = outcomeSentence.slice(0, 600);
+    const outcomeList =
+      goalSentences.length > 0 ? goalSentences : fallbackOutcomeSentences;
+    if (outcomeList.length > 0) {
+      out.desired_outcome = outcomeList.join(" ").slice(0, 600);
     }
   }
 
-  if (!out.urgency) {
-    const urgencyMatch = extractSentencesMatching(
-      cleanAll,
-      /\b(urgent|blocking|blocker|asap|critical|high urgency|high priority|low priority|deadline|must have|nice to have|before\s+(?:q[1-4]|end of)|needed\s+this\s+quarter)\b/i
-    );
-    if (urgencyMatch) {
-      out.urgency = urgencyMatch.slice(0, 400);
+  if (!out.urgency && urgencySentences.length > 0) {
+    out.urgency = urgencySentences.join(" ").slice(0, 400);
+  }
+
+  // Isolate Problem Statement on rich unlabeled multi-paragraph messages instead of dumping verbatim
+  if (
+    !out.problem_statement &&
+    sentences.length >= 3 &&
+    (workaroundSentences.length > 0 || impactSentences.length > 0) &&
+    (solutionSentences.length > 0 ||
+      goalSentences.length > 0 ||
+      urgencySentences.length > 0 ||
+      platformSentences.length > 0)
+  ) {
+    const problemParts = Array.from(
+      new Set([...workaroundSentences, ...impactSentences])
+    ).sort((a, b) => (sentenceOrder.get(a) ?? 0) - (sentenceOrder.get(b) ?? 0));
+    out.problem_statement = problemParts.join(" ").slice(0, 1200);
+    if (!out.title) {
+      const opening = sentences[0];
+      if (
+        opening &&
+        !problemParts.includes(opening) &&
+        /^(?:i|we)\s+(?:want|need|would\s+like)|^(?:add|build|create|introduce)\b/i.test(
+          opening
+        )
+      ) {
+        out.title = deriveShortTitle(opening);
+      }
     }
   }
 
@@ -1192,79 +1544,341 @@ function computeCoveredFromCollected(
   return covered;
 }
 
-function buildQuickRepliesForGap(gap: DiscoveryArea): string[] {
-  switch (gap) {
-    case "platform":
+type QuestionBundle = "users_scope" | "process_impact" | "platform_urgency";
+
+const FIELD_LABELS_BY_KEY: Record<keyof ChatSummary, string> = {
+  title: "Feature Request Title",
+  requester_name: "Requester",
+  department: "Team / Department",
+  problem_statement: "Problem Statement",
+  proposed_solution: "Proposed Solution",
+  intended_users: "Affected Users / Stakeholders",
+  current_workaround: "Current Process / Workaround",
+  business_impact: "Business Impact",
+  desired_outcome: "Expected Outcome",
+  urgency: "Priority / Urgency",
+  target_date: "Requested Timeframe",
+  platform: "Platform / System Affected",
+  constraints: "Constraints or Additional Notes",
+  open_questions: "Open Questions",
+};
+
+function deriveTopicPhrase(title?: string): string {
+  const clean = stripMarkdownFormatting(title || "")
+    .replace(/…$/, "")
+    .replace(/\b(?:feature|request|module|tool|enhancement|improvement|update|new)\b/gi, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (
+    !clean ||
+    clean.length < 3 ||
+    clean.length > 36 ||
+    /^new\b/i.test(clean) ||
+    /\b(?:need a|better way|agents? and|managers? on)\b/i.test(clean)
+  ) {
+    return "this request";
+  }
+  const lower =
+    clean === clean.toUpperCase() && clean.length <= 5
+      ? clean
+      : clean.toLowerCase();
+  return lower;
+}
+
+function isSubstantialProblem(text?: string): boolean {
+  const clean = stripMarkdownFormatting(text || "").trim();
+  if (!clean) return false;
+  if (clean.length >= 42) return true;
+  if (
+    /\b(cannot|can't|cant|unable|difficult|hard to|manual(?:ly)?|slow|error|errors|mistake|delay|delays|delayed|loss|overspend|fail|fails|failing|broken|missing|no way|too long|tracking|approvals?|bottleneck|mismatch|duplicate|risk|because|causing|instead of|via|using)\b/i.test(
+      clean
+    ) &&
+    clean.split(/\s+/).length >= 5
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function buildQuickRepliesForBundle(
+  bundle: QuestionBundle,
+  collected: Partial<ChatSummary>
+): string[] {
+  switch (bundle) {
+    case "users_scope":
+      if (!collected.intended_users?.trim()) {
+        return [
+          "Agents & agent managers",
+          "Ops coordinators",
+          "Warehouse & logistics staff",
+          "Finance team",
+        ];
+      }
       return [
-        "TreeSyt Web & Mobile",
-        "TreeSyt Web only",
-        "TreeSyt Mobile only",
-        "Finance / Google Sheets",
+        "Submit, track & approve in one place",
+        "Automated alerts & reporting",
+        "Shared dashboard & audit trail",
       ];
-    case "urgency":
-      return [
-        "Blocking daily work (High)",
-        "Needed this quarter",
-        "Nice to have — no rush",
-      ];
-    case "workaround":
-      return [
-        "Spreadsheets & WhatsApp",
-        "Manual checks / emails",
-        "No workaround today",
-      ];
-    case "impact":
+    case "process_impact":
+      if (!collected.current_workaround?.trim()) {
+        return [
+          "Google Forms / spreadsheets",
+          "WhatsApp & email",
+          "Manual checks — hard to track",
+          "No process today",
+        ];
+      }
       return [
         "Saves hours every week",
         "Prevents errors & overspending",
-        "Improves audit & visibility",
+        "Improves approval tracking & visibility",
       ];
-    case "users":
+    case "platform_urgency":
+      if (!collected.platform?.trim()) {
+        return [
+          "TreeSyt Web & Mobile",
+          "TreeSyt Web only",
+          "TreeSyt Mobile only",
+          "Finance / Google Sheets",
+        ];
+      }
       return [
-        "Field agents & managers",
-        "Ops coordinators",
-        "Warehouse & logistics staff",
-        "Finance team",
+        "High — blocking daily work",
+        "Medium — needed this quarter",
+        "Low — nice to have",
       ];
-    case "outcome":
-      return [
-        "Track & approve in one place",
-        "Automated alerts & reports",
-        "Full audit history & accuracy",
-      ];
-    default:
-      return [];
   }
 }
 
-function askQuestionForGap(
-  gap: DiscoveryArea,
-  title: string,
-  coveredCount: number
+function buildBundleQuestion(
+  bundle: QuestionBundle,
+  collected: Partial<ChatSummary>
 ): string {
-  const prefix =
-    coveredCount >= 4
-      ? `Got it — I pulled together **${title}** (${coveredCount}/8 areas filled already).`
-      : `Thanks — noted for **${title}**.`;
+  const topic = deriveTopicPhrase(collected.title);
+  const hasUsers = Boolean(collected.intended_users?.trim());
+  const hasScope = Boolean(
+    collected.proposed_solution?.trim() || collected.desired_outcome?.trim()
+  );
+  const hasWorkaround = Boolean(collected.current_workaround?.trim());
+  const hasImpactOrProblem = Boolean(
+    collected.business_impact?.trim() || isSubstantialProblem(collected.problem_statement)
+  );
+  const hasPlatform = Boolean(collected.platform?.trim());
+  const hasUrgency = Boolean(collected.urgency?.trim());
 
-  switch (gap) {
-    case "problem":
-      return `Got it — **${title}**. What's the main problem or bottleneck your team is running into today?`;
-    case "users":
-      return `${prefix}\n\nWho would use this day to day?`;
-    case "workaround":
-      return `${prefix}\n\nHow is your team handling this today?`;
-    case "impact":
-      return `${prefix}\n\nWhat's the biggest impact if this stays manual (time lost, errors, or risk)?`;
-    case "outcome":
-      return `${prefix}\n\nWhat should be different once this is live — what does success look like?`;
-    case "urgency":
-      return `${prefix}\n\nJust checking priority: how urgent is this, and do you have a requested timeframe? *(Product confirms actual estimates during review.)*`;
-    case "platform":
-      return `${prefix}\n\nWhich system or platform should this live in (e.g., TreeSyt Web, Mobile, or Finance sheets)?`;
-    default:
-      return `${prefix}\n\nAnything else you'd like to add before reviewing the summary?`;
+  switch (bundle) {
+    case "users_scope":
+      if (!hasUsers && !hasScope) {
+        return `Who should manage and access ${topic}, and what should they be able to do?`;
+      }
+      if (!hasUsers) {
+        return `Who will use or be affected by ${topic}?`;
+      }
+      return `What should users be able to do with ${topic} once it's live?`;
+    case "process_impact":
+      if (!hasWorkaround && !hasImpactOrProblem) {
+        return `How is ${topic} currently managed, and what problems does the current process create?`;
+      }
+      if (!hasWorkaround) {
+        return `How is your team currently handling ${topic}?`;
+      }
+      return `What problems or business impact does the current ${topic} process create?`;
+    case "platform_urgency":
+      if (!hasPlatform && !hasUrgency) {
+        return `Which platform or system should ${topic} live in, and how urgent is it?`;
+      }
+      if (!hasPlatform) {
+        return `Which platform or system should ${topic} live in?`;
+      }
+      return `How urgent is ${topic}, and are there any key constraints or deadlines?`;
   }
+}
+
+const EDIT_FIELD_MATCHERS: Array<{
+  key: keyof ChatSummary;
+  re: RegExp;
+}> = [
+  { key: "title", re: /\b(?:feature\s+request\s+title|title|name)\b/i },
+  { key: "problem_statement", re: /\b(?:problem\s+statement|problem|issue)\b/i },
+  {
+    key: "proposed_solution",
+    re: /\b(?:proposed\s+solution|solution|proposed\s+feature)\b/i,
+  },
+  {
+    key: "intended_users",
+    re: /\b(?:affected\s+users?|intended\s+users?|stakeholders?|users?|audience)\b/i,
+  },
+  {
+    key: "current_workaround",
+    re: /\b(?:current\s+process|current\s+workaround|workaround|process)\b/i,
+  },
+  { key: "business_impact", re: /\b(?:business\s+impact|impact)\b/i },
+  {
+    key: "desired_outcome",
+    re: /\b(?:expected\s+outcome|desired\s+outcome|outcome|goal|success\s+criteria)\b/i,
+  },
+  { key: "platform", re: /\b(?:platform|system|app)\b/i },
+  { key: "urgency", re: /\b(?:priority\s*\/\s*urgency|priority|urgency)\b/i },
+  {
+    key: "target_date",
+    re: /\b(?:requested\s+timeframe|target\s+date|timeframe|deadline)\b/i,
+  },
+  {
+    key: "constraints",
+    re: /\b(?:constraints?|additional\s+notes?|notes?|dependencies)\b/i,
+  },
+];
+
+function matchEditTargetField(label: string): keyof ChatSummary | null {
+  const clean = label.trim();
+  for (const m of EDIT_FIELD_MATCHERS) {
+    if (m.re.test(clean)) return m.key;
+  }
+  return null;
+}
+
+function appendUniqueValue(
+  existing: string | undefined,
+  addition: string,
+  separator: string
+): string {
+  const base = (existing ?? "").trim();
+  const next = addition.trim();
+  if (!next) return base;
+  if (!base || isPlaceholderNotSpecified(base)) return next;
+  if (base.toLowerCase().includes(next.toLowerCase())) return base;
+  return `${base}${separator}${next}`;
+}
+
+function applyReviewEditInstruction(
+  collected: Partial<ChatSummary>,
+  rawText: string
+): string[] {
+  const updated = new Set<string>();
+
+  // 1) Support structured "Field: Value" edits cleanly
+  const labeled = parseLabeledSections(rawText);
+  const labeledKeys = Object.keys(labeled) as Array<keyof ChatSummary>;
+  if (labeledKeys.length > 0) {
+    for (const key of labeledKeys) {
+      const val = labeled[key]?.trim();
+      if (!val) continue;
+      if (key === "title" || key === "platform" || key === "urgency" || key === "target_date") {
+        collected[key] = val.slice(0, key === "target_date" ? 100 : key === "title" ? 200 : 500);
+      } else {
+        collected[key] = isPlaceholderNotSpecified(val) ? "" : val;
+      }
+      updated.add(FIELD_LABELS_BY_KEY[key]);
+    }
+    return Array.from(updated);
+  }
+
+  // 2) Support natural-language multi-clause edit commands
+  const cleanedFull = stripMarkdownFormatting(rawText).trim();
+  const clauses = cleanedFull
+    .split(
+      /\s*(?:;|\n|,?\s+and\s+(?=(?:change|update|set|make|add|remove|replace|rename|edit|mark|include|put|move|switch)\b))\s*/i
+    )
+    .map((c) => c.trim().replace(/[.]+$/, ""))
+    .filter(Boolean);
+
+  for (const clause of clauses) {
+    // Pattern A: "change/update/set/rename/edit/mark <field> to/as <value>"
+    const replaceMatch = clause.match(
+      /^(?:please\s+)?(?:change|update|set|rename|edit|replace|mark|switch)\s+(?:the\s+)?(.+?)\s+(?:to|as|=)\s+(.+)$/i
+    );
+    if (replaceMatch) {
+      const target = matchEditTargetField(replaceMatch[1]);
+      const val = replaceMatch[2].trim().replace(/^["']|["']$/g, "");
+      if (target && val) {
+        collected[target] = isPlaceholderNotSpecified(val) ? "" : val;
+        updated.add(FIELD_LABELS_BY_KEY[target]);
+        continue;
+      }
+    }
+
+    // Pattern B: "make <field> <value>" (e.g., "make urgency high", "make priority P1")
+    const makeMatch = clause.match(
+      /^(?:please\s+)?make\s+(?:the\s+)?(title|urgency|priority|platform|system)\s+(.+)$/i
+    );
+    if (makeMatch) {
+      const target = matchEditTargetField(makeMatch[1]);
+      const val = makeMatch[2].trim().replace(/^["']|["']$/g, "");
+      if (target && val) {
+        collected[target] = isPlaceholderNotSpecified(val) ? "" : val;
+        updated.add(FIELD_LABELS_BY_KEY[target]);
+        continue;
+      }
+    }
+
+    // Pattern C: "add/include/put <value> to/in/under <field>"
+    const addMatch = clause.match(
+      /^(?:please\s+)?(?:add|include|put|append)\s+(.+?)\s+(?:to|in|into|under|as)\s+(?:the\s+)?(.+)$/i
+    );
+    if (addMatch) {
+      const val = addMatch[1].trim().replace(/^["']|["']$/g, "");
+      const target = matchEditTargetField(addMatch[2]);
+      if (target && val) {
+        const sep = target === "intended_users" || target === "platform" ? ", " : "\n";
+        collected[target] = appendUniqueValue(collected[target], val, sep);
+        updated.add(FIELD_LABELS_BY_KEY[target]);
+        continue;
+      }
+    }
+
+    // Pattern D: "add/include <field>: <value>" or "add <value> note"
+    const addShortNote = clause.match(/^(?:please\s+)?(?:add\s+(?:a\s+)?note|note)\s*:?\s+(.+)$/i);
+    if (addShortNote) {
+      collected.constraints = appendUniqueValue(collected.constraints, addShortNote[1].trim(), "\n");
+      updated.add(FIELD_LABELS_BY_KEY.constraints);
+      continue;
+    }
+
+    // Fallback: extract recognizable signals or store in constraints
+    const extracted = extractSignalsFromText(clause);
+    let matchedSignal = false;
+    if (extracted.target_date) {
+      collected.target_date = extracted.target_date;
+      updated.add(FIELD_LABELS_BY_KEY.target_date);
+      matchedSignal = true;
+    }
+    if (extracted.urgency) {
+      collected.urgency = extracted.urgency;
+      updated.add(FIELD_LABELS_BY_KEY.urgency);
+      matchedSignal = true;
+    }
+    if (extracted.platform) {
+      collected.platform = appendUniqueValue(collected.platform, extracted.platform, ", ");
+      updated.add(FIELD_LABELS_BY_KEY.platform);
+      matchedSignal = true;
+    }
+    if (!matchedSignal && clause) {
+      collected.constraints = appendUniqueValue(collected.constraints, clause, "\n");
+      updated.add(FIELD_LABELS_BY_KEY.constraints);
+    }
+  }
+
+  return Array.from(updated);
+}
+
+function synthesizeProblemStatement(collected: Partial<ChatSummary>): string {
+  const topic = deriveTopicPhrase(collected.title);
+  const parts: string[] = [];
+  if (collected.current_workaround?.trim()) {
+    parts.push(
+      `${topic === "this request" ? "The process" : topic.charAt(0).toUpperCase() + topic.slice(1)} is currently managed through: ${collected.current_workaround.trim()}`
+    );
+  }
+  if (
+    collected.business_impact?.trim() &&
+    collected.business_impact.trim() !== collected.current_workaround?.trim()
+  ) {
+    parts.push(collected.business_impact.trim());
+  }
+  if (parts.length > 0) {
+    return parts.join(" ").replace(/\s+/g, " ").trim();
+  }
+  return collected.title?.trim() || "";
 }
 
 function runLocalGuidedDiscovery({
@@ -1273,20 +1887,24 @@ function runLocalGuidedDiscovery({
   personaTeam,
   forceSummary = false,
   similarRequests = [],
+  currentDraft = null,
 }: {
   history: ChatHistoryMessage[];
   personaName?: string;
   personaTeam?: string;
   forceSummary?: boolean;
   similarRequests?: SimilarRequestMatch[];
+  currentDraft?: Partial<ChatSummary> | null;
 }): DiscoveryTurn {
   const latestUserText =
     [...history].reverse().find((m) => m.role === "user")?.content.trim() ?? "";
 
   let prevState = "asking";
   let prevPaused = false;
-  let pendingGap: DiscoveryArea | "" = "";
-  let turnsSincePause = 0;
+  let pendingBundle: QuestionBundle | "" = "";
+  let askedBundles: string[] = [];
+  let priorQuestionsAsked = 0;
+  let seenUserSincePause = false;
   let collected: Partial<ChatSummary> = {
     requester_name: personaName?.trim() || "",
     department:
@@ -1298,7 +1916,7 @@ function runLocalGuidedDiscovery({
 
   for (const m of history) {
     if (m.role === "user") {
-      turnsSincePause += 1;
+      seenUserSincePause = true;
       continue;
     }
     if (m.role !== "assistant") continue;
@@ -1307,9 +1925,11 @@ function runLocalGuidedDiscovery({
     if (typeof obj.state === "string") prevState = obj.state;
     prevPaused = obj.paused === true;
     if (prevPaused) {
-      turnsSincePause = 0;
+      seenUserSincePause = false;
+      priorQuestionsAsked = 0;
+      askedBundles = [];
+      pendingBundle = "";
       openQuestionsList = [];
-      pendingGap = "";
       collected = {
         requester_name: personaName?.trim() || "",
         department:
@@ -1319,8 +1939,14 @@ function runLocalGuidedDiscovery({
       };
       continue;
     }
-    if (typeof obj.pendingGap === "string") {
-      pendingGap = obj.pendingGap as DiscoveryArea | "";
+    if (seenUserSincePause && obj.state === "asking" && obj.isMetaReply !== true) {
+      priorQuestionsAsked += 1;
+    }
+    if (typeof obj.pendingBundle === "string") {
+      pendingBundle = obj.pendingBundle as QuestionBundle | "";
+    }
+    if (Array.isArray(obj.askedBundles)) {
+      askedBundles = obj.askedBundles.map((x) => String(x));
     }
     if (obj.collected && typeof obj.collected === "object") {
       const c = obj.collected as Partial<ChatSummary>;
@@ -1334,15 +1960,31 @@ function runLocalGuidedDiscovery({
     }
   }
 
+  // Merge inline edits passed from the Review card so manual edits are never lost
+  if (currentDraft) {
+    const normalizedDraft = normalizeSummary(currentDraft, false);
+    if (normalizedDraft) {
+      collected = { ...collected, ...normalizedDraft };
+      openQuestionsList = normalizedDraft.open_questions
+        ? normalizedDraft.open_questions
+            .split("\n")
+            .map((x) => x.trim())
+            .filter(Boolean)
+        : [];
+    }
+  }
+
   const addOpenQuestion = (q: string) => {
     if (!openQuestionsList.includes(q)) openQuestionsList.push(q);
   };
 
   const toSummary = (): ChatSummary => {
+    const problemText =
+      collected.problem_statement?.trim() || synthesizeProblemStatement(collected);
     const raw: ChatSummary = {
       title:
         collected.title?.trim() ||
-        deriveShortTitle(collected.problem_statement || "New feature request"),
+        deriveShortTitle(problemText || "New feature request"),
       requester_name:
         collected.requester_name?.trim() || personaName?.trim() || "",
       department:
@@ -1350,7 +1992,8 @@ function runLocalGuidedDiscovery({
         (personaTeam && TEAMS.includes(personaTeam as TeamName)
           ? personaTeam
           : ""),
-      problem_statement: collected.problem_statement?.trim() || "",
+      problem_statement: problemText,
+      proposed_solution: collected.proposed_solution?.trim() || "",
       intended_users: collected.intended_users?.trim() || "",
       current_workaround: collected.current_workaround?.trim() || "",
       business_impact: collected.business_impact?.trim() || "",
@@ -1364,23 +2007,23 @@ function runLocalGuidedDiscovery({
     return normalizeSummary(raw, false) ?? raw;
   };
 
-  // Post-review refinement: append extra detail to constraints cleanly
-  if (prevState === "ready_for_review") {
-    const cleaned = stripMarkdownFormatting(latestUserText);
-    const extracted = extractSignalsFromText(latestUserText);
-    if (extracted.target_date) collected.target_date = extracted.target_date;
-    if (extracted.platform && !collected.platform) {
-      collected.platform = extracted.platform;
-    }
-    const existing = collected.constraints?.trim() || "";
-    collected.constraints = existing ? `${existing}\n${cleaned}` : cleaned;
+  // Review-stage targeted refinement: update only the requested field(s)
+  if (prevState === "ready_for_review" || currentDraft) {
+    const updatedLabels = applyReviewEditInstruction(collected, latestUserText);
     const summary = toSummary();
+    const message =
+      updatedLabels.length > 0
+        ? `Updated ${updatedLabels.join(", ")} in the review card below. Review the changes and click Approve & Submit when ready.`
+        : "Updated the draft below. Review the changes and click Approve & Submit when ready.";
     return {
       state: "ready_for_review",
-      message:
-        "Updated the summary below with your extra note. Check anything you'd like and hit Submit when ready.",
-      covered: [...DISCOVERY_AREAS],
+      message,
+      covered: computeCoveredFromCollected(summary),
       quickReplies: [],
+      questionsAsked: priorQuestionsAsked,
+      maxQuestions: MAX_FOLLOW_UP_QUESTIONS,
+      askedBundles,
+      pendingBundle: "",
       summary,
       collected: summary,
       pendingGap: "",
@@ -1389,7 +2032,7 @@ function runLocalGuidedDiscovery({
 
   const wantsSummaryNow = forceSummary || isFinishNowCommand(latestUserText);
 
-  // Stop immediately on cancel / duplicate-dismissal phrases — reset draft cleanly so it never resurfaces
+  // Stop immediately on cancel / duplicate-dismissal phrases
   if (!wantsSummaryNow && isCancelIntent(latestUserText)) {
     const cleanCollected: Partial<ChatSummary> = {
       requester_name: personaName?.trim() || "",
@@ -1401,9 +2044,14 @@ function runLocalGuidedDiscovery({
     return {
       state: "asking",
       message:
-        "No problem at all — I've paused this draft so we don't create a duplicate request. You can open the existing request above, or start fresh anytime if something else comes up.",
+        "This draft has been paused so no duplicate request is created. Open the existing request above, or start a new request anytime.",
       covered: [],
       quickReplies: ["Start a new request"],
+      questionsAsked: 0,
+      maxQuestions: MAX_FOLLOW_UP_QUESTIONS,
+      askedBundles: [],
+      pendingBundle: "",
+      isMetaReply: true,
       summary: null,
       collected: cleanCollected,
       pendingGap: "",
@@ -1411,78 +2059,104 @@ function runLocalGuidedDiscovery({
     };
   }
 
-  // Never store bare acknowledgements ("ok", "thanks", "got it") into request fields
-  if (!wantsSummaryNow && pendingGap && isShortAcknowledgement(latestUserText)) {
-    const preservedCovered = computeCoveredFromCollected(collected);
+  // Never store bare acknowledgements ("ok", "thanks") into request fields
+  if (!wantsSummaryNow && pendingBundle && isShortAcknowledgement(latestUserText)) {
     return {
       state: "asking",
-      message:
-        "Got it! Would you like to wrap up with what you've shared so far, or start fresh instead?",
-      covered: preservedCovered,
-      quickReplies: ["Generate summary now", "Start a new request"],
+      message: "Would you like to generate the draft with what you've shared so far, or start fresh?",
+      covered: computeCoveredFromCollected(collected),
+      quickReplies: ["Generate draft now", "Start a new request"],
+      questionsAsked: priorQuestionsAsked,
+      maxQuestions: MAX_FOLLOW_UP_QUESTIONS,
+      askedBundles,
+      pendingBundle,
+      isMetaReply: true,
       summary: null,
       collected,
-      pendingGap,
+      pendingGap: "",
     };
   }
 
-  let continuedAfterDuplicate = false;
-  if (!wantsSummaryNow && isContinueAfterDuplicate(latestUserText)) {
-    continuedAfterDuplicate = true;
-  } else if (!wantsSummaryNow) {
+  if (!wantsSummaryNow && !isContinueAfterDuplicate(latestUserText)) {
     const extracted = extractSignalsFromText(latestUserText);
+    const cleanReply = stripMarkdownFormatting(latestUserText);
 
-    // If we asked for a specific gap, map a short direct answer to that gap
-    if (pendingGap) {
-      if (isSkipReply(latestUserText)) {
-        addOpenQuestion(
-          `Confirm ${DISCOVERY_AREA_LABELS[pendingGap].toLowerCase()} details during intake.`
-        );
-      } else {
-        const cleanReply = stripMarkdownFormatting(latestUserText);
-        if (pendingGap === "problem" && !collected.problem_statement) {
-          collected.problem_statement =
-            extracted.problem_statement || cleanReply;
-          if (!collected.title) {
-            collected.title =
-              extracted.title || deriveShortTitle(collected.problem_statement);
+    // Map contextual answers cleanly to the active combined bundle
+    if (pendingBundle && !isSkipReply(latestUserText)) {
+      if (pendingBundle === "users_scope") {
+        if (!collected.intended_users) {
+          const looksLikeUsersList =
+            cleanReply.length <= 80 &&
+            !/\b(to\s+|should\s+|able\s+|allow\s+|approve|track|manage\s+and\s+track|submit)\b/i.test(
+              cleanReply
+            );
+          if (looksLikeUsersList && extracted.intended_users) {
+            collected.intended_users = cleanReply.replace(/[.]+$/, "").trim();
+          } else if (extracted.intended_users) {
+            collected.intended_users = extracted.intended_users;
+          } else if (looksLikeUsersList) {
+            collected.intended_users = cleanReply.replace(/[.]+$/, "").trim();
           }
-        } else if (pendingGap === "users" && !collected.intended_users) {
-          collected.intended_users = extracted.intended_users || cleanReply;
-        } else if (
-          pendingGap === "workaround" &&
-          !collected.current_workaround
-        ) {
-          collected.current_workaround =
-            extracted.current_workaround || cleanReply;
-        } else if (pendingGap === "impact" && !collected.business_impact) {
-          collected.business_impact = extracted.business_impact || cleanReply;
-        } else if (pendingGap === "outcome" && !collected.desired_outcome) {
-          collected.desired_outcome = extracted.desired_outcome || cleanReply;
-        } else if (pendingGap === "urgency" && !collected.urgency) {
-          collected.urgency = extracted.urgency || cleanReply;
-        } else if (pendingGap === "platform" && !collected.platform) {
-          collected.platform = (extracted.platform || cleanReply).slice(0, 200);
+        }
+        if (extracted.proposed_solution && !collected.proposed_solution) {
+          collected.proposed_solution = extracted.proposed_solution;
+        }
+        if (extracted.desired_outcome && !collected.desired_outcome) {
+          collected.desired_outcome = extracted.desired_outcome;
+        }
+      } else if (pendingBundle === "process_impact") {
+        if (!collected.current_workaround) {
+          collected.current_workaround = extracted.current_workaround || cleanReply;
+        }
+        if (extracted.business_impact && !collected.business_impact) {
+          collected.business_impact = extracted.business_impact;
+        }
+        if (!isSubstantialProblem(collected.problem_statement)) {
+          collected.problem_statement = synthesizeProblemStatement({
+            ...collected,
+            current_workaround: collected.current_workaround || cleanReply,
+            business_impact: collected.business_impact || extracted.business_impact,
+          });
+        }
+      } else if (pendingBundle === "platform_urgency") {
+        if (extracted.platform && !collected.platform) {
+          collected.platform = extracted.platform;
+        }
+        if (extracted.urgency && !collected.urgency) {
+          collected.urgency = extracted.urgency;
+        }
+        if (!extracted.platform && !extracted.urgency && cleanReply.length <= 80) {
+          if (!collected.platform) collected.platform = cleanReply.slice(0, 200);
+          else if (!collected.urgency) collected.urgency = cleanReply.slice(0, 200);
         }
       }
     }
 
-    // Merge all extracted signals from the message (handles rich multi-field pastes)
+    // Merge all extracted signals from the message (supports rich multi-field messages at any turn)
     if (!collected.problem_statement) {
-      if (!pendingGap && isShortTopicOnly(latestUserText, extracted)) {
+      if (!pendingBundle && isShortTopicOnly(latestUserText, extracted)) {
         collected.title = deriveShortTitle(latestUserText);
-      } else {
-        const cleanedProblem =
-          extracted.problem_statement || stripMarkdownFormatting(latestUserText);
-        collected.problem_statement = cleanedProblem;
+      } else if (extracted.problem_statement) {
+        collected.problem_statement = extracted.problem_statement;
         if (!collected.title) {
-          collected.title = extracted.title || deriveShortTitle(cleanedProblem);
+          collected.title = extracted.title || deriveShortTitle(cleanedProblemFallback(collected.problem_statement, cleanReply));
+        }
+      } else if (!pendingBundle) {
+        collected.problem_statement = cleanReply;
+        if (!collected.title) {
+          collected.title = extracted.title || deriveShortTitle(cleanReply);
         }
       }
-    } else if (extracted.title && !collected.title) {
+    } else if (extracted.problem_statement && !isSubstantialProblem(collected.problem_statement)) {
+      collected.problem_statement = extracted.problem_statement;
+    }
+
+    if (extracted.title && !collected.title) {
       collected.title = extracted.title;
     }
-
+    if (extracted.proposed_solution && !collected.proposed_solution) {
+      collected.proposed_solution = extracted.proposed_solution;
+    }
     if (extracted.intended_users && !collected.intended_users) {
       collected.intended_users = extracted.intended_users;
     }
@@ -1505,12 +2179,7 @@ function runLocalGuidedDiscovery({
       collected.platform = extracted.platform;
     }
     if (extracted.constraints) {
-      const existing = collected.constraints?.trim() || "";
-      if (!existing.includes(extracted.constraints)) {
-        collected.constraints = existing
-          ? `${existing}\n${extracted.constraints}`
-          : extracted.constraints;
-      }
+      collected.constraints = appendUniqueValue(collected.constraints, extracted.constraints, "\n");
     }
     if (extracted.open_questions) {
       extracted.open_questions
@@ -1518,6 +2187,14 @@ function runLocalGuidedDiscovery({
         .map((q) => q.trim())
         .filter(Boolean)
         .forEach(addOpenQuestion);
+    }
+
+    // If the user gave a rich follow-up reply containing workaround/impact, populate problem_statement
+    if (
+      !isSubstantialProblem(collected.problem_statement) &&
+      (collected.current_workaround?.trim() || collected.business_impact?.trim())
+    ) {
+      collected.problem_statement = synthesizeProblemStatement(collected);
     }
   }
 
@@ -1530,81 +2207,87 @@ function runLocalGuidedDiscovery({
   }
 
   const covered = computeCoveredFromCollected(collected);
-  const gapOrder: DiscoveryArea[] = [
-    "problem",
-    "urgency",
-    "platform",
-    "users",
-    "workaround",
-    "impact",
-    "outcome",
+  const contextCount = [
+    collected.intended_users,
+    collected.current_workaround,
+    collected.business_impact,
+    collected.desired_outcome,
+    collected.proposed_solution,
+    collected.platform,
+    collected.urgency,
+  ].filter((v) => Boolean(v?.trim())).length;
+
+  const hasProblem = isSubstantialProblem(collected.problem_statement);
+  const hasUsers = Boolean(collected.intended_users?.trim());
+  const hasWorkaroundOrImpact = Boolean(
+    collected.current_workaround?.trim() || collected.business_impact?.trim()
+  );
+  const hasOutcomeOrSolution = Boolean(
+    collected.desired_outcome?.trim() || collected.proposed_solution?.trim()
+  );
+
+  // Pick the next relevant bundle that hasn't been asked and is still genuinely missing
+  const bundleOrder: QuestionBundle[] = [
+    "users_scope",
+    "process_impact",
+    "platform_urgency",
   ];
-  const nextGap = gapOrder.find((area) => !covered.includes(area));
+  const needsBundle = (b: QuestionBundle): boolean => {
+    if (askedBundles.includes(b)) return false;
+    if (b === "users_scope") return !hasUsers || !hasOutcomeOrSolution;
+    if (b === "process_impact") return !collected.current_workaround?.trim() || !hasProblem;
+    return !collected.platform?.trim() || !collected.urgency?.trim();
+  };
+  const nextBundle = bundleOrder.find(needsBundle);
 
-  // Complete immediately if requested OR all areas covered (or >= 6 covered after >= 3 turns on the current draft)
-  const enoughToFinish =
+  // Skip questions immediately whenever critical info is already supplied, or cap at 3 max
+  const enoughInitially =
+    hasProblem &&
+    (contextCount >= 3 || (hasUsers && hasWorkaroundOrImpact && hasOutcomeOrSolution));
+  const enoughAfterFollowUp =
+    priorQuestionsAsked >= 1 &&
+    hasProblem &&
+    ((hasUsers && hasWorkaroundOrImpact) || contextCount >= 3);
+
+  const shouldFinalize =
     wantsSummaryNow ||
-    !nextGap ||
-    (turnsSincePause >= 3 && covered.length >= 6);
+    priorQuestionsAsked >= MAX_FOLLOW_UP_QUESTIONS ||
+    !nextBundle ||
+    enoughInitially ||
+    enoughAfterFollowUp;
 
-  if (enoughToFinish) {
-    // Flag any uncovered areas cleanly as open questions instead of inventing answers
-    for (const area of DISCOVERY_AREAS) {
-      if (!covered.includes(area) && area !== "requester" && area !== "problem") {
-        addOpenQuestion(
-          `Confirm ${DISCOVERY_AREA_LABELS[area].toLowerCase()} with requester during Product review.`
-        );
-      }
-    }
+  if (shouldFinalize) {
     const summary = toSummary();
     const similarNote =
       similarRequests.length > 0
-        ? ` Before submitting, check the ${similarRequests.length} similar request${similarRequests.length === 1 ? "" : "s"} below in case this is already tracked.`
+        ? ` Check the ${similarRequests.length} related request${similarRequests.length === 1 ? "" : "s"} below before approving.`
         : "";
 
     return {
       state: "ready_for_review",
-      message: `All set — I structured **${summary.title}** into the review card below with clean fields (notes kept separate from Platform).${similarNote}`,
-      covered: [...DISCOVERY_AREAS],
+      message: `I drafted **${summary.title}** below for your review and approval.${similarNote}`,
+      covered: computeCoveredFromCollected(summary),
       quickReplies: [],
       similarRequests: similarRequests.length ? similarRequests : undefined,
+      questionsAsked: priorQuestionsAsked,
+      maxQuestions: MAX_FOLLOW_UP_QUESTIONS,
+      askedBundles,
+      pendingBundle: "",
       summary,
       collected: summary,
       pendingGap: "",
     };
   }
 
-  let message: string;
-  let quickReplies = buildQuickRepliesForGap(nextGap);
+  let message = buildBundleQuestion(nextBundle, collected);
+  let quickReplies = buildQuickRepliesForBundle(nextBundle, collected);
 
-  if (similarRequests.length > 0 && nextGap === "problem" && !continuedAfterDuplicate) {
-    message = `Got it — **${collected.title || "your request"}**. Before we write a new request, I spotted **${similarRequests.length} similar request${similarRequests.length === 1 ? "" : "s"}** already in Clearline below — check if one covers your need, or tell me what's different and what problem you're trying to solve.`;
+  if (similarRequests.length > 0) {
+    message += `\n\n*I also found ${similarRequests.length} related request${similarRequests.length === 1 ? "" : "s"} below in case this is already tracked.*`;
     quickReplies = [
-      "Already tracked — stop this request",
-      "Mine is different — continue",
-    ];
-  } else if (continuedAfterDuplicate && nextGap === "problem") {
-    message = `No problem — what specific issue or gap do you need solved for **${collected.title || "this request"}**?`;
-    quickReplies = [];
-  } else {
-    const similarHint =
-      similarRequests.length > 0
-        ? `\n\nI also spotted **${similarRequests.length} similar request${similarRequests.length === 1 ? "" : "s"}** already in Clearline below — worth a quick glance in case your issue is already tracked.`
-        : "";
-
-    message =
-      askQuestionForGap(
-        nextGap,
-        collected.title || "your request",
-        covered.length
-      ) + similarHint;
-
-    if (similarRequests.length > 0) {
-      quickReplies = [
-        "Already tracked — stop",
-        ...quickReplies.filter((q) => q !== "Already tracked — stop"),
-      ].slice(0, 4);
-    }
+      "Already tracked — stop",
+      ...quickReplies.filter((q) => q !== "Already tracked — stop"),
+    ].slice(0, 4);
   }
 
   return {
@@ -1613,10 +2296,18 @@ function runLocalGuidedDiscovery({
     covered,
     quickReplies,
     similarRequests: similarRequests.length ? similarRequests : undefined,
+    questionsAsked: Math.min(MAX_FOLLOW_UP_QUESTIONS, priorQuestionsAsked + 1),
+    maxQuestions: MAX_FOLLOW_UP_QUESTIONS,
+    askedBundles: [...askedBundles, nextBundle],
+    pendingBundle: nextBundle,
     summary: null,
     collected,
-    pendingGap: nextGap,
+    pendingGap: "",
   };
+}
+
+function cleanedProblemFallback(primary: string, fallback: string): string {
+  return primary?.trim() || fallback?.trim() || "New feature request";
 }
 
 // ─── Unified Turn Runner ────────────────────────────────────
@@ -1627,12 +2318,14 @@ export async function generateDiscoveryTurn({
   personaTeam,
   forceSummary = false,
   similarRequests = [],
+  currentDraft = null,
 }: {
   history: ChatHistoryMessage[];
   personaName?: string;
   personaTeam?: string;
   forceSummary?: boolean;
   similarRequests?: SimilarRequestMatch[];
+  currentDraft?: Partial<ChatSummary> | null;
 }): Promise<DiscoveryTurn> {
   if (!isOpenRouterConfigured()) {
     return runLocalGuidedDiscovery({
@@ -1641,34 +2334,82 @@ export async function generateDiscoveryTurn({
       personaTeam,
       forceSummary,
       similarRequests,
+      currentDraft,
     });
   }
+
+  const latestUserText =
+    [...history].reverse().find((m) => m.role === "user")?.content.trim() ?? "";
+  const priorQuestionsAsked = countFollowUpQuestions(history);
+  const remaining = Math.max(0, MAX_FOLLOW_UP_QUESTIONS - priorQuestionsAsked);
+  const isEditingDraft = Boolean(currentDraft);
 
   const personaContext =
     personaName || personaTeam
       ? `\n\nCURRENT SIGNED-IN REQUESTER CONTEXT\n- Name: ${personaName || "Unknown"}\n- Team: ${personaTeam || "Not stated"}\nUse these to pre-fill requester_name and department unless stated otherwise.`
       : "";
 
+  const budgetNote = isEditingDraft
+    ? `\n\nREVIEW EDIT MODE\nCURRENT DRAFT JSON (preserve all fields except the ones the user asked to change):\n${JSON.stringify(currentDraft)}\nReturn state="ready_for_review" with the complete updated summary.`
+    : `\n\nQUESTION BUDGET\nFollow-up questions asked so far: ${priorQuestionsAsked} / ${MAX_FOLLOW_UP_QUESTIONS}. Remaining: ${remaining}.${
+        remaining === 0
+          ? "\nYou have reached the 3-question limit. You MUST return state=\"ready_for_review\" now using only stated facts (leave unavailable optional fields empty)."
+          : ""
+      }`;
+
   const forceNote = forceSummary
-    ? "\n\nThe requester asked to generate the review summary NOW with what they have already shared. Return state='ready_for_review' immediately and list any unknowns in open_questions."
+    ? "\n\nThe user asked to generate the structured feature request NOW with what they have already shared. Return state='ready_for_review' immediately."
     : "";
 
   const reply = await callOpenRouter([
-    { role: "system", content: DISCOVERY_PROMPT + personaContext + forceNote },
+    {
+      role: "system",
+      content: DISCOVERY_PROMPT + personaContext + budgetNote + forceNote,
+    },
     ...history,
   ]);
   const turn = parseTurn(reply.content, reply.finishReason);
 
+  // Server-side hard cap: never exceed 3 follow-up questions
+  const shouldForceFinalize =
+    !isCancelIntent(latestUserText) &&
+    (forceSummary || isEditingDraft || priorQuestionsAsked >= MAX_FOLLOW_UP_QUESTIONS);
+
+  if (shouldForceFinalize && turn.state !== "ready_for_review") {
+    turn.state = "ready_for_review";
+    turn.summary = await requestSummary(history, currentDraft);
+    turn.quickReplies = [];
+    turn.message = "I drafted the structured feature request below for your review and approval.";
+  }
+
   if (turn.state === "ready_for_review" && !turn.summary) {
-    turn.summary = await requestSummary(history);
+    turn.summary = await requestSummary(history, currentDraft);
     if (!turn.covered.length) {
-      turn.covered = [...DISCOVERY_AREAS];
+      turn.covered = computeCoveredFromCollected(turn.summary);
     }
   }
-  if (turn.state === "ready_for_review" && !turn.message) {
-    turn.message =
-      "Thanks — please review the summary below before submitting.";
+
+  if (turn.state === "ready_for_review" && turn.summary) {
+    if (!turn.summary.requester_name && personaName) {
+      turn.summary.requester_name = personaName.trim();
+    }
+    if (!turn.summary.department && personaTeam) {
+      turn.summary.department = personaTeam.trim();
+    }
+    turn.questionsAsked = priorQuestionsAsked;
+    turn.maxQuestions = MAX_FOLLOW_UP_QUESTIONS;
+    if (!turn.message) {
+      turn.message =
+        "I drafted the structured feature request below for your review and approval.";
+    }
+  } else {
+    turn.message = stripConversationalFiller(turn.message);
+    turn.questionsAsked = turn.paused
+      ? 0
+      : Math.min(MAX_FOLLOW_UP_QUESTIONS, priorQuestionsAsked + 1);
+    turn.maxQuestions = MAX_FOLLOW_UP_QUESTIONS;
   }
+
   if (similarRequests.length > 0) {
     turn.similarRequests = similarRequests;
   }

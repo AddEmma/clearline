@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import {
   AiAppError,
+  MAX_FOLLOW_UP_QUESTIONS,
   extractJson,
   getAiModeInfo,
   normalizeCovered,
@@ -91,12 +92,20 @@ export async function GET(
     let covered: DiscoveryArea[] = [];
     let summary: ChatSummary | null = null;
     let state: "asking" | "ready_for_review" = "asking";
+    let questionsAsked = 0;
+    let maxQuestions = MAX_FOLLOW_UP_QUESTIONS;
 
     for (const m of msgs) {
       if (m.role !== "assistant") continue;
       const obj = extractJson(m.content);
       const nextCovered = normalizeCovered(obj?.covered);
       if (nextCovered && nextCovered.length > 0) covered = nextCovered;
+      if (typeof obj?.questionsAsked === "number") {
+        questionsAsked = obj.questionsAsked;
+      }
+      if (typeof obj?.maxQuestions === "number") {
+        maxQuestions = obj.maxQuestions;
+      }
       state =
         obj?.state === "ready_for_review" ? "ready_for_review" : "asking";
       summary =
@@ -133,6 +142,8 @@ export async function GET(
           last.role === "user" ? last.client_message_id || "" : "",
         pendingText: last.role === "user" ? last.content : "",
         summary: last.role === "user" ? null : summary,
+        questionsAsked,
+        maxQuestions,
         requestId: existingReq?.id || "",
         aiMode: aiInfo.mode,
         aiModel: aiInfo.model,

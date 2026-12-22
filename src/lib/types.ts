@@ -170,6 +170,7 @@ export interface RequestUpdateRecord {
 }
 
 export interface DiscoveryDetails {
+  proposed_solution?: string;
   intended_users?: string;
   current_workaround?: string;
   business_impact?: string;
@@ -209,6 +210,7 @@ export interface RequestRecord {
   devStage: DevStage;
   releasedAt: string | null;
   releaseNote: string | null;
+  displacedById: string | null;
   needsUpdate: boolean;
   needsUpdateReason: string | null;
   updates: RequestUpdateRecord[];

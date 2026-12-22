@@ -24,7 +24,7 @@ const SYNC_TABLES = {
     'department', 'requester_name', 'requester_id', 'source', 'status',
     'priority', 'roadmap_link', 'timing_type', 'timing_label', 'timing_end_date',
     'next_review_label', 'next_review_date', 'compliance_status', 'compliance_note',
-    'latest_update_summary', 'latest_update_at', 'intended_users',
+    'latest_update_summary', 'latest_update_at', 'proposed_solution', 'intended_users',
     'current_workaround', 'business_impact', 'desired_outcome', 'urgency',
     'target_date', 'platform', 'constraints', 'open_questions',
     'conversation_id', 'submission_token', 'dev_stage', 'released_at', 'release_note',

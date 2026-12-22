@@ -4,10 +4,15 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import {
   Bell,
   Calendar,
+  Check,
+  ChevronDown,
+  FileText,
+  Loader2,
   Menu,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
+  Play,
   Search,
   Sun,
   X,
@@ -32,6 +37,10 @@ interface WorkspaceHeaderProps {
   sidebarCollapsed: boolean;
   onToggleSidebar: () => void;
   onOpenMobileMenu: () => void;
+  onOpenDigest: () => void;
+  onStartTour?: () => void;
+  onSwitchDemoRole?: (target: "product" | "ops") => void;
+  switchingDemoRole?: "product" | "ops" | null;
 }
 
 const BREADCRUMB_MAP: Record<NavSection, { section: string; page: string }> = {
@@ -39,6 +48,7 @@ const BREADCRUMB_MAP: Record<NavSection, { section: string; page: string }> = {
   mine: { section: "Requests", page: "My Requests" },
   attention: { section: "Queue", page: "Needs Attention" },
   compliance: { section: "Queue", page: "Compliance Queue" },
+  insights: { section: "Workspace", page: "Insights" },
   assistant: { section: "Intake", page: "AI Assistant" },
   guide: { section: "Documentation", page: "Status & Timing Guide" },
 };
@@ -59,14 +69,26 @@ export function WorkspaceHeader({
   sidebarCollapsed,
   onToggleSidebar,
   onOpenMobileMenu,
+  onOpenDigest,
+  onStartTour,
+  onSwitchDemoRole,
+  switchingDemoRole = null,
 }: WorkspaceHeaderProps) {
   const [notifOpen, setNotifOpen] = useState(false);
+  const [demoMenuOpen, setDemoMenuOpen] = useState(false);
   const notifRef = useRef<HTMLDivElement>(null);
+  const demoMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     function handleOutside(e: MouseEvent) {
       if (notifRef.current && !notifRef.current.contains(e.target as Node)) {
         setNotifOpen(false);
+      }
+      if (
+        demoMenuRef.current &&
+        !demoMenuRef.current.contains(e.target as Node)
+      ) {
+        setDemoMenuOpen(false);
       }
     }
     document.addEventListener("mousedown", handleOutside);
@@ -126,34 +148,113 @@ export function WorkspaceHeader({
           >
             /
           </span>
-          <span className="truncate font-display font-semibold text-[var(--text-primary)]">
+          <span className="truncate whitespace-nowrap font-display font-semibold text-[var(--text-primary)]">
             {crumb.page}
           </span>
         </div>
 
-        <span className="hidden items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] xl:inline-flex">
+        <span className="hidden shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] 2xl:inline-flex">
           <Calendar className="h-3 w-3 text-[var(--text-muted)]" aria-hidden="true" />
           <span>As of {formatShortDate(today)}</span>
         </span>
 
         {activePersona.id.startsWith("demo-") && (
-          <span
-            className="inline-flex items-center gap-1.5 rounded-full border border-[var(--amber-border)] bg-[var(--amber-bg)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--amber-text)]"
-            title="Viewing isolated demo sandbox with sample requests"
-          >
-            <span
-              className="h-1.5 w-1.5 rounded-full bg-[var(--amber-text)]"
-              aria-hidden="true"
-            />
-            <span>Demo mode</span>
-          </span>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <div className="relative" ref={demoMenuRef}>
+              <button
+                type="button"
+                onClick={() => setDemoMenuOpen((v) => !v)}
+                aria-expanded={demoMenuOpen}
+                aria-label="Demo mode options and role switcher"
+                title="Isolated demo sandbox — click to switch persona"
+                className="inline-flex h-6 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--amber-border)] bg-[var(--amber-bg)] px-2.5 text-[11px] font-semibold text-[var(--amber-text)] transition-colors hover:brightness-95"
+              >
+                <span
+                  className="h-1.5 w-1.5 rounded-full bg-[var(--amber-text)]"
+                  aria-hidden="true"
+                />
+                <span>Demo mode</span>
+                {onSwitchDemoRole && (
+                  <ChevronDown className="h-3 w-3 opacity-80" aria-hidden="true" />
+                )}
+              </button>
+
+              {demoMenuOpen && onSwitchDemoRole && (
+                <div
+                  className="animate-scale-in absolute left-0 mt-2 w-56 overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] p-1.5"
+                  style={{ boxShadow: "var(--shadow-popover)" }}
+                >
+                  <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.06em] text-[var(--text-muted)]">
+                    Switch demo persona
+                  </div>
+                  {(
+                    [
+                      {
+                        id: "product" as const,
+                        label: "Product Team",
+                        sub: "Sarah Chen · All teams & triage",
+                        active: activePersona.role === "product",
+                      },
+                      {
+                        id: "ops" as const,
+                        label: "Ops Requester",
+                        sub: "Rashida · Ops team view",
+                        active:
+                          activePersona.role === "requester" &&
+                          activePersona.team === "Ops",
+                      },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      disabled={switchingDemoRole !== null || opt.active}
+                      onClick={() => {
+                        setDemoMenuOpen(false);
+                        onSwitchDemoRole(opt.id);
+                      }}
+                      className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left transition-colors ${
+                        opt.active
+                          ? "bg-[var(--accent-soft)] text-[var(--accent-text)]"
+                          : "text-[var(--text-primary)] hover:bg-[var(--bg-row-hover)]"
+                      } disabled:cursor-default`}
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold">{opt.label}</div>
+                        <div className="truncate text-[10px] text-[var(--text-muted)]">
+                          {opt.sub}
+                        </div>
+                      </div>
+                      {switchingDemoRole === opt.id ? (
+                        <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+                      ) : opt.active ? (
+                        <Check className="h-3.5 w-3.5 shrink-0" />
+                      ) : null}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {onStartTour && (
+              <button
+                type="button"
+                onClick={onStartTour}
+                title="Take a 4-step interactive product walkthrough"
+                className="inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2.5 text-[11px] font-semibold text-[var(--accent-text)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--accent-fg)]"
+              >
+                <Play className="h-2.5 w-2.5 fill-current" aria-hidden="true" />
+                <span>Quick Tour</span>
+              </button>
+            )}
+          </div>
         )}
       </div>
 
       {/* Right: Search + Utility buttons */}
       <div className="flex items-center gap-2">
         {/* Global Search */}
-        <div className="relative hidden w-56 sm:block md:w-72 lg:w-80">
+        <div className="relative hidden w-52 sm:block md:w-60 lg:w-64 xl:w-72">
           <Search
             className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]"
             aria-hidden="true"
@@ -180,6 +281,18 @@ export function WorkspaceHeader({
             </button>
           )}
         </div>
+
+        {/* Update Digest Trigger */}
+        <button
+          type="button"
+          onClick={onOpenDigest}
+          aria-label="Open weekly update digest"
+          title="Generate weekly update digest"
+          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--accent-border)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent-text)]"
+        >
+          <FileText className="h-3.5 w-3.5" strokeWidth={1.85} aria-hidden="true" />
+          <span className="hidden md:inline">Digest</span>
+        </button>
 
         {/* Notifications */}
         <div className="relative" ref={notifRef}>

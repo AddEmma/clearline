@@ -1,6 +1,10 @@
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
-import { buildGreeting, getAiModeInfo } from "@/lib/ai";
+import {
+  MAX_FOLLOW_UP_QUESTIONS,
+  buildGreeting,
+  getAiModeInfo,
+} from "@/lib/ai";
 import { getCurrentSession } from "@/lib/auth";
 import { getDbForUser } from "@/lib/db";
 
@@ -49,10 +53,14 @@ export async function POST() {
       message: greeting,
       covered: [],
       summary: null,
+      questionsAsked: 0,
+      maxQuestions: MAX_FOLLOW_UP_QUESTIONS,
+      askedBundles: [],
       collected: {
         requester_name: user.name,
         department: user.team || "",
       },
+      pendingBundle: "",
       pendingGap: "",
     });
 
@@ -80,6 +88,8 @@ export async function POST() {
           covered: [],
           state: "asking",
           summary: null,
+          questionsAsked: 0,
+          maxQuestions: MAX_FOLLOW_UP_QUESTIONS,
           requestId: "",
           aiMode: aiInfo.mode,
           aiModel: aiInfo.model,

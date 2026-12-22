@@ -6,6 +6,7 @@ import {
   REQUIRED_CHAT_FIELDS,
   extractDiscoveryDetails,
   mapDepartmentToTeam,
+  mapUrgencyToPriority,
   validateConversationId,
   validateToken,
   type ChatSummary,
@@ -100,6 +101,7 @@ export async function POST(request: Request) {
       requester_name: "",
       department: "",
       problem_statement: "",
+      proposed_solution: "",
       intended_users: "",
       current_workaround: "",
       business_impact: "",
@@ -140,31 +142,6 @@ export async function POST(request: Request) {
 
     const db = getDbForUser(user);
 
-    // Idempotent duplicate check per submissionToken or conversationId
-    const existing = db
-      .prepare(
-        conversationId
-          ? "SELECT id FROM requests WHERE submission_token = ? OR conversation_id = ? LIMIT 1"
-          : "SELECT id FROM requests WHERE submission_token = ? LIMIT 1"
-      )
-      .get(
-        ...(conversationId
-          ? [submissionToken, conversationId]
-          : [submissionToken])
-      ) as { id: string } | undefined;
-
-    if (existing) {
-      const existingReq = getRequestById(existing.id, db);
-      return NextResponse.json({
-        ok: true,
-        data: {
-          requestId: existing.id,
-          request: existingReq,
-          duplicate: true,
-        },
-      });
-    }
-
     const lockedTeam =
       input.personaRole !== "product" &&
       input.personaTeam &&
@@ -175,11 +152,11 @@ export async function POST(request: Request) {
     if (lockedTeam) {
       cleaned.department = lockedTeam;
     }
-    const id = generateNextId(db, team);
     const today = getTodayIso();
+    const priority = mapUrgencyToPriority(cleaned.urgency);
     const nextReviewLabel = "Next weekly product intake";
     const latestSummary =
-      "Submitted via AI Discovery Assistant; queued for the next weekly intake review.";
+      "Submitted via AI Feature Request Assistant; queued for the next weekly intake review.";
     const discoveryDetails = extractDiscoveryDetails(cleaned);
     const discoveryJson = discoveryDetails
       ? JSON.stringify(discoveryDetails)
@@ -187,60 +164,99 @@ export async function POST(request: Request) {
 
     const changes: FieldChange[] = [
       { field: "Status", from: "—", to: "Submitted" },
-      { field: "Source", from: "—", to: "AI Discovery Assistant" },
+      { field: "Source", from: "—", to: "AI Feature Request Assistant" },
       { field: "Next review", from: "—", to: nextReviewLabel },
     ];
+    if (priority !== "Not yet assigned") {
+      changes.push({ field: "Priority", from: "—", to: priority });
+    }
 
-    db.exec("BEGIN TRANSACTION;");
+    let duplicateId: string | null = null;
+    let id = "";
+
+    db.exec("BEGIN IMMEDIATE;");
     try {
-      db.prepare(
-        `INSERT INTO requests (
-          id, title, problem, team, requester_name, requester_id, source,
-          status, priority, roadmap_link, timing_type, timing_label, timing_end_date,
-          next_review_label, next_review_date, compliance_status, compliance_note,
-          latest_update_summary, latest_update_at, submitted_at, updated_at,
-          conversation_id, submission_token, discovery_details_json
-        ) VALUES (
-          ?, ?, ?, ?, ?, ?, 'AI Discovery Assistant',
-          'Submitted', 'Not yet assigned', NULL, 'not_estimated', NULL, NULL,
-          ?, NULL, 'none', NULL,
-          ?, ?, ?, ?,
-          ?, ?, ?
-        )`
-      ).run(
-        id,
-        cleaned.title,
-        cleaned.problem_statement,
-        team,
-        cleaned.requester_name,
-        input.personaId,
-        nextReviewLabel,
-        latestSummary,
-        today,
-        today,
-        today,
-        conversationId,
-        submissionToken,
-        discoveryJson
-      );
+      // Atomic idempotent duplicate check per submissionToken or conversationId
+      const existing = db
+        .prepare(
+          conversationId
+            ? "SELECT id FROM requests WHERE submission_token = ? OR conversation_id = ? LIMIT 1"
+            : "SELECT id FROM requests WHERE submission_token = ? LIMIT 1"
+        )
+        .get(
+          ...(conversationId
+            ? [submissionToken, conversationId]
+            : [submissionToken])
+        ) as { id: string } | undefined;
 
-      db.prepare(
-        `INSERT INTO request_updates (
-          request_id, editor_name, editor_role, action_type, changes_json, reason, created_at
-        ) VALUES (?, ?, ?, 'submitted', ?, ?, ?)`
-      ).run(
-        id,
-        cleaned.requester_name || input.personaName,
-        input.personaRoleLabel?.trim() || `${team} Requester`,
-        JSON.stringify(changes),
-        "New request submitted via AI Discovery Assistant.",
-        today
-      );
+      if (existing) {
+        duplicateId = existing.id;
+        db.exec("COMMIT;");
+      } else {
+        id = generateNextId(db, team);
 
-      db.exec("COMMIT;");
+        db.prepare(
+          `INSERT INTO requests (
+            id, title, problem, team, requester_name, requester_id, source,
+            status, priority, roadmap_link, timing_type, timing_label, timing_end_date,
+            next_review_label, next_review_date, compliance_status, compliance_note,
+            latest_update_summary, latest_update_at, submitted_at, updated_at,
+            conversation_id, submission_token, discovery_details_json
+          ) VALUES (
+            ?, ?, ?, ?, ?, ?, 'AI Feature Request Assistant',
+            'Submitted', ?, NULL, 'not_estimated', NULL, NULL,
+            ?, NULL, 'none', NULL,
+            ?, ?, ?, ?,
+            ?, ?, ?
+          )`
+        ).run(
+          id,
+          cleaned.title,
+          cleaned.problem_statement,
+          team,
+          cleaned.requester_name,
+          input.personaId,
+          priority,
+          nextReviewLabel,
+          latestSummary,
+          today,
+          today,
+          today,
+          conversationId,
+          submissionToken,
+          discoveryJson
+        );
+
+        db.prepare(
+          `INSERT INTO request_updates (
+            request_id, editor_name, editor_role, action_type, changes_json, reason, created_at
+          ) VALUES (?, ?, ?, 'submitted', ?, ?, ?)`
+        ).run(
+          id,
+          cleaned.requester_name || input.personaName,
+          input.personaRoleLabel?.trim() || `${team} Requester`,
+          JSON.stringify(changes),
+          "New request submitted via AI Feature Request Assistant.",
+          today
+        );
+
+        db.exec("COMMIT;");
+      }
     } catch (txErr) {
       db.exec("ROLLBACK;");
       throw txErr;
+    }
+
+    if (duplicateId) {
+      const existingReq = getRequestById(duplicateId, db);
+      return NextResponse.json({
+        ok: true,
+        data: {
+          requestId: duplicateId,
+          request: existingReq,
+          duplicate: true,
+        },
+      });
     }
 
     const created = getRequestById(id, db);

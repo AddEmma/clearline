@@ -1,16 +1,19 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
+  ArrowUpRight,
   Ban,
   CalendarClock,
   Check,
   ChevronDown,
   ChevronRight,
+  ClipboardList,
   Copy,
   Edit3,
+  GitBranch,
   History,
   Rocket,
   ShieldAlert,
@@ -19,6 +22,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { formatRequestStatusCard } from "@/lib/digest";
 import {
   DEV_STAGE_LABELS,
   canUseCommittedTiming,
@@ -47,15 +51,18 @@ import {
   TeamTag,
   TimingBadge,
 } from "./StatusBadges";
+import { TimingJourneyStrip } from "./TimingJourneyStrip";
 
 interface RequestDetailDrawerProps {
   request: RequestRecord | null;
+  allRequests: RequestRecord[];
   initialMode?: "overview" | "triage";
   presetDecline?: boolean;
   activePersona: Persona;
   onClose: () => void;
   onUpdated: (updated: RequestRecord) => void;
   onOpenWithdraw: (req: RequestRecord) => void;
+  onNavigateRequest: (requestId: string) => void;
 }
 
 const COMPLIANCE_OPTIONS: Array<{ value: ComplianceStatus; label: string }> = [
@@ -67,16 +74,20 @@ const COMPLIANCE_OPTIONS: Array<{ value: ComplianceStatus; label: string }> = [
 
 export function RequestDetailDrawer({
   request,
+  allRequests,
   initialMode = "overview",
   presetDecline = false,
   activePersona,
   onClose,
   onUpdated,
   onOpenWithdraw,
+  onNavigateRequest,
 }: RequestDetailDrawerProps) {
   const [mode, setMode] = useState<"overview" | "triage">("overview");
   const [copied, setCopied] = useState(false);
+  const [copiedStatus, setCopiedStatus] = useState(false);
   const [discoveryOpen, setDiscoveryOpen] = useState(true);
+  const bodyScrollRef = useRef<HTMLDivElement | null>(null);
 
   // Triage form state
   const [status, setStatus] = useState<RequestStatus>("Submitted");
@@ -93,6 +104,7 @@ export function RequestDetailDrawer({
   const [devStage, setDevStage] = useState<DevStage>("none");
   const [releasedAt, setReleasedAt] = useState("");
   const [releaseNote, setReleaseNote] = useState("");
+  const [displacedById, setDisplacedById] = useState("");
   const [reason, setReason] = useState("");
   const [reasonTouched, setReasonTouched] = useState(false);
   const [timingLabelTouched, setTimingLabelTouched] = useState(false);
@@ -129,10 +141,14 @@ export function RequestDetailDrawer({
     );
     setReleasedAt(request.releasedAt ?? "");
     setReleaseNote(request.releaseNote ?? "");
+    setDisplacedById(request.displacedById ?? "");
+    setCopied(false);
+    setCopiedStatus(false);
     setReason("");
     setReasonTouched(false);
     setTimingLabelTouched(false);
     setError(null);
+    bodyScrollRef.current?.scrollTo({ top: 0 });
   }, [request, initialMode, presetDecline, isProduct]);
 
   useEffect(() => {
@@ -180,6 +196,18 @@ export function RequestDetailDrawer({
     }
   }
 
+  async function handleCopyStatus() {
+    if (!request) return;
+    const card = formatRequestStatusCard(request, window.location.origin);
+    try {
+      await navigator.clipboard.writeText(card);
+      setCopiedStatus(true);
+      setTimeout(() => setCopiedStatus(false), 1800);
+    } catch {
+      setCopiedStatus(false);
+    }
+  }
+
   function enterTriage(decline = false) {
     if (!request) return;
     setStatus(decline ? "Declined" : request.status);
@@ -199,6 +227,7 @@ export function RequestDetailDrawer({
     setDevStage(decline ? "none" : request.devStage);
     setReleasedAt(request.releasedAt ?? "");
     setReleaseNote(request.releaseNote ?? "");
+    setDisplacedById(decline ? "" : request.displacedById ?? "");
     setReason("");
     setReasonTouched(false);
     setTimingLabelTouched(false);
@@ -309,6 +338,7 @@ export function RequestDetailDrawer({
               status === "Done" || devStage === "live"
                 ? releaseNote.trim() || null
                 : null,
+            displacedById: isClosedTarget ? null : displacedById || null,
             reason: reasonTrimmed,
           }),
         }
@@ -412,6 +442,26 @@ export function RequestDetailDrawer({
 
             <button
               type="button"
+              onClick={handleCopyStatus}
+              title="Copy Slack/Teams status card"
+              aria-label="Copy formatted status card"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+            >
+              {copiedStatus ? (
+                <>
+                  <Check className="h-3.5 w-3.5 text-[var(--committed-text)]" />
+                  <span className="hidden sm:inline">Status copied</span>
+                </>
+              ) : (
+                <>
+                  <ClipboardList className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Copy status</span>
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
               onClick={handleCopyLink}
               title="Copy direct link"
               aria-label="Copy direct link to request"
@@ -444,7 +494,10 @@ export function RequestDetailDrawer({
         {/* Content Body */}
         {mode === "overview" ? (
           <>
-            <div className="flex-1 space-y-5 overflow-y-auto overscroll-contain px-5 py-5 sm:px-6">
+            <div
+              ref={bodyScrollRef}
+              className="flex-1 space-y-5 overflow-y-auto overscroll-contain px-5 py-5 sm:px-6"
+            >
               {/* Title */}
               <div>
                 <h2
@@ -525,6 +578,7 @@ export function RequestDetailDrawer({
                 </div>
 
                 <div
+                  data-tour="timing-summary-card"
                   className="rounded-xl border p-3.5"
                   style={{
                     backgroundColor: "var(--bg-subtle)",
@@ -555,6 +609,126 @@ export function RequestDetailDrawer({
                 devStage={request.devStage}
                 audience={isProduct ? "product" : "requester"}
               />
+
+              {/* Visual Timing Journey Strip & Displacement Link (UC2) */}
+              <div data-tour="timing-journey-group" className="space-y-4">
+                <TimingJourneyStrip request={request} />
+
+                {/* Priority Displacement Callout (UC2) */}
+                {request.displacedById && (() => {
+                  const displacingReq = allRequests.find(
+                    (r) => r.id === request.displacedById
+                  );
+                  return (
+                    <div
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3"
+                      style={{
+                        backgroundColor: "var(--amber-bg)",
+                        borderColor: "var(--amber-border)",
+                      }}
+                    >
+                      <div className="flex min-w-0 items-start gap-2.5">
+                        <GitBranch
+                          className="mt-0.5 h-4 w-4 shrink-0"
+                          style={{ color: "var(--amber-text)" }}
+                          aria-hidden="true"
+                        />
+                        <div className="min-w-0">
+                          <div
+                            className="text-xs font-semibold"
+                            style={{ color: "var(--amber-text)" }}
+                          >
+                            Priority displacement link
+                          </div>
+                          <p
+                            className="mt-0.5 text-xs leading-[18px]"
+                            style={{ color: "var(--text-primary)" }}
+                          >
+                            {displacingReq ? (
+                              <>
+                                Prioritized behind{" "}
+                                <strong className="font-mono font-semibold">
+                                  {displacingReq.id}
+                                </strong>{" "}
+                                — {displacingReq.title}
+                              </>
+                            ) : (
+                              <>
+                                Prioritized behind a higher-priority cross-team
+                                request (
+                                <span className="font-mono font-semibold">
+                                  {request.displacedById}
+                                </span>
+                                ).
+                              </>
+                            )}
+                          </p>
+                        </div>
+                      </div>
+                      {displacingReq && (
+                        <button
+                          type="button"
+                          onClick={() => onNavigateRequest(displacingReq.id)}
+                          className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border px-2.5 text-xs font-semibold transition-colors hover:brightness-95"
+                          style={{
+                            backgroundColor: "var(--bg-surface)",
+                            borderColor: "var(--amber-border)",
+                            color: "var(--amber-text)",
+                          }}
+                        >
+                          <span>View {displacingReq.id}</span>
+                          <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })()}
+              </div>
+
+              {/* Reverse Displacement Links */}
+              {(() => {
+                const displacedList = allRequests.filter(
+                  (r) => r.displacedById === request.id
+                );
+                if (displacedList.length === 0) return null;
+                return (
+                  <div
+                    className="flex flex-wrap items-center gap-2 rounded-xl border px-4 py-2.5 text-xs"
+                    style={{
+                      backgroundColor: "var(--accent-soft)",
+                      borderColor: "var(--accent-border)",
+                    }}
+                  >
+                    <GitBranch
+                      className="h-3.5 w-3.5 shrink-0"
+                      style={{ color: "var(--accent-text)" }}
+                      aria-hidden="true"
+                    />
+                    <span
+                      className="font-semibold"
+                      style={{ color: "var(--accent-text)" }}
+                    >
+                      Prioritized ahead of:
+                    </span>
+                    {displacedList.map((d) => (
+                      <button
+                        key={d.id}
+                        type="button"
+                        onClick={() => onNavigateRequest(d.id)}
+                        className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[11px] font-semibold transition-colors hover:brightness-95"
+                        style={{
+                          backgroundColor: "var(--bg-surface)",
+                          borderColor: "var(--accent-border)",
+                          color: "var(--accent-text)",
+                        }}
+                      >
+                        <span>{d.id}</span>
+                        <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
+                      </button>
+                    ))}
+                  </div>
+                );
+              })()}
 
               {/* Live in Production Banner */}
               {isLiveInProduction(request) && (
@@ -834,6 +1008,7 @@ export function RequestDetailDrawer({
                   value: string;
                   isTimeframe?: boolean;
                 }> = [
+                  { key: "proposed_solution", label: "Proposed solution", value: d.proposed_solution ?? "" },
                   { key: "intended_users", label: "Intended users", value: d.intended_users ?? "" },
                   { key: "current_workaround", label: "Current workaround", value: d.current_workaround ?? "" },
                   { key: "business_impact", label: "Business impact", value: d.business_impact ?? "" },
@@ -891,7 +1066,9 @@ export function RequestDetailDrawer({
                           <div
                             key={item.key}
                             className={
-                              item.value.length > 90 || item.key === "open_questions"
+                              item.value.length > 90 ||
+                              item.key === "open_questions" ||
+                              item.key === "proposed_solution"
                                 ? "sm:col-span-2"
                                 : ""
                             }
@@ -1507,6 +1684,46 @@ export function RequestDetailDrawer({
                     {status === "Done"
                       ? 'Status "Done" displays timing as Delivered.'
                       : `Status "${status}" clears open estimates while keeping the record and full history.`}
+                  </div>
+                )}
+
+                {!isClosedTarget && (
+                  <div className="pt-1">
+                    <label
+                      htmlFor="triage-displaced-by"
+                      className="mb-1.5 block text-xs font-medium"
+                      style={{ color: "var(--text-secondary)" }}
+                    >
+                      Prioritized behind another request{" "}
+                      <span style={{ color: "var(--text-muted)" }}>
+                        (optional)
+                      </span>
+                    </label>
+                    <select
+                      id="triage-displaced-by"
+                      value={displacedById}
+                      onChange={(e) => setDisplacedById(e.target.value)}
+                      className="h-10 w-full rounded-lg border px-3 text-sm outline-none"
+                      style={{
+                        backgroundColor: "var(--bg-subtle)",
+                        borderColor: "var(--border-hairline)",
+                        color: "var(--text-primary)",
+                      }}
+                    >
+                      <option value="">None — not displaced</option>
+                      {allRequests
+                        .filter(
+                          (r) =>
+                            r.id !== request.id &&
+                            r.status !== "Declined" &&
+                            r.status !== "Withdrawn"
+                        )
+                        .map((r) => (
+                          <option key={r.id} value={r.id}>
+                            {r.id} · {r.title.slice(0, 56)} ({r.team})
+                          </option>
+                        ))}
+                    </select>
                   </div>
                 )}
               </fieldset>

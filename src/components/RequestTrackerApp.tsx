@@ -33,7 +33,9 @@ import {
 } from "@/lib/types";
 import { BrandLogo } from "./BrandLogo";
 import { FeatureChatAssistant } from "./FeatureChatAssistant";
+import { InsightsDashboardView } from "./InsightsDashboardView";
 import { KpiCards } from "./KpiCards";
+import { ProductTourOverlay } from "./ProductTourOverlay";
 import { RequestBoardView } from "./RequestBoardView";
 import { RequestDetailDrawer } from "./RequestDetailDrawer";
 import { RequestListView } from "./RequestListView";
@@ -41,6 +43,7 @@ import { RequestTimelineView } from "./RequestTimelineView";
 import { Sidebar, type NavSection } from "./Sidebar";
 import { StatusGuideView } from "./StatusGuideView";
 import { SubmitRequestModal } from "./SubmitRequestModal";
+import { UpdateDigestModal } from "./UpdateDigestModal";
 import { UsersManagementModal } from "./UsersManagementModal";
 import { WithdrawModal } from "./WithdrawModal";
 import { WorkspaceHeader } from "./WorkspaceHeader";
@@ -85,10 +88,15 @@ const SECTION_HEADINGS: Record<
     subtitle:
       "Requests that need a policy, legal, or data-privacy check before release (including any currently on hold).",
   },
-  assistant: {
-    title: "AI Discovery Assistant",
+  insights: {
+    title: "Insights",
     subtitle:
-      "Frame a complete request through a guided 8-area conversation before submitting.",
+      "See which requests are on track, which dates moved, and what's coming up next.",
+  },
+  assistant: {
+    title: "AI Feature Request Assistant",
+    subtitle:
+      "Describe your idea, answer up to 3 targeted follow-up questions if needed, and review & approve the structured request before submitting.",
   },
   guide: {
     title: "Status & Timing Guide",
@@ -124,6 +132,11 @@ export function RequestTrackerApp({
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [submitOpen, setSubmitOpen] = useState(false);
+  const [digestOpen, setDigestOpen] = useState(false);
+  const [tourOpen, setTourOpen] = useState(false);
+  const [switchingDemoRole, setSwitchingDemoRole] = useState<
+    "product" | "ops" | null
+  >(null);
 
   const [activeRequestId, setActiveRequestId] = useState<string | null>(null);
   const [drawerMode, setDrawerMode] = useState<"overview" | "triage">(
@@ -532,6 +545,33 @@ export function RequestTrackerApp({
     window.location.href = "/login";
   }, []);
 
+  const handleSwitchDemoRole = useCallback(
+    async (target: "product" | "ops") => {
+      setSwitchingDemoRole(target);
+      try {
+        const payload =
+          target === "product"
+            ? { name: "Sarah Chen", team: "Product" }
+            : { name: "Rashida", team: "Ops" };
+        const res = await fetch("/api/auth/demo", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        if (!res.ok) {
+          showToast("Could not switch demo persona.");
+          setSwitchingDemoRole(null);
+          return;
+        }
+        window.location.href = "/";
+      } catch {
+        showToast("Network error while switching demo persona.");
+        setSwitchingDemoRole(null);
+      }
+    },
+    [showToast]
+  );
+
   const handleSaveOnboardingTeam = useCallback(async () => {
     setSavingTeam(true);
     try {
@@ -771,6 +811,7 @@ export function RequestTrackerApp({
   const hasOpenOverlay =
     Boolean(activeRequest) ||
     submitOpen ||
+    digestOpen ||
     usersOpen ||
     needsTeamOnboarding ||
     Boolean(withdrawingRequest) ||
@@ -929,6 +970,10 @@ export function RequestTrackerApp({
           sidebarCollapsed={sidebarCollapsed}
           onToggleSidebar={toggleSidebar}
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
+          onOpenDigest={() => setDigestOpen(true)}
+          onStartTour={() => setTourOpen(true)}
+          onSwitchDemoRole={(target) => void handleSwitchDemoRole(target)}
+          switchingDemoRole={switchingDemoRole}
         />
 
         <div
@@ -969,7 +1014,9 @@ export function RequestTrackerApp({
                 )}
             </h1>
 
-            {activeNav !== "guide" && activeNav !== "assistant" && (
+            {activeNav !== "guide" &&
+              activeNav !== "assistant" &&
+              activeNav !== "insights" && (
               <div
                 className="inline-flex rounded-lg border p-0.5"
                 style={{
@@ -1013,6 +1060,18 @@ export function RequestTrackerApp({
 
           {activeNav === "guide" ? (
             <StatusGuideView />
+          ) : activeNav === "insights" ? (
+            <InsightsDashboardView
+              requests={scopedRequests}
+              today={today}
+              activePersona={activePersona}
+              onOpenRequest={(req) => openRequest(req, false)}
+              onNavigateAttention={() => {
+                setActiveNav("attention");
+                setStatusFilter("All");
+              }}
+              onOpenDigest={() => setDigestOpen(true)}
+            />
           ) : activeNav === "assistant" ? (
             <FeatureChatAssistant
               activePersona={activePersona}
@@ -1237,12 +1296,59 @@ export function RequestTrackerApp({
       {/* Request Detail & Triage Slide-Over Workspace */}
       <RequestDetailDrawer
         request={activeRequest}
+        allRequests={scopedRequests}
         initialMode={drawerMode}
         activePersona={activePersona}
         onClose={closeRequest}
         onUpdated={handleUpdated}
         onOpenWithdraw={(req) => setWithdrawingRequest(req)}
+        onNavigateRequest={(requestId) => {
+          const target = scopedRequests.find((r) => r.id === requestId);
+          if (target) {
+            openRequest(target, false);
+          } else {
+            showToast(
+              `Request ${requestId} is outside your ${activePersona.team} team workspace.`
+            );
+          }
+        }}
       />
+
+      {/* Weekly Update Digest Modal */}
+      <UpdateDigestModal
+        open={digestOpen}
+        onClose={() => setDigestOpen(false)}
+        requests={scopedRequests}
+        today={today}
+        activePersona={activePersona}
+        onToast={showToast}
+      />
+
+      {/* Interactive Spotlight Product Tour (Demo Mode Only) */}
+      {activePersona.id.startsWith("demo-") && (
+        <ProductTourOverlay
+          open={tourOpen}
+          activePersona={activePersona}
+          requests={scopedRequests}
+          onClose={() => setTourOpen(false)}
+          onOpenRequestById={(id) => {
+            const target = scopedRequests.find((r) => r.id === id);
+            if (!target) return false;
+            openRequest(target, false);
+            return true;
+          }}
+          onCloseRequest={closeRequest}
+          onSelectNav={(nav) => {
+            setActiveNav(nav);
+            if (nav !== "guide") {
+              setStatusFilter("All");
+            }
+          }}
+          onSetDigestOpen={setDigestOpen}
+          onOpenSubmit={() => setSubmitOpen(true)}
+          onSwitchDemoRole={handleSwitchDemoRole}
+        />
+      )}
 
       {/* New Request Modal */}
       <SubmitRequestModal
