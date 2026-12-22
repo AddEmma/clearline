@@ -158,7 +158,7 @@ function SidebarContent({
     },
     {
       id: "compliance",
-      label: "Compliance Queue",
+      label: "Compliance",
       icon: (
         <ShieldAlert
           className="h-4 w-4 shrink-0"
@@ -195,7 +195,7 @@ function SidebarContent({
     },
     {
       id: "guide",
-      label: "Status & Timing Guide",
+      label: "Status Guide",
       icon: (
         <BookOpen
           className="h-4 w-4 shrink-0"
@@ -490,7 +490,7 @@ function SidebarContent({
           <div className="mt-5 border-t border-[var(--border-hairline)] pt-4">
             {!collapsed && (
               <div className="mb-1.5 px-2.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--text-muted)]">
-                Team scope
+                Your team
               </div>
             )}
             <div

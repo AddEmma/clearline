@@ -31,7 +31,7 @@ export function StatusGuideView() {
           className="font-display text-xl font-semibold tracking-tight"
           style={{ color: "var(--text-primary)" }}
         >
-          Status & Honest Timing Guide
+          Status & Timing Guide
         </h2>
         <p
           className="mt-1.5 max-w-2xl text-sm leading-[22px]"
@@ -164,7 +164,7 @@ export function StatusGuideView() {
               }}
             >
               <CalendarClock className="h-3.5 w-3.5" aria-hidden="true" />
-              Provisional estimate
+              Estimate (may change)
             </span>
             <p
               className="mt-3 text-xs leading-[19px]"
@@ -233,7 +233,7 @@ export function StatusGuideView() {
               className="font-display text-xs font-semibold uppercase tracking-[0.06em]"
               style={{ color: "var(--text-primary)" }}
             >
-              Business Team View — 6 Plain-English Stages
+              How Requests Move Forward
             </h3>
             <span
               className="text-[11px]"
@@ -249,11 +249,11 @@ export function StatusGuideView() {
                 className="rounded-lg border p-3"
                 style={{
                   backgroundColor:
-                    stage === "Live / Production"
+                    stage === "Live"
                       ? "var(--committed-bg)"
                       : "var(--bg-subtle)",
                   borderColor:
-                    stage === "Live / Production"
+                    stage === "Live"
                       ? "var(--committed-border)"
                       : "var(--border-hairline)",
                 }}
@@ -262,7 +262,7 @@ export function StatusGuideView() {
                   <RequesterStageIcon
                     stage={stage}
                     color={
-                      stage === "Live / Production"
+                      stage === "Live"
                         ? "var(--committed-text)"
                         : REQUESTER_STAGE_META[stage].dotColor
                     }
@@ -272,7 +272,7 @@ export function StatusGuideView() {
                     className="text-xs font-semibold"
                     style={{
                       color:
-                        stage === "Live / Production"
+                        stage === "Live"
                           ? "var(--committed-text)"
                           : "var(--text-primary)",
                     }}

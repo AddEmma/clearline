@@ -22,13 +22,13 @@ export const DEV_STAGES = [
 export type DevStage = (typeof DEV_STAGES)[number];
 
 export const REQUESTER_STAGES = [
-  "Queued",
   "Submitted",
-  "User Engagement",
+  "Queued",
+  "Under Review",
   "Planned",
   "In Development",
   "Testing",
-  "Live / Production",
+  "Live",
 ] as const;
 
 export type RequesterStage = (typeof REQUESTER_STAGES)[number];
@@ -78,11 +78,11 @@ export type ComplianceStatus = (typeof COMPLIANCE_STATUSES)[number];
 
 export const PRIORITIES = [
   "Not yet assigned",
-  "Requester scored P1",
-  "P1 — Critical",
-  "P2 — High",
-  "P3 — Normal",
-  "P4 — Low",
+  "Urgent (requested)",
+  "Critical",
+  "High",
+  "Normal",
+  "Low",
 ] as const;
 
 export type PriorityLevel = (typeof PRIORITIES)[number];

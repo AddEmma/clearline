@@ -161,7 +161,7 @@ const REQUESTER_STAGE_STYLES: Record<
     border: "var(--status-submitted-border)",
     text: "var(--status-submitted-text)",
   },
-  "User Engagement": {
+  "Under Review": {
     bg: "var(--status-review-bg)",
     border: "var(--status-review-border)",
     text: "var(--status-review-text)",
@@ -181,7 +181,7 @@ const REQUESTER_STAGE_STYLES: Record<
     border: "var(--accent-border)",
     text: "var(--accent-text)",
   },
-  "Live / Production": {
+  Live: {
     bg: "var(--committed-bg)",
     border: "var(--committed-border)",
     text: "var(--committed-text)",
@@ -208,7 +208,7 @@ export function RequesterStageIcon({
       return <Layers {...props} />;
     case "Submitted":
       return <Inbox {...props} />;
-    case "User Engagement":
+    case "Under Review":
       return <MessageSquare {...props} />;
     case "Planned":
       return <CalendarRange {...props} />;
@@ -216,7 +216,7 @@ export function RequesterStageIcon({
       return <Wrench {...props} />;
     case "Testing":
       return <FlaskConical {...props} />;
-    case "Live / Production":
+    case "Live":
       return <Rocket {...props} />;
   }
 }
@@ -238,7 +238,7 @@ export function RequesterStagePill({
   }
   const style = REQUESTER_STAGE_STYLES[stage];
   const label =
-    stage === "Live / Production" && releasedAt && size === "sm"
+    stage === "Live" && releasedAt && size === "sm"
       ? `Live · ${formatShortDate(releasedAt)}`
       : stage;
 
@@ -303,8 +303,8 @@ export function DevStageBadge({
   const label = isLive
     ? releasedAt
       ? `Live · ${formatShortDate(releasedAt)}`
-      : "Live / Production"
-    : `Dev: ${DEV_STAGE_LABELS[devStage]}`;
+      : "Live"
+    : `Stage: ${DEV_STAGE_LABELS[devStage]}`;
 
   return (
     <span
@@ -559,7 +559,7 @@ export function TimingBadge({
         </span>
         {variant !== "card" && (
           <span className="text-[11px]" style={{ color: "var(--text-muted)" }}>
-            Provisional — can shift
+            Estimate — may change
           </span>
         )}
       </div>
@@ -592,7 +592,7 @@ export function TimingBadge({
       >
         {nextReviewLabel
           ? `Next review: ${nextReviewLabel}`
-          : "Review date needed"}
+          : "Needs a review date"}
       </span>
     </div>
   );
@@ -610,11 +610,11 @@ const ACTIVE_STEPS: RequestStatus[] = [
 const REQUESTER_PROGRESS_STEPS: RequesterStage[] = [
   "Submitted",
   "Queued",
-  "User Engagement",
+  "Under Review",
   "Planned",
   "In Development",
   "Testing",
-  "Live / Production",
+  "Live",
 ];
 
 export function LifecycleStepper({

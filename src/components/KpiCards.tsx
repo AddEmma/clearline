@@ -67,11 +67,11 @@ export function KpiCards({
             {openItems.length}
           </span>
           <span className="text-[11px] font-medium tabular-nums text-[var(--text-muted)]">
-            of {total} ({closedCount} closed)
+            of {total} ({closedCount} completed)
           </span>
         </div>
         <div className="mt-1.5 text-[11px] leading-[16px] text-[var(--text-muted)]">
-          {inProgress} in progress · {planned} planned · {unscheduled} unscheduled
+          {inProgress} in progress · {planned} planned · {unscheduled} waiting
         </div>
       </button>
 
@@ -109,7 +109,7 @@ export function KpiCards({
             className="mt-0.5 h-3 w-3 shrink-0"
             aria-hidden="true"
           />
-          <span>{notEstimated} not estimated yet · Committed kept separate</span>
+          <span>{notEstimated} without dates yet · Click to see timeline</span>
         </div>
       </button>
 
@@ -131,7 +131,7 @@ export function KpiCards({
           {unscheduled}
         </div>
         <div className="mt-1.5 text-[11px] leading-[16px] text-[var(--text-muted)]">
-          {submitted} submitted · {underReview} review · {backlog} backlog
+          {submitted} new · {underReview} in review · {backlog} in backlog
         </div>
       </button>
 
@@ -182,7 +182,7 @@ export function KpiCards({
           }`}
         >
           {needsUpdate > 0
-            ? "Overdue estimate or missing review date"
+            ? "Needs a new date or status check"
             : "All open requests are up to date"}
         </div>
       </button>

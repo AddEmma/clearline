@@ -10,7 +10,6 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  ClipboardList,
   Copy,
   Edit3,
   GitBranch,
@@ -22,7 +21,6 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { formatRequestStatusCard } from "@/lib/digest";
 import {
   DEV_STAGE_LABELS,
   canUseCommittedTiming,
@@ -86,7 +84,6 @@ export function RequestDetailDrawer({
 }: RequestDetailDrawerProps) {
   const [mode, setMode] = useState<"overview" | "triage">("overview");
   const [copied, setCopied] = useState(false);
-  const [copiedStatus, setCopiedStatus] = useState(false);
   const [discoveryOpen, setDiscoveryOpen] = useState(true);
   const bodyScrollRef = useRef<HTMLDivElement | null>(null);
 
@@ -144,7 +141,6 @@ export function RequestDetailDrawer({
     setReleaseNote(request.releaseNote ?? "");
     setDisplacedById(request.displacedById ?? "");
     setCopied(false);
-    setCopiedStatus(false);
     setReason("");
     setReasonTouched(false);
     setTimingLabelTouched(false);
@@ -194,18 +190,6 @@ export function RequestDetailDrawer({
       setTimeout(() => setCopied(false), 1800);
     } catch {
       setCopied(false);
-    }
-  }
-
-  async function handleCopyStatus() {
-    if (!request) return;
-    const card = formatRequestStatusCard(request, window.location.origin);
-    try {
-      await navigator.clipboard.writeText(card);
-      setCopiedStatus(true);
-      setTimeout(() => setCopiedStatus(false), 1800);
-    } catch {
-      setCopiedStatus(false);
     }
   }
 
@@ -292,7 +276,7 @@ export function RequestDetailDrawer({
       setError(
         timingType === "committed"
           ? "Enter a committed delivery date label."
-          : "Enter a provisional estimate window (e.g., Q1 Sprint S2, 18–29 Jan 2027)."
+          : "Enter an estimated timeframe (e.g., 18 Jan 2027 – 29 Jan 2027)."
       );
       return;
     }
@@ -455,26 +439,6 @@ export function RequestDetailDrawer({
 
             <button
               type="button"
-              onClick={handleCopyStatus}
-              title="Copy Slack/Teams status card"
-              aria-label="Copy formatted status card"
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
-            >
-              {copiedStatus ? (
-                <>
-                  <Check className="h-3.5 w-3.5 text-[var(--committed-text)]" />
-                  <span className="hidden sm:inline">Status copied</span>
-                </>
-              ) : (
-                <>
-                  <ClipboardList className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">Copy status</span>
-                </>
-              )}
-            </button>
-
-            <button
-              type="button"
               onClick={handleCopyLink}
               title="Copy direct link"
               aria-label="Copy direct link to request"
@@ -535,7 +499,7 @@ export function RequestDetailDrawer({
                     className="text-[10px] font-semibold uppercase tracking-[0.07em]"
                     style={{ color: "var(--text-muted)" }}
                   >
-                    1. Logged
+                    Submitted
                   </div>
                   <div
                     className="mt-1.5 text-sm font-semibold"
@@ -562,7 +526,7 @@ export function RequestDetailDrawer({
                     className="text-[10px] font-semibold uppercase tracking-[0.07em]"
                     style={{ color: "var(--text-muted)" }}
                   >
-                    2. Current status
+                    Status
                   </div>
                   <div className="mt-1.5 flex flex-col gap-1">
                     {isProduct ? (
@@ -602,7 +566,7 @@ export function RequestDetailDrawer({
                     className="text-[10px] font-semibold uppercase tracking-[0.07em]"
                     style={{ color: "var(--text-muted)" }}
                   >
-                    3. When to expect it
+                    Expected delivery
                   </div>
                   <div className="mt-1.5">
                     <TimingBadge
@@ -651,7 +615,7 @@ export function RequestDetailDrawer({
                             className="text-xs font-semibold"
                             style={{ color: "var(--amber-text)" }}
                           >
-                            Priority displacement link
+                            Why this moved
                           </div>
                           <p
                             className="mt-0.5 text-xs leading-[18px]"
@@ -659,17 +623,17 @@ export function RequestDetailDrawer({
                           >
                             {displacingReq ? (
                               <>
-                                Prioritized behind{" "}
-                                <strong className="font-mono font-semibold">
+                                Scheduled after{" "}
+                                <strong className="font-semibold">
                                   {displacingReq.id}
                                 </strong>{" "}
                                 — {displacingReq.title}
                               </>
                             ) : (
                               <>
-                                Prioritized behind a higher-priority cross-team
+                                Scheduled after a higher-priority cross-team
                                 request (
-                                <span className="font-mono font-semibold">
+                                <span className="font-semibold">
                                   {request.displacedById}
                                 </span>
                                 ).
@@ -721,7 +685,7 @@ export function RequestDetailDrawer({
                       className="font-semibold"
                       style={{ color: "var(--accent-text)" }}
                     >
-                      Prioritized ahead of:
+                      Scheduled ahead of:
                     </span>
                     {displacedList.map((d) => (
                       <button
@@ -968,7 +932,7 @@ export function RequestDetailDrawer({
                       className="text-[11px]"
                       style={{ color: "var(--text-muted)" }}
                     >
-                      Roadmap link
+                      Roadmap item
                     </dt>
                     <dd
                       className="mt-0.5 text-xs font-medium"
@@ -978,7 +942,7 @@ export function RequestDetailDrawer({
                           : "var(--text-muted)",
                       }}
                     >
-                      {request.roadmapLink || "Not linked yet"}
+                      {request.roadmapLink || "Not on roadmap yet"}
                     </dd>
                   </div>
                   <div>
@@ -1117,7 +1081,7 @@ export function RequestDetailDrawer({
                     className="font-display text-xs font-semibold uppercase tracking-[0.06em]"
                     style={{ color: "var(--text-muted)" }}
                   >
-                    Activity & Audit History ({request.updates.length})
+                    Update History ({request.updates.length})
                   </h3>
                 </div>
 
@@ -1248,7 +1212,7 @@ export function RequestDetailDrawer({
                     ? `Only ${request.requesterName} can withdraw this request.`
                     : isProduct
                       ? `Editing as ${activePersona.name} (Product Team)`
-                      : `You can withdraw your own open request.`}
+                      : `You can withdraw this request while it's open.`}
                 </div>
 
                 <div className="flex items-center gap-2">
@@ -1397,6 +1361,9 @@ export function RequestDetailDrawer({
                         color: "var(--text-primary)",
                       }}
                     >
+                      {!PRIORITIES.includes(priority as (typeof PRIORITIES)[number]) && (
+                        <option value={priority}>{priority}</option>
+                      )}
                       {PRIORITIES.map((p) => (
                         <option key={p} value={p}>
                           {p}
@@ -1485,7 +1452,7 @@ export function RequestDetailDrawer({
                             maxLength={600}
                             value={releaseNote}
                             onChange={(e) => setReleaseNote(e.target.value)}
-                            placeholder="e.g., Now available under TreeSyt → Fuel Vouchers → Weekly Reconciliation."
+                            placeholder="e.g., Now available under Reports → Weekly Stock Summary."
                             className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
                           />
                         </div>
@@ -1641,7 +1608,7 @@ export function RequestDetailDrawer({
                             placeholder={
                               timingType === "committed"
                                 ? "e.g., 22 Jan 2027"
-                                : "e.g., Q1 Sprint S2, 18–29 Jan 2027"
+                                : "e.g., 18 Jan 2027 – 29 Jan 2027"
                             }
                             className="h-10 w-full rounded-lg border px-3 text-sm outline-none"
                             style={{
@@ -1893,7 +1860,7 @@ export function RequestDetailDrawer({
                     placeholder={
                       status === "Declined"
                         ? "Explain clearly why this request cannot proceed..."
-                        : "e.g., Shifted to Q1 Sprint S2 after urgent payment-audit work took priority."
+                        : "e.g., Moved to late January so an urgent request could ship first."
                     }
                     className="w-full rounded-lg border px-3 py-2 text-sm outline-none"
                     style={{

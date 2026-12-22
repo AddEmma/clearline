@@ -244,14 +244,14 @@ export function RequestListView({
                   />
                   {req.displacedById && (
                     <span
-                      className="inline-flex items-center rounded border px-1.5 py-0.5 font-mono text-[10px] font-medium"
+                      className="inline-flex items-center rounded border px-1.5 py-0.5 text-[10px] font-medium"
                       style={{
                         backgroundColor: "var(--amber-bg)",
                         borderColor: "var(--amber-border)",
                         color: "var(--amber-text)",
                       }}
                     >
-                      Prioritized behind {req.displacedById}
+                      Scheduled after <strong className="ml-1 font-semibold">{req.displacedById}</strong>
                     </span>
                   )}
                 </div>
@@ -347,14 +347,14 @@ export function RequestListView({
                   />
                   {req.displacedById && (
                     <span
-                      className="inline-flex items-center rounded border px-1.5 py-0.5 font-mono text-[10px] font-medium"
+                      className="inline-flex items-center rounded border px-1.5 py-0.5 text-[10px] font-medium"
                       style={{
                         backgroundColor: "var(--amber-bg)",
                         borderColor: "var(--amber-border)",
                         color: "var(--amber-text)",
                       }}
                     >
-                      Prioritized behind {req.displacedById}
+                      Scheduled after <strong className="ml-1 font-semibold">{req.displacedById}</strong>
                     </span>
                   )}
                   {isProduct && req.needsUpdate && (
@@ -447,14 +447,14 @@ export function RequestListView({
                   />
                   {req.displacedById && (
                     <span
-                      className="inline-flex items-center rounded border px-1.5 py-0.5 font-mono text-[10px] font-medium"
+                      className="inline-flex items-center rounded border px-1.5 py-0.5 text-[10px] font-medium"
                       style={{
                         backgroundColor: "var(--amber-bg)",
                         borderColor: "var(--amber-border)",
                         color: "var(--amber-text)",
                       }}
                     >
-                      Prioritized behind {req.displacedById}
+                      Scheduled after <strong className="ml-1 font-semibold">{req.displacedById}</strong>
                     </span>
                   )}
                   {isProduct && req.needsUpdate && (

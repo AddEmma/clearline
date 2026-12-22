@@ -38,20 +38,20 @@ function resolvePriority(urgency: string): PriorityLevel {
   const exact = PRIORITIES.find((p) => p.toLowerCase() === raw.toLowerCase());
   if (exact) return exact;
   if (/\b(?:p1|critical|blocker|blocking|sev\s*1)\b/i.test(raw)) {
-    return "Requester scored P1";
+    return "Urgent (requested)";
   }
   if (
     /\b(?:p2|high[\s-]*priority|high[\s-]*urgency|^high$|urgent|asap|as\s+soon\s+as\s+possible|top[\s-]*priority|immediate(?:ly)?)\b/i.test(
       raw
     )
   ) {
-    return "P2 — High";
+    return "High";
   }
   if (/\b(?:p3|medium[\s-]*priority|^medium$|normal|this\s+quarter)\b/i.test(raw)) {
-    return "P3 — Normal";
+    return "Normal";
   }
   if (/\b(?:p4|low[\s-]*priority|^low$|nice[\s-]*to[\s-]*have|no\s+rush)\b/i.test(raw)) {
-    return "P4 — Low";
+    return "Low";
   }
   return "Not yet assigned";
 }
@@ -1108,7 +1108,7 @@ export function FeatureChatAssistant({
                                 <span
                                   className="rounded-full border px-2 py-0.5 text-[10px] font-medium"
                                   style={
-                                    match.stage === "Live / Production"
+                                    match.stage === "Live"
                                       ? {
                                           backgroundColor: "var(--committed-bg)",
                                           borderColor: "var(--committed-border)",

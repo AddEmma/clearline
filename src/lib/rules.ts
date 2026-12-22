@@ -263,7 +263,7 @@ export const TIMING_LEGEND = [
     key: "estimate",
     label: "Estimate",
     definition:
-      "A provisional window. It can change when priorities change, and is not a promise.",
+      "A target timeframe that may change if priorities shift — not a final promise.",
   },
   {
     key: "committed",
@@ -356,10 +356,10 @@ export function computeRequestCounts(requests: RequestRecord[]): RequestCounts {
 
 export const DEV_STAGE_LABELS: Record<DevStage, string> = {
   none: "Not started",
-  user_engagement: "User Engagement",
+  user_engagement: "Under Review",
   in_development: "In Development",
   testing: "Testing",
-  live: "Live / Production",
+  live: "Live",
 };
 
 export const REQUESTER_STAGE_META: Record<
@@ -369,39 +369,39 @@ export const REQUESTER_STAGE_META: Record<
   Queued: {
     subtitle: "Accepted & waiting in line",
     dotColor: "#64748b",
-    description: "Valid request saved in the queue; no delivery commitment yet.",
+    description: "Accepted and saved in the queue; no delivery date yet.",
   },
   Submitted: {
-    subtitle: "Received; not yet reviewed",
+    subtitle: "Received; waiting for review",
     dotColor: "#94a3b8",
-    description: "Logged and waiting for Product Team intake review.",
+    description: "Logged and waiting for the Product Team to review it.",
   },
-  "User Engagement": {
-    subtitle: "Clarifying with your team",
+  "Under Review": {
+    subtitle: "Being reviewed with your team",
     dotColor: "#f59e0b",
     description:
-      "Product is validating requirements and workflows with your team.",
+      "Product is checking details and workflows with your team.",
   },
   Planned: {
-    subtitle: "Selected for upcoming period",
+    subtitle: "Scheduled for an upcoming cycle",
     dotColor: "#8e6ce6",
-    description: "Scheduled for an upcoming sprint or delivery window.",
+    description: "Scheduled for an upcoming delivery window.",
   },
   "In Development": {
     subtitle: "Engineers are building it",
     dotColor: "#3b82f6",
-    description: "Active engineering work is underway.",
+    description: "Work is actively underway.",
   },
   Testing: {
-    subtitle: "In QA & verification",
+    subtitle: "Being tested before launch",
     dotColor: "#8b5cf6",
     description:
-      "Feature is built and going through testing before release.",
+      "Built and being checked before release.",
   },
-  "Live / Production": {
-    subtitle: "Released & live for users",
+  Live: {
+    subtitle: "Ready to use",
     dotColor: "#10b981",
-    description: "Deployed to production and ready to use.",
+    description: "Released and ready for your team to use.",
   },
 };
 
@@ -412,13 +412,13 @@ export function getRequesterStage(req: {
   if (req.status === "Declined") return "Declined";
   if (req.status === "Withdrawn") return "Withdrawn";
   if (req.status === "Done" || req.devStage === "live") {
-    return "Live / Production";
+    return "Live";
   }
   if (req.devStage === "testing") return "Testing";
   if (req.devStage === "in_development") return "In Development";
-  if (req.devStage === "user_engagement") return "User Engagement";
+  if (req.devStage === "user_engagement") return "Under Review";
   if (req.status === "Submitted") return "Submitted";
-  if (req.status === "Under review") return "User Engagement";
+  if (req.status === "Under review") return "Under Review";
   if (req.status === "In progress") return "In Development";
   if (req.status === "Planned") return "Planned";
   return "Queued";
@@ -433,11 +433,11 @@ export function formatStatusForAudience(
     case "Backlog":
       return "Queued";
     case "Under review":
-      return "User Engagement";
+      return "Under Review";
     case "In progress":
       return "In Development";
     case "Done":
-      return "Live / Production";
+      return "Live";
     default:
       return status;
   }

@@ -58,14 +58,14 @@ export const TOUR_CHAPTERS: readonly TourChapterDef[] = [
   {
     id: "displacement",
     label: "Timing shift",
-    caption: "Why a date moved — linked directly to the P1 that bumped it",
+    caption: "Why a date moved — linked directly to the urgent request that went first",
     startMs: 3000,
     endMs: 9500,
   },
   {
     id: "honest-timing",
-    label: "Honest timing",
-    caption: "Honest timing — real review cycles instead of fake ETAs",
+    label: "Clear timing",
+    caption: "Clear timing — real review dates instead of guesses",
     startMs: 9500,
     endMs: 15000,
   },
@@ -85,9 +85,9 @@ export const TOUR_CHAPTERS: readonly TourChapterDef[] = [
   },
 ];
 
-const DEMO_TITLE = "Automate cold-chain breach alerts";
+const DEMO_TITLE = "Send alerts when warehouse temperatures get too high";
 const DEMO_PROBLEM =
-  "Ops needs instant Slack alerts when hub sensors exceed 8°C for 10+ mins.";
+  "Operations needs an instant alert when storage rooms go above 8°C for more than 10 minutes.";
 
 const INITIAL_CAMERA: TourCameraState = {
   x: 0,

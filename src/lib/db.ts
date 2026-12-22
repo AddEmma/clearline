@@ -13,7 +13,7 @@ const globalForDb = globalThis as unknown as {
   __requestTrackerDemoSchemaVersion?: number;
 };
 
-const SCHEMA_VERSION = 8;
+const SCHEMA_VERSION = 9;
 
 const DEMO_SEED_ID_MAP: Record<string, string> = {
   "ops-rashida": "demo-rashida-ops",
@@ -232,6 +232,39 @@ function initSchema(
       value TEXT NOT NULL
     );
   `);
+
+  // One-time refresh of demo sandbox requests to plain-English sample data (preserves users & sessions)
+  if (isDemo) {
+    const refreshed = db
+      .prepare(
+        "SELECT value FROM app_meta WHERE key = 'demo_seed_plain_english_v1'"
+      )
+      .get() as { value: string } | undefined;
+
+    if (!refreshed) {
+      const existingReqCount = db
+        .prepare("SELECT COUNT(*) as count FROM requests")
+        .get() as { count: number } | undefined;
+
+      if (existingReqCount && existingReqCount.count > 0) {
+        db.exec("BEGIN TRANSACTION;");
+        try {
+          db.exec("DELETE FROM notifications;");
+          db.exec("DELETE FROM request_updates;");
+          db.exec("DELETE FROM requests;");
+          db.exec("COMMIT;");
+        } catch (err) {
+          db.exec("ROLLBACK;");
+          throw err;
+        }
+        seedData(db, { isDemo: true });
+      }
+
+      db.prepare(
+        "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('demo_seed_plain_english_v1', '1')"
+      ).run();
+    }
+  }
 
   // One-time cleanup of mock/dummy seed data on primary DB (preserves real Google & demo accounts)
   if (!isDemo && !shouldSeedDemoData()) {

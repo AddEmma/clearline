@@ -91,9 +91,9 @@ const SECTION_HEADINGS: Record<
       "Open requests whose estimate or review date has passed, or that still need a next review cycle.",
   },
   compliance: {
-    title: "Compliance Queue",
+    title: "Compliance",
     subtitle:
-      "Requests that need a policy, legal, or data-privacy check before release (including any currently on hold).",
+      "Requests that need a policy, legal, or privacy check before release.",
   },
   insights: {
     title: "Insights",
@@ -106,9 +106,9 @@ const SECTION_HEADINGS: Record<
       "Describe your idea, answer up to 3 targeted follow-up questions if needed, and review & approve the structured request before submitting.",
   },
   guide: {
-    title: "Status & Timing Guide",
+    title: "Status Guide",
     subtitle:
-      "Reference for how lifecycle statuses and honest timing labels work.",
+      "A quick guide to what each status and timing label means.",
   },
 };
 
@@ -132,7 +132,6 @@ export function RequestTrackerApp({
   const [viewMode, setViewMode] = useState<ViewMode>("list");
   const [selectedTeam, setSelectedTeam] = useState<"All" | TeamName>("All");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("All");
-  const [hideClosed, setHideClosed] = useState(false);
   const [sortBy, setSortBy] = useState<SortOption>("active");
   const [searchQuery, setSearchQuery] = useState("");
 
@@ -266,10 +265,6 @@ export function RequestTrackerApp({
       setSortBy(sortParam);
     }
 
-    if (params.get("closed") === "hide") {
-      setHideClosed(true);
-    }
-
     const qParam = params.get("q");
     if (qParam) {
       setSearchQuery(qParam);
@@ -321,7 +316,6 @@ export function RequestTrackerApp({
       setOrDelete("status", statusFilter !== "All" ? statusFilter : null);
       setOrDelete("team", selectedTeam !== "All" ? selectedTeam : null);
       setOrDelete("sort", sortBy !== "active" ? sortBy : null);
-      setOrDelete("closed", hideClosed ? "hide" : null);
       setOrDelete("q", searchQuery.trim() ? searchQuery.trim() : null);
       setOrDelete("request", activeRequestId);
 
@@ -336,7 +330,6 @@ export function RequestTrackerApp({
     statusFilter,
     selectedTeam,
     sortBy,
-    hideClosed,
     searchQuery,
     activeRequestId,
   ]);
@@ -502,7 +495,6 @@ export function RequestTrackerApp({
   const clearFilters = useCallback(() => {
     setStatusFilter("All");
     setSelectedTeam("All");
-    setHideClosed(false);
     setSearchQuery("");
     if (activeNav === "attention" || activeNav === "compliance") {
       setActiveNav("all");
@@ -734,11 +726,6 @@ export function RequestTrackerApp({
     [scopedRequests, activePersona.id]
   );
 
-  const closedCount = useMemo(
-    () => scopedRequests.filter((r) => !isOpenStatus(r.status)).length,
-    [scopedRequests]
-  );
-
   const businessStageCounts = useMemo(() => {
     const map: Record<string, number> = {};
     for (const s of REQUESTER_STAGES) map[s] = 0;
@@ -753,16 +740,8 @@ export function RequestTrackerApp({
 
   const filteredRequests = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    const explicitClosedStatus =
-      statusFilter === "Done" ||
-      statusFilter === "Declined" ||
-      statusFilter === "Withdrawn" ||
-      statusFilter === "Live / Production";
 
     const list = scopedRequests.filter((r) => {
-      if (hideClosed && !explicitClosedStatus && !isOpenStatus(r.status)) {
-        return false;
-      }
       if (activeNav === "mine" && r.requesterId !== activePersona.id) {
         return false;
       }
@@ -816,7 +795,6 @@ export function RequestTrackerApp({
     activePersona.id,
     selectedTeam,
     statusFilter,
-    hideClosed,
     searchQuery,
     sortBy,
   ]);
@@ -869,7 +847,6 @@ export function RequestTrackerApp({
   const hasActiveFilters =
     statusFilter !== "All" ||
     selectedTeam !== "All" ||
-    hideClosed ||
     searchQuery.trim().length > 0 ||
     activeNav === "attention" ||
     activeNav === "compliance";
@@ -1070,7 +1047,7 @@ export function RequestTrackerApp({
                 activeNav !== "guide" &&
                 activeNav !== "assistant" && (
                   <span className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2.5 py-0.5 font-sans text-[11px] font-medium text-[var(--text-muted)]">
-                    Team-scoped
+                    {activePersona.team} team
                   </span>
                 )}
               {canSeeAllTeams &&
@@ -1216,16 +1193,7 @@ export function RequestTrackerApp({
                   <select
                     value={statusFilter}
                     onChange={(e) => {
-                      const next = e.target.value as StatusFilter;
-                      setStatusFilter(next);
-                      if (
-                        next === "Done" ||
-                        next === "Declined" ||
-                        next === "Withdrawn" ||
-                        next === "Live / Production"
-                      ) {
-                        setHideClosed(false);
-                      }
+                      setStatusFilter(e.target.value as StatusFilter);
                     }}
                     aria-label="Filter by status"
                     className="h-9 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-0 text-xs font-medium text-[var(--text-primary)] outline-none transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] focus:border-[var(--accent)]"
@@ -1235,7 +1203,7 @@ export function RequestTrackerApp({
                     {canSeeAllTeams ? (
                       <>
                         <option value="Unscheduled">
-                          Status: Unscheduled (Review / Backlog)
+                          Status: Not scheduled yet
                         </option>
                         {REQUEST_STATUSES.map((s) => (
                           <option key={s} value={s}>
@@ -1284,24 +1252,11 @@ export function RequestTrackerApp({
                     aria-label="Sort requests"
                     className="h-9 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-0 text-xs font-medium text-[var(--text-secondary)] outline-none transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] focus:border-[var(--accent)]"
                   >
-                    <option value="active">Sort: Priority & active</option>
+                    <option value="active">Sort: Active first</option>
                     <option value="updated">Sort: Recently updated</option>
                     <option value="newest">Sort: Newest submitted</option>
                     <option value="id">Sort: Request ID</option>
                   </select>
-
-                  <button
-                    type="button"
-                    aria-pressed={hideClosed}
-                    onClick={() => setHideClosed((v) => !v)}
-                    className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors ${
-                      hideClosed
-                        ? "border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-text)]"
-                        : "border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
-                    }`}
-                  >
-                    <span>Hide closed ({closedCount})</span>
-                  </button>
 
                   {hasActiveFilters && (
                     <button
@@ -1478,7 +1433,6 @@ export function RequestTrackerApp({
             setViewMode("list");
             setStatusFilter("All");
             setSelectedTeam("All");
-            setHideClosed(false);
             setSearchQuery("");
             setSidebarCollapsed(false);
             setActiveRequestId(null);

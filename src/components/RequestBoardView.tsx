@@ -90,15 +90,15 @@ const PRODUCT_COLUMNS: Array<{
   },
 ];
 
-// Exact 7-column order for Business Teams (Planned distinct from Queued/Backlog)
+// Exact 7-column chronological order for Business Teams
 const BUSINESS_COLUMN_STAGES: RequesterStage[] = [
-  "Queued",
   "Submitted",
-  "User Engagement",
+  "Queued",
+  "Under Review",
   "Planned",
   "In Development",
   "Testing",
-  "Live / Production",
+  "Live",
 ];
 
 const BUSINESS_COLUMNS = BUSINESS_COLUMN_STAGES.map((stage) => ({
@@ -335,7 +335,11 @@ export function RequestBoardView({
           isDragging ? "cursor-grabbing select-none" : ""
         }`}
       >
-        <div className="grid min-w-[1440px] grid-cols-6 gap-3.5">
+        <div
+          className={`grid gap-3.5 ${
+            isProduct ? "min-w-[1440px] grid-cols-6" : "min-w-[1680px] grid-cols-7"
+          }`}
+        >
         {(isProduct ? PRODUCT_COLUMNS : BUSINESS_COLUMNS).map((col) => {
           const items = isProduct
             ? requests.filter((r) =>
@@ -465,7 +469,7 @@ export function RequestBoardView({
                             />
                           )}
                           {!isProduct &&
-                            getRequesterStage(req) === "Live / Production" && (
+                            getRequesterStage(req) === "Live" && (
                               <span
                                 className="inline-flex w-fit items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-semibold"
                                 style={{

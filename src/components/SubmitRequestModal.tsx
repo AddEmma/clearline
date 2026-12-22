@@ -285,7 +285,7 @@ export function SubmitRequestModal({
                   setTitle(e.target.value);
                   if (error) setError(null);
                 }}
-                placeholder="e.g., Export monthly warehouse losses to CSV"
+                placeholder="e.g., Download monthly delivery summary as a spreadsheet"
                 className={`h-10 w-full rounded-lg border px-3 text-sm outline-none transition-shadow ${
                   demoDraft?.activeField === "title"
                     ? "ring-2 ring-[var(--accent)]/40"

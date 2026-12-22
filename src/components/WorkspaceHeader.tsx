@@ -45,10 +45,10 @@ const BREADCRUMB_MAP: Record<NavSection, { section: string; page: string }> = {
   all: { section: "Requests", page: "All Requests" },
   mine: { section: "Requests", page: "My Requests" },
   attention: { section: "Queue", page: "Needs Attention" },
-  compliance: { section: "Queue", page: "Compliance Queue" },
+  compliance: { section: "Queue", page: "Compliance" },
   insights: { section: "Workspace", page: "Insights" },
   assistant: { section: "Intake", page: "AI Assistant" },
-  guide: { section: "Documentation", page: "Status & Timing Guide" },
+  guide: { section: "Documentation", page: "Status Guide" },
 };
 
 export function WorkspaceHeader({
