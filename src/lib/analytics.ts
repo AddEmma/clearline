@@ -31,6 +31,26 @@ export interface UpcomingReviewItem {
   nextReviewDate: string;
 }
 
+export interface SuccessTargets {
+  timingCoverageTargetPct: number;
+  reasonCoverageTargetPct: number;
+  medianTriageTargetDays: number;
+  weeklyFollowupsBaseline: number | null;
+  weeklyFollowupsTarget: number | null;
+  updatedAt: string | null;
+  updatedBy: string | null;
+}
+
+export const DEFAULT_SUCCESS_TARGETS: SuccessTargets = {
+  timingCoverageTargetPct: 95,
+  reasonCoverageTargetPct: 100,
+  medianTriageTargetDays: 5,
+  weeklyFollowupsBaseline: null,
+  weeklyFollowupsTarget: null,
+  updatedAt: null,
+  updatedBy: null,
+};
+
 export interface WorkspaceAnalytics {
   totalCount: number;
   openCount: number;

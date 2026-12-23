@@ -1,11 +1,13 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getCurrentSession } from "@/lib/auth";
-import { getDbForUser } from "@/lib/db";
+import { getDbForUser, isDemoUser } from "@/lib/db";
+import { dispatchEventNotificationWebhook } from "@/lib/notifyWebhook";
 import { getRequestById } from "@/lib/queries";
 import {
   DEV_STAGE_LABELS,
   canUseCommittedTiming,
+  formatShortDate,
   getTodayIso,
   isRequestVisibleToPersona,
 } from "@/lib/rules";
@@ -498,6 +500,18 @@ export async function PATCH(
       }
 
       if (timingType === "not_estimated") {
+        if (!nextReviewLabel?.trim() && !nextReviewDate?.trim()) {
+          return NextResponse.json(
+            {
+              error:
+                'When timing is "Not estimated", please set a Next review cycle or date so requesters know when to expect the next decision.',
+            },
+            { status: 400 }
+          );
+        }
+        if (!nextReviewLabel?.trim() && nextReviewDate?.trim()) {
+          nextReviewLabel = `${formatShortDate(nextReviewDate.trim())} review`;
+        }
         timingLabel = null;
         timingEndDate = null;
       } else {
@@ -675,6 +689,15 @@ export async function PATCH(
     }
 
     const updated = getRequestById(id, db);
+    if (updated && hasMaterialChange) {
+      void dispatchEventNotificationWebhook({
+        eventType: nextStatus === "Done" ? "live" : actionType,
+        request: updated,
+        actorName: input.actorName,
+        summary: input.reason,
+        isDemo: isDemoUser(user),
+      });
+    }
     return NextResponse.json(updated);
   } catch (err) {
     console.error("PATCH /api/requests/[id] failed:", err);

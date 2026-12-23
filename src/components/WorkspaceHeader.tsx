@@ -31,6 +31,7 @@ interface WorkspaceHeaderProps {
   onToggleTheme: () => void;
   notifications: NotificationRecord[];
   unreadCount: number;
+  notificationWebhookConfigured?: boolean;
   onOpenNotification: (n: NotificationRecord) => void;
   onMarkAllRead: () => void;
   sidebarCollapsed: boolean;
@@ -68,6 +69,7 @@ export function WorkspaceHeader({
   onToggleTheme,
   notifications,
   unreadCount,
+  notificationWebhookConfigured = false,
   onOpenNotification,
   onMarkAllRead,
   sidebarCollapsed,
@@ -360,10 +362,22 @@ export function WorkspaceHeader({
               className="animate-scale-in absolute right-0 z-50 mt-2 w-80 overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] sm:w-96"
               style={{ boxShadow: "var(--shadow-popover)" }}
             >
-              <div className="flex items-center justify-between border-b border-[var(--border-hairline)] px-4 py-2.5">
-                <span className="text-xs font-semibold text-[var(--text-primary)]">
-                  Updates for {activePersona.name}
-                </span>
+              <div className="flex items-center justify-between gap-2 border-b border-[var(--border-hairline)] px-4 py-2.5">
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="truncate text-xs font-semibold text-[var(--text-primary)]">
+                    Updates for {activePersona.name}
+                  </span>
+                  <span
+                    className="shrink-0 whitespace-nowrap rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[9.5px] font-medium text-[var(--text-muted)]"
+                    title={
+                      notificationWebhookConfigured
+                        ? "In-app notifications plus external webhook alerts enabled"
+                        : "In-app notifications active (set NOTIFICATION_WEBHOOK_URL for external alerts)"
+                    }
+                  >
+                    {notificationWebhookConfigured ? "In-app + Webhook" : "In-app"}
+                  </span>
+                </div>
                 {unreadCount > 0 && (
                   <button
                     type="button"

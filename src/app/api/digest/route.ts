@@ -16,7 +16,17 @@ const digestPostSchema = z.object({
     z.literal(30),
     z.literal(365),
   ]),
-  format: z.enum(["slack", "email", "markdown"]).default("slack"),
+  fromDate: z
+    .string()
+    .trim()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "Invalid start date.")
+    .optional(),
+  toDate: z
+    .string()
+    .trim()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "Invalid end date.")
+    .optional(),
+  format: z.enum(["email", "markdown"]).default("email"),
   origin: z.string().trim().max(240).optional(),
   sendWebhook: z.boolean().optional(),
 });
@@ -66,11 +76,23 @@ export async function POST(request: Request) {
       );
     }
 
-    const { team, windowDays, format, origin, sendWebhook } = parsed.data;
+    const { team, windowDays, fromDate, toDate, format, origin, sendWebhook } =
+      parsed.data;
+    if (fromDate && toDate && toDate < fromDate) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: "End date must be on or after the start date.",
+        },
+        { status: 400 }
+      );
+    }
     const { requests, today } = getAllRequestsData(getDbForUser(user));
     const digest = buildUpdateDigest(requests, {
       team: team as "All" | TeamName,
       windowDays,
+      fromDate,
+      toDate,
       today,
       format,
       origin,

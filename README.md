@@ -48,7 +48,9 @@ Open [http://localhost:3000](http://localhost:3000).
 - **Automatic `Needs update` Flagging:** Open requests missing a review date, or whose review/estimate/committed date has passed, automatically surface an amber badge and filter.
 - **Prominent Latest Update & Audit History:** The request detail modal prominently shows the latest update (and Decline/Withdrawal reason) alongside an immutable change history recording date, editor, role, before → after changes, and explanation.
 - **Minimal-Friction Intake + Optional Details:** Feature requests require only a title and problem description (with optional outcome, reference model, consequences, requested timeline, and attachments). Data Export requests guide users through a 3-step scope & confidentiality acknowledgement flow.
-- **AI Discovery Assistant:** Conversational intake assistant (OpenRouter or built-in local fallback) that checks for duplicate/related requests and drafts structured briefs for review.
+- **AI Discovery Assistant:** Conversational intake assistant (OpenRouter or built-in local fallback) that checks for duplicate/related requests and drafts structured briefs for review. Product Managers see a clear **Preview Mode** banner explaining that other departments use this tool to submit requests (PMs can test & copy briefs, not submit).
+- **Notifications & Per-Event Webhook (Optional):** In-app bell alerts (with focus & 45s refresh) plus an optional `NOTIFICATION_WEBHOOK_URL` for non-blocking Slack/Teams/generic webhook delivery on submissions, material updates, declines, withdrawals, and Live releases.
+- **Launch Baselines & Success Targets:** Configurable pre-launch weekly follow-up baselines and target thresholds on the Dashboard (`GET`/`PATCH /api/analytics/targets`).
 - **Multiple Views & Weekly Digest:** List (paginated), Board (6 PRD status columns for Product/Stakeholder; 6 chronological stage columns for Requesters with explicit `Under review` vs. `Planned` badges), Timeline, and Analytics Dashboard with one-click **Weekly Update Digest** (copy, Markdown download, and optional Slack/Teams webhook).
 
 ---

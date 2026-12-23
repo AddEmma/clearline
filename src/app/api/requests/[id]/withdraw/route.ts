@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getCurrentSession } from "@/lib/auth";
 import { getDbForUser, isDemoUser } from "@/lib/db";
+import { dispatchEventNotificationWebhook } from "@/lib/notifyWebhook";
 import { getRequestById, notifyProductTeam } from "@/lib/queries";
 import { getTodayIso, isOpenStatus } from "@/lib/rules";
 import type { FieldChange } from "@/lib/types";
@@ -130,6 +131,15 @@ export async function POST(
     }
 
     const updated = getRequestById(id, db);
+    if (updated) {
+      void dispatchEventNotificationWebhook({
+        eventType: "withdrawn",
+        request: updated,
+        actorName: input.actorName,
+        summary: reasonText,
+        isDemo: isDemoUser(user),
+      });
+    }
     return NextResponse.json(updated);
   } catch (err) {
     console.error("POST /api/requests/[id]/withdraw failed:", err);

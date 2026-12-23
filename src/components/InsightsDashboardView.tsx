@@ -1,17 +1,23 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
   CalendarClock,
   CheckCircle2,
   Clock,
+  Edit3,
   FileText,
   GitBranch,
   ShieldCheck,
+  Target,
 } from "lucide-react";
-import { computeWorkspaceAnalytics } from "@/lib/analytics";
+import {
+  DEFAULT_SUCCESS_TARGETS,
+  computeWorkspaceAnalytics,
+  type SuccessTargets,
+} from "@/lib/analytics";
 import { canViewAllTeams, formatShortDate } from "@/lib/rules";
 import type { Persona, RequestRecord } from "@/lib/types";
 import { DigestModal } from "./DigestModal";
@@ -95,6 +101,108 @@ export function InsightsDashboardView({
   onOpenTimeline,
 }: InsightsDashboardViewProps) {
   const [digestOpen, setDigestOpen] = useState(false);
+  const [targets, setTargets] = useState<SuccessTargets>(
+    DEFAULT_SUCCESS_TARGETS
+  );
+  const [editingTargets, setEditingTargets] = useState(false);
+  const [targetDraft, setTargetDraft] = useState({
+    timingCoverageTargetPct: String(
+      DEFAULT_SUCCESS_TARGETS.timingCoverageTargetPct
+    ),
+    reasonCoverageTargetPct: String(
+      DEFAULT_SUCCESS_TARGETS.reasonCoverageTargetPct
+    ),
+    medianTriageTargetDays: String(
+      DEFAULT_SUCCESS_TARGETS.medianTriageTargetDays
+    ),
+    weeklyFollowupsBaseline: "",
+    weeklyFollowupsTarget: "",
+  });
+  const [savingTargets, setSavingTargets] = useState(false);
+  const [targetsMessage, setTargetsMessage] = useState<string | null>(null);
+  const isProduct = activePersona.role === "product";
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/analytics/targets", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data?.targets) return;
+        setTargets(data.targets as SuccessTargets);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  function openTargetEditor() {
+    setTargetDraft({
+      timingCoverageTargetPct: String(targets.timingCoverageTargetPct),
+      reasonCoverageTargetPct: String(targets.reasonCoverageTargetPct),
+      medianTriageTargetDays: String(targets.medianTriageTargetDays),
+      weeklyFollowupsBaseline:
+        targets.weeklyFollowupsBaseline !== null
+          ? String(targets.weeklyFollowupsBaseline)
+          : "",
+      weeklyFollowupsTarget:
+        targets.weeklyFollowupsTarget !== null
+          ? String(targets.weeklyFollowupsTarget)
+          : "",
+    });
+    setTargetsMessage(null);
+    setEditingTargets(true);
+  }
+
+  async function handleSaveTargets(e: React.FormEvent) {
+    e.preventDefault();
+    setSavingTargets(true);
+    setTargetsMessage(null);
+    try {
+      const parseOptionalInt = (raw: string): number | null => {
+        const trimmed = raw.trim();
+        if (!trimmed) return null;
+        const num = Number.parseInt(trimmed, 10);
+        return Number.isNaN(num) ? null : num;
+      };
+      const res = await fetch("/api/analytics/targets", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          timingCoverageTargetPct: Number.parseInt(
+            targetDraft.timingCoverageTargetPct,
+            10
+          ),
+          reasonCoverageTargetPct: Number.parseInt(
+            targetDraft.reasonCoverageTargetPct,
+            10
+          ),
+          medianTriageTargetDays: Number.parseInt(
+            targetDraft.medianTriageTargetDays,
+            10
+          ),
+          weeklyFollowupsBaseline: parseOptionalInt(
+            targetDraft.weeklyFollowupsBaseline
+          ),
+          weeklyFollowupsTarget: parseOptionalInt(
+            targetDraft.weeklyFollowupsTarget
+          ),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.targets) {
+        setTargetsMessage(data?.error || "Could not save targets.");
+        return;
+      }
+      setTargets(data.targets as SuccessTargets);
+      setEditingTargets(false);
+    } catch {
+      setTargetsMessage("Network error while saving targets.");
+    } finally {
+      setSavingTargets(false);
+    }
+  }
+
   const analytics = useMemo(
     () => computeWorkspaceAnalytics(requests, today),
     [requests, today]
@@ -264,14 +372,24 @@ export function InsightsDashboardView({
           </div>
           <div className="mt-3 flex items-center justify-between gap-2 text-[11px]">
             <span className="text-[var(--text-muted)]">
-              {onTrackCount} of {analytics.openCount} open are up to date
+              {onTrackCount} of {analytics.openCount} open · Target ≥{" "}
+              {targets.timingCoverageTargetPct}%
             </span>
-            {analytics.needsUpdateCount > 0 && (
+            {analytics.timingCoveragePct >= targets.timingCoverageTargetPct ? (
+              <span
+                className="shrink-0 whitespace-nowrap font-semibold"
+                style={{ color: "var(--committed-text)" }}
+              >
+                Met
+              </span>
+            ) : (
               <span
                 className="shrink-0 whitespace-nowrap font-semibold group-hover:underline"
                 style={{ color: "var(--amber-text)" }}
               >
-                {analytics.needsUpdateCount} need update →
+                {analytics.needsUpdateCount > 0
+                  ? `${analytics.needsUpdateCount} need update →`
+                  : "Below target"}
               </span>
             )}
           </div>
@@ -293,15 +411,37 @@ export function InsightsDashboardView({
               color={analytics.reasonCoveragePct === 100 ? "#10b981" : "#6366f1"}
             />
           </div>
-          <div className="mt-3 flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
-            <CheckCircle2
-              className="h-3.5 w-3.5 shrink-0"
-              style={{ color: "var(--committed-text)" }}
-              aria-hidden="true"
-            />
-            <span>
-              {analytics.explainedDecisionUpdates} of{" "}
-              {analytics.totalDecisionUpdates} updates explain why
+          <div className="mt-3 flex items-center justify-between gap-2 text-[11px]">
+            <span className="flex items-center gap-1.5 text-[var(--text-muted)]">
+              <CheckCircle2
+                className="h-3.5 w-3.5 shrink-0"
+                style={{
+                  color:
+                    analytics.reasonCoveragePct >=
+                    targets.reasonCoverageTargetPct
+                      ? "var(--committed-text)"
+                      : "var(--amber-text)",
+                }}
+                aria-hidden="true"
+              />
+              <span>
+                {analytics.explainedDecisionUpdates} of{" "}
+                {analytics.totalDecisionUpdates} · Target ≥{" "}
+                {targets.reasonCoverageTargetPct}%
+              </span>
+            </span>
+            <span
+              className="shrink-0 font-semibold"
+              style={{
+                color:
+                  analytics.reasonCoveragePct >= targets.reasonCoverageTargetPct
+                    ? "var(--committed-text)"
+                    : "var(--amber-text)",
+              }}
+            >
+              {analytics.reasonCoveragePct >= targets.reasonCoverageTargetPct
+                ? "Met"
+                : "Below target"}
             </span>
           </div>
         </div>
@@ -416,8 +556,23 @@ export function InsightsDashboardView({
               </>
             )}
           </div>
-          <div className="mt-3 text-[11px] text-[var(--text-muted)]">
-            From submission to first Product review
+          <div className="mt-3 flex items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
+            <span>Target ≤ {targets.medianTriageTargetDays}d</span>
+            {analytics.medianTriageDays !== null && (
+              <span
+                className="shrink-0 font-semibold"
+                style={{
+                  color:
+                    analytics.medianTriageDays <= targets.medianTriageTargetDays
+                      ? "var(--committed-text)"
+                      : "var(--amber-text)",
+                }}
+              >
+                {analytics.medianTriageDays <= targets.medianTriageTargetDays
+                  ? "Met"
+                  : "Above target"}
+              </span>
+            )}
           </div>
         </div>
       </section>
@@ -807,7 +962,7 @@ export function InsightsDashboardView({
                 className="mt-0.5 text-xs"
                 style={{ color: "var(--text-muted)" }}
               >
-                Unscheduled requests with a planned check-in date.
+                Unscheduled requests with a scheduled next review date.
               </p>
             </div>
             {analytics.needsUpdateCount > 0 && (
@@ -881,6 +1036,216 @@ export function InsightsDashboardView({
             </ul>
           )}
         </div>
+      </section>
+
+      {/* Launch Baselines & Success Targets (PRD §8) */}
+      <section
+        aria-label="Launch baselines and success targets"
+        className="rounded-xl border p-5"
+        style={{
+          backgroundColor: "var(--bg-surface)",
+          borderColor: "var(--border-hairline)",
+          boxShadow: "var(--shadow-card)",
+        }}
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2">
+              <Target
+                className="h-4 w-4 shrink-0 text-[var(--accent)]"
+                aria-hidden="true"
+              />
+              <h3 className="font-display text-sm font-semibold text-[var(--text-primary)]">
+                Launch Baselines &amp; Success Targets
+              </h3>
+            </div>
+            <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+              Pre-launch baselines and target thresholds for tracking tracker effectiveness.
+            </p>
+          </div>
+          {isProduct && !editingTargets && (
+            <button
+              type="button"
+              onClick={openTargetEditor}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3 text-xs font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent-border)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent-text)]"
+            >
+              <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Edit targets</span>
+            </button>
+          )}
+        </div>
+
+        {!editingTargets ? (
+          <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3.5 py-2.5">
+              <div className="text-[11px] font-medium text-[var(--text-muted)]">
+                On-track timing target
+              </div>
+              <div className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-[var(--text-primary)]">
+                ≥ {targets.timingCoverageTargetPct}%
+              </div>
+            </div>
+            <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3.5 py-2.5">
+              <div className="text-[11px] font-medium text-[var(--text-muted)]">
+                Updates with reason target
+              </div>
+              <div className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-[var(--text-primary)]">
+                ≥ {targets.reasonCoverageTargetPct}%
+              </div>
+            </div>
+            <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3.5 py-2.5">
+              <div className="text-[11px] font-medium text-[var(--text-muted)]">
+                First review time target
+              </div>
+              <div className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-[var(--text-primary)]">
+                ≤ {targets.medianTriageTargetDays}{" "}
+                {targets.medianTriageTargetDays === 1 ? "day" : "days"}
+              </div>
+            </div>
+            <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3.5 py-2.5">
+              <div className="text-[11px] font-medium text-[var(--text-muted)]">
+                &ldquo;Where is my request?&rdquo; / week
+              </div>
+              <div className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-[var(--text-primary)]">
+                {targets.weeklyFollowupsBaseline !== null ||
+                targets.weeklyFollowupsTarget !== null
+                  ? `${targets.weeklyFollowupsBaseline ?? "—"} → ≤ ${targets.weeklyFollowupsTarget ?? "—"}`
+                  : "Not set yet"}
+              </div>
+            </div>
+          </div>
+        ) : (
+          <form onSubmit={handleSaveTargets} className="mt-4 space-y-3">
+            {targetsMessage && (
+              <div
+                role="alert"
+                className="rounded-lg border border-[var(--rose-border)] bg-[var(--rose-bg)] px-3 py-2 text-xs text-[var(--rose-text)]"
+              >
+                {targetsMessage}
+              </div>
+            )}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+              <label className="space-y-1 text-xs">
+                <span className="font-medium text-[var(--text-secondary)]">
+                  Timing target (%)
+                </span>
+                <input
+                  type="number"
+                  min={50}
+                  max={100}
+                  required
+                  value={targetDraft.timingCoverageTargetPct}
+                  onChange={(e) =>
+                    setTargetDraft((prev) => ({
+                      ...prev,
+                      timingCoverageTargetPct: e.target.value,
+                    }))
+                  }
+                  className="h-9 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2.5 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                />
+              </label>
+              <label className="space-y-1 text-xs">
+                <span className="font-medium text-[var(--text-secondary)]">
+                  Reason target (%)
+                </span>
+                <input
+                  type="number"
+                  min={50}
+                  max={100}
+                  required
+                  value={targetDraft.reasonCoverageTargetPct}
+                  onChange={(e) =>
+                    setTargetDraft((prev) => ({
+                      ...prev,
+                      reasonCoverageTargetPct: e.target.value,
+                    }))
+                  }
+                  className="h-9 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2.5 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                />
+              </label>
+              <label className="space-y-1 text-xs">
+                <span className="font-medium text-[var(--text-secondary)]">
+                  First review (days)
+                </span>
+                <input
+                  type="number"
+                  min={1}
+                  max={60}
+                  required
+                  value={targetDraft.medianTriageTargetDays}
+                  onChange={(e) =>
+                    setTargetDraft((prev) => ({
+                      ...prev,
+                      medianTriageTargetDays: e.target.value,
+                    }))
+                  }
+                  className="h-9 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2.5 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                />
+              </label>
+              <label className="space-y-1 text-xs">
+                <span className="font-medium text-[var(--text-secondary)]">
+                  Follow-ups baseline
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  max={500}
+                  placeholder="Optional"
+                  value={targetDraft.weeklyFollowupsBaseline}
+                  onChange={(e) =>
+                    setTargetDraft((prev) => ({
+                      ...prev,
+                      weeklyFollowupsBaseline: e.target.value,
+                    }))
+                  }
+                  className="h-9 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2.5 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                />
+              </label>
+              <label className="space-y-1 text-xs">
+                <span className="font-medium text-[var(--text-secondary)]">
+                  Follow-ups target
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  max={500}
+                  placeholder="Optional"
+                  value={targetDraft.weeklyFollowupsTarget}
+                  onChange={(e) =>
+                    setTargetDraft((prev) => ({
+                      ...prev,
+                      weeklyFollowupsTarget: e.target.value,
+                    }))
+                  }
+                  className="h-9 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2.5 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                />
+              </label>
+            </div>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setEditingTargets(false)}
+                className="h-8 rounded-lg border border-[var(--border-hairline)] px-3 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingTargets}
+                className="h-8 rounded-lg bg-[var(--accent)] px-3.5 text-xs font-semibold text-[var(--accent-fg)] hover:opacity-95 disabled:opacity-60"
+              >
+                {savingTargets ? "Saving..." : "Save targets"}
+              </button>
+            </div>
+          </form>
+        )}
+
+        {targets.updatedAt && (
+          <p className="mt-2.5 text-[11px] text-[var(--text-muted)]">
+            Last updated {formatShortDate(targets.updatedAt)}
+            {targets.updatedBy ? ` by ${targets.updatedBy}` : ""}.
+          </p>
+        )}
       </section>
 
       <DigestModal

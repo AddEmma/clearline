@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getCurrentSession } from "@/lib/auth";
 import { generateNextId, getDbForUser, isDemoUser } from "@/lib/db";
+import { dispatchEventNotificationWebhook } from "@/lib/notifyWebhook";
 import {
   buildCounts,
   getAllRequestsData,
@@ -455,6 +456,15 @@ export async function POST(request: Request) {
     }
 
     const created = getRequestById(id, db);
+    if (created) {
+      void dispatchEventNotificationWebhook({
+        eventType: "submitted",
+        request: created,
+        actorName: effectiveRequesterName,
+        summary: latestSummary,
+        isDemo: demoSession,
+      });
+    }
     return NextResponse.json(created, { status: 201 });
   } catch (err) {
     console.error("POST /api/requests failed:", err);

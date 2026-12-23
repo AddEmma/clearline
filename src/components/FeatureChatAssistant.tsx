@@ -15,7 +15,9 @@ import {
   Check,
   CheckCircle2,
   ClipboardList,
+  Copy,
   ExternalLink,
+  Info,
   MessageSquarePlus,
   Pencil,
   RotateCcw,
@@ -423,7 +425,9 @@ export function FeatureChatAssistant({
   const [formError, setFormError] = useState<string | null>(null);
   const [chatError, setChatError] = useState<ChatErrorState | null>(null);
   const [submittedId, setSubmittedId] = useState("");
+  const [copiedBrief, setCopiedBrief] = useState(false);
   const [inputText, setInputText] = useState("");
+  const isProductPreview = activePersona.role === "product";
   const [aiMode, setAiMode] = useState<"openrouter" | "local_fallback">(
     "local_fallback"
   );
@@ -867,8 +871,30 @@ export function FeatureChatAssistant({
     setFormError(null);
   }
 
+  async function handleCopyDraftBrief() {
+    if (!draft) return;
+    const lines = [
+      `Feature Request Draft: ${draft.title || "Untitled"}`,
+      `Department: ${draft.department || activePersona.team}`,
+      "",
+    ];
+    for (const field of FORM_FIELDS) {
+      const val = draft[field.key]?.trim();
+      if (!val || field.key === "title" || field.key === "department") continue;
+      lines.push(`${field.label}: ${val}`);
+    }
+    try {
+      await navigator.clipboard.writeText(lines.join("\n"));
+      setCopiedBrief(true);
+      setTimeout(() => setCopiedBrief(false), 1800);
+    } catch {
+      setCopiedBrief(false);
+    }
+  }
+
   async function handleSubmitReview(e: FormEvent) {
     e.preventDefault();
+    if (isProductPreview) return;
     if (busyRef.current || !draft) return;
 
     const missing = REQUIRED_KEYS.filter((k) => !draft[k].trim());
@@ -1077,6 +1103,25 @@ export function FeatureChatAssistant({
             );
           })}
         </ol>
+
+        {isProductPreview && (
+          <div className="mt-3 flex items-start gap-2.5 rounded-xl border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3.5 py-2.5 text-xs leading-[18px]">
+            <Info
+              className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent-text)]"
+              aria-hidden="true"
+            />
+            <div className="min-w-0 text-[var(--text-primary)]">
+              <span className="font-semibold text-[var(--accent-text)]">
+                Department Intake Tool — Preview Mode:
+              </span>{" "}
+              This AI Assistant is used by other departments (Ops, Logistics,
+              Finance, BD, and HR) to draft and submit structured feature
+              requests. As a Product Manager, you can test the experience and
+              copy draft briefs, while submitting requests stays restricted to
+              department requesters.
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Chat Stream */}
@@ -1284,8 +1329,23 @@ export function FeatureChatAssistant({
                     </span>
                   </div>
                 </div>
-                <span className="shrink-0 rounded-full border border-[var(--amber-border)] bg-[var(--amber-bg)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--amber-text)]">
-                  Pending your approval
+                <span
+                  className="shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold"
+                  style={
+                    isProductPreview
+                      ? {
+                          backgroundColor: "var(--accent-soft)",
+                          borderColor: "var(--accent-border)",
+                          color: "var(--accent-text)",
+                        }
+                      : {
+                          backgroundColor: "var(--amber-bg)",
+                          borderColor: "var(--amber-border)",
+                          color: "var(--amber-text)",
+                        }
+                  }
+                >
+                  {isProductPreview ? "Preview draft (PM)" : "Pending your approval"}
                 </span>
               </div>
 
@@ -1540,20 +1600,40 @@ export function FeatureChatAssistant({
               </div>
 
               <div className="mt-4 flex flex-wrap items-center gap-2.5 border-t border-[var(--border-hairline)] pt-4">
-                <button
-                  type="submit"
-                  disabled={phase === "submitting"}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 text-xs font-semibold text-[var(--accent-fg)] shadow-sm transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-60"
-                >
-                  <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>
-                    {phase === "submitting"
-                      ? "Submitting..."
-                      : formError
-                        ? "Retry Approve & Submit"
-                        : "Approve & Submit"}
-                  </span>
-                </button>
+                {isProductPreview ? (
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyDraftBrief()}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 text-xs font-semibold text-[var(--accent-fg)] shadow-sm transition-colors hover:bg-[var(--accent-hover)]"
+                  >
+                    {copiedBrief ? (
+                      <>
+                        <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Brief copied</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Copy draft brief</span>
+                      </>
+                    )}
+                  </button>
+                ) : (
+                  <button
+                    type="submit"
+                    disabled={phase === "submitting"}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 text-xs font-semibold text-[var(--accent-fg)] shadow-sm transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-60"
+                  >
+                    <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>
+                      {phase === "submitting"
+                        ? "Submitting..."
+                        : formError
+                          ? "Retry Approve & Submit"
+                          : "Approve & Submit"}
+                    </span>
+                  </button>
+                )}
                 {!isEditingReview ? (
                   <button
                     type="button"
@@ -1581,7 +1661,9 @@ export function FeatureChatAssistant({
 
               {!isEditingReview && (
                 <p className="mt-2.5 text-[11px] text-[var(--text-muted)]">
-                  Want the AI to adjust something? Type your correction in the chat box below (e.g., &ldquo;Change urgency to High and add Finance team to affected users&rdquo;).
+                  {isProductPreview
+                    ? "Submission is restricted to department requesters — copy or edit this draft to preview the intake experience."
+                    : "Want the AI to adjust something? Type your correction in the chat box below (e.g., “Change urgency to High and add Finance team to affected users”)."}
                 </p>
               )}
             </form>

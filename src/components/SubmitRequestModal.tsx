@@ -105,14 +105,11 @@ export function SubmitRequestModal({
     ? (activePersona.team as TeamName)
     : "Ops";
 
-  const isProduct = activePersona.role === "product";
-
   const [requestType, setRequestType] = useState<RequestType>("feature");
   const [exportStep, setExportStep] = useState<1 | 2 | 3>(1);
 
-  // Shared identity
+  // Shared identity (auto-assigned to signed-in requester)
   const [team, setTeam] = useState<TeamName>(defaultTeam);
-  const [requesterName, setRequesterName] = useState(activePersona.name);
 
   // Feature Request state
   const [title, setTitle] = useState("");
@@ -125,7 +122,6 @@ export function SubmitRequestModal({
   const [priority, setPriority] = useState<PriorityLevel>("Not yet assigned");
   const [flagCompliance, setFlagCompliance] = useState(false);
   const [complianceNote, setComplianceNote] = useState("");
-  const [complianceScreened, setComplianceScreened] = useState(false);
 
   // Optional attachments (shared across both request types)
   const [attachedFiles, setAttachedFiles] = useState<File[]>([]);
@@ -167,7 +163,6 @@ export function SubmitRequestModal({
         ? (activePersona.team as TeamName)
         : "Ops"
     );
-    setRequesterName(activePersona.name);
 
     setTitle("");
     setProblem("");
@@ -179,7 +174,6 @@ export function SubmitRequestModal({
     setPriority("Not yet assigned");
     setFlagCompliance(false);
     setComplianceNote("");
-    setComplianceScreened(false);
     setAttachedFiles([]);
 
     setExportTitle("");
@@ -338,12 +332,6 @@ export function SubmitRequestModal({
       );
       return;
     }
-    if (isProduct && !flagCompliance && !complianceScreened) {
-      setError(
-        "Please complete the compliance screening check before submitting."
-      );
-      return;
-    }
 
     const timelineNote = requestedTimelineNote.trim();
     const hasFeatureDetails = Boolean(
@@ -360,16 +348,13 @@ export function SubmitRequestModal({
           title: t,
           problem: p,
           team,
-          requesterName: requesterName.trim() || activePersona.name,
+          requesterName: activePersona.name,
           requesterId: activePersona.id,
           requesterRole: activePersona.roleLabel,
           priority,
           source: "Feature request form",
           flagCompliance,
           complianceNote: flagCompliance ? complianceNote.trim() : undefined,
-          complianceScreened: isProduct
-            ? flagCompliance || complianceScreened
-            : undefined,
           ...(hasFeatureDetails
             ? {
                 featureDetails: {
@@ -440,7 +425,7 @@ export function SubmitRequestModal({
           title: exportTitle.trim() || undefined,
           problem: businessJustification.trim(),
           team,
-          requesterName: requesterName.trim() || activePersona.name,
+          requesterName: activePersona.name,
           requesterId: activePersona.id,
           requesterRole: activePersona.roleLabel,
           source: "Data export request form",
@@ -738,25 +723,10 @@ export function SubmitRequestModal({
                 </>
               )}
             </div>
-            {isProduct ? (
-              <select
-                value={team}
-                onChange={(e) => setTeam(e.target.value as TeamName)}
-                aria-label="Requesting department"
-                className="h-7 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[11px] font-medium text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
-              >
-                {TEAMS.filter((t) => t !== "Not stated").map((t) => (
-                  <option key={t} value={t}>
-                    {t}
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <span className="inline-flex items-center gap-1 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--text-secondary)]">
-                <Lock className="h-2.5 w-2.5 text-[var(--text-muted)]" />
-                {team} department
-              </span>
-            )}
+            <span className="inline-flex items-center gap-1 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--text-secondary)]">
+              <Lock className="h-2.5 w-2.5 text-[var(--text-muted)]" />
+              {team} department
+            </span>
           </div>
         </div>
 
@@ -965,60 +935,37 @@ export function SubmitRequestModal({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div>
-                    <label
-                      htmlFor="req-priority"
-                      className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]"
-                    >
-                      Priority (optional)
-                    </label>
-                    <select
-                      id="req-priority"
-                      value={priority}
-                      onChange={(e) =>
-                        setPriority(e.target.value as PriorityLevel)
-                      }
-                      className="h-9 w-full rounded-lg border px-3 text-xs outline-none focus:border-[var(--accent)]"
-                      style={inputStyle}
-                    >
-                      {PRIORITIES.map((p) => (
-                        <option key={p} value={p}>
-                          {p}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  {isProduct && (
-                    <div>
-                      <label
-                        htmlFor="req-requester-name"
-                        className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]"
-                      >
-                        Requester name
-                      </label>
-                      <input
-                        id="req-requester-name"
-                        type="text"
-                        value={requesterName}
-                        onChange={(e) => setRequesterName(e.target.value)}
-                        className="h-9 w-full rounded-lg border px-3 text-xs outline-none focus:border-[var(--accent)]"
-                        style={inputStyle}
-                      />
-                    </div>
-                  )}
+                <div>
+                  <label
+                    htmlFor="req-priority"
+                    className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]"
+                  >
+                    Priority (optional)
+                  </label>
+                  <select
+                    id="req-priority"
+                    value={priority}
+                    onChange={(e) =>
+                      setPriority(e.target.value as PriorityLevel)
+                    }
+                    className="h-9 w-full rounded-lg border px-3 text-xs outline-none focus:border-[var(--accent)]"
+                    style={inputStyle}
+                  >
+                    {PRIORITIES.map((p) => (
+                      <option key={p} value={p}>
+                        {p}
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
-                {/* Compliance flag / PM screening */}
+                {/* Compliance flag */}
                 <div className="space-y-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)] p-3">
                   <label className="flex cursor-pointer items-start gap-2.5 text-xs text-[var(--text-primary)]">
                     <input
                       type="checkbox"
                       checked={flagCompliance}
-                      onChange={(e) => {
-                        setFlagCompliance(e.target.checked);
-                        if (e.target.checked) setComplianceScreened(true);
-                      }}
+                      onChange={(e) => setFlagCompliance(e.target.checked)}
                       className="mt-0.5 h-4 w-4 rounded accent-[var(--accent)]"
                     />
                     <span>
@@ -1044,21 +991,6 @@ export function SubmitRequestModal({
                         color: "var(--text-primary)",
                       }}
                     />
-                  )}
-                  {isProduct && !flagCompliance && (
-                    <label className="flex cursor-pointer items-center gap-2.5 border-t border-[var(--border-hairline)] pt-2 text-xs text-[var(--text-primary)]">
-                      <input
-                        type="checkbox"
-                        checked={complianceScreened}
-                        onChange={(e) =>
-                          setComplianceScreened(e.target.checked)
-                        }
-                        className="h-4 w-4 rounded accent-[var(--accent)]"
-                      />
-                      <span>
-                        I have screened this request — no compliance impact.
-                      </span>
-                    </label>
                   )}
                 </div>
 

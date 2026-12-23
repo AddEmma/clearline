@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getCurrentSession } from "@/lib/auth";
 import { getDbForUser } from "@/lib/db";
+import { isNotificationWebhookConfigured } from "@/lib/notifyWebhook";
 import { getNotificationsForRecipient } from "@/lib/queries";
 
 export const dynamic = "force-dynamic";
@@ -26,7 +27,10 @@ export async function GET() {
     }
 
     const data = getNotificationsForRecipient(user.id, getDbForUser(user));
-    return NextResponse.json(data);
+    return NextResponse.json({
+      ...data,
+      webhookConfigured: isNotificationWebhookConfigured(),
+    });
   } catch (err) {
     console.error("GET /api/notifications failed:", err);
     return NextResponse.json(

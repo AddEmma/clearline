@@ -176,7 +176,7 @@ describe("Analytics & Digest", () => {
     assert.equal(analytics.upcomingReviews[0].requestId, "L10");
   });
 
-  it("generates scoped Slack/Email/Markdown digests and status cards", () => {
+  it("generates scoped Email/Markdown digests and status cards", () => {
     const allDigest = buildUpdateDigest(SAMPLE, {
       team: "All",
       windowDays: 7,
@@ -195,7 +195,7 @@ describe("Analytics & Digest", () => {
       team: "Ops",
       windowDays: 7,
       today: TODAY,
-      format: "slack",
+      format: "email",
     });
     assert.equal(opsOnly.stats.shipped, 0);
     assert.equal(opsOnly.stats.active, 1);
@@ -206,5 +206,23 @@ describe("Analytics & Digest", () => {
     assert.ok(card.includes("L10 — Monthly delivery report"));
     assert.ok(card.includes("Prioritized behind: O6"));
     assert.ok(card.includes("https://tracker.vitara.ag/?request=L10"));
+  });
+
+  it("supports custom date ranges and clean plain-text email format", () => {
+    const customEmail = buildUpdateDigest(SAMPLE, {
+      team: "All",
+      windowDays: 7,
+      fromDate: "2026-12-21",
+      toDate: "2026-12-21",
+      today: TODAY,
+      format: "email",
+    });
+    assert.equal(customEmail.stats.shipped, 1);
+    assert.equal(customEmail.stats.shifted, 0);
+    assert.ok(customEmail.body.includes("Timeframe: 21 Dec 2026"));
+    assert.ok(customEmail.body.includes("Shipped / Live (1)"));
+    assert.ok(customEmail.body.includes("F2 — Export VAT summary"));
+    assert.ok(!customEmail.body.includes("*Shipped"));
+    assert.ok(!customEmail.body.includes("<http"));
   });
 });

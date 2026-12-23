@@ -262,11 +262,11 @@ export function RealWorkspaceFrame({
                     <option value="Compliance">
                       Compliance check ({counts.compliance})
                     </option>
+                    <option value="Unscheduled">
+                      Status: Not scheduled yet
+                    </option>
                     {canSeeAllTeams ? (
                       <>
-                        <option value="Unscheduled">
-                          Status: Not scheduled yet
-                        </option>
                         {REQUEST_STATUSES.map((s) => (
                           <option key={s} value={s}>
                             {s} ({counts.byStatus[s] ?? 0})

@@ -1,7 +1,7 @@
 import { formatShortDate, formatTimingSummary, isOpenStatus } from "./rules";
 import type { RequestRecord, TeamName } from "./types";
 
-export type DigestFormat = "slack" | "email" | "markdown";
+export type DigestFormat = "email" | "markdown";
 export type DigestWindowDays = 7 | 14 | 30 | 365;
 
 export interface DigestStats {
@@ -34,7 +34,6 @@ function buildRequestUrl(id: string, origin?: string): string | null {
 function formatId(id: string, format: DigestFormat, origin?: string): string {
   const url = buildRequestUrl(id, origin);
   if (format === "markdown" && url) return `[${id}](${url})`;
-  if (format === "slack") return url ? `<${url}|${id}>` : `*${id}*`;
   return id;
 }
 
@@ -58,24 +57,49 @@ export function buildUpdateDigest(
   options: {
     team: "All" | TeamName;
     windowDays: DigestWindowDays;
+    fromDate?: string;
+    toDate?: string;
     today: string;
     format: DigestFormat;
     origin?: string;
   }
 ): DigestResult {
-  const { team, windowDays, today, format, origin } = options;
+  const { team, windowDays, fromDate, toDate, today, format, origin } = options;
   const scoped =
     team === "All" ? requests : requests.filter((r) => r.team === team);
-  const cutoff = windowDays >= 365 ? "0000-01-01" : subtractDaysIso(today, windowDays);
-  const windowLabel =
-    windowDays >= 365 ? "All time" : `Last ${windowDays} days`;
+
+  const hasCustomRange = Boolean(fromDate?.trim() || toDate?.trim());
+  const cleanFrom = fromDate?.trim() || "";
+  const cleanTo = toDate?.trim() || "";
+  const startDate = hasCustomRange
+    ? cleanFrom || "0000-01-01"
+    : windowDays >= 365
+      ? "0000-01-01"
+      : subtractDaysIso(today, windowDays);
+  const endDate = hasCustomRange ? cleanTo || "9999-12-31" : "9999-12-31";
+  const inRange = (dateStr: string) => {
+    const d = dateStr.slice(0, 10);
+    return d >= startDate && d <= endDate;
+  };
+
+  const windowLabel = hasCustomRange
+    ? cleanFrom && cleanTo
+      ? cleanFrom === cleanTo
+        ? formatShortDate(cleanFrom)
+        : `${formatShortDate(cleanFrom)} – ${formatShortDate(cleanTo)}`
+      : cleanFrom
+        ? `Since ${formatShortDate(cleanFrom)}`
+        : `Through ${formatShortDate(cleanTo)}`
+    : windowDays >= 365
+      ? "All time"
+      : `Last ${windowDays} days`;
   const scopeLabel = team === "All" ? "All Teams" : `${team} Team`;
 
   const shipped = scoped
     .filter(
       (r) =>
         r.status === "Done" &&
-        (r.releasedAt ?? r.latestUpdateAt ?? r.updatedAt) >= cutoff
+        inRange(r.releasedAt ?? r.latestUpdateAt ?? r.updatedAt)
     )
     .sort((a, b) =>
       (b.releasedAt ?? b.latestUpdateAt).localeCompare(
@@ -96,7 +120,7 @@ export function buildUpdateDigest(
     const matchedUpdates = [...r.updates]
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       .filter((u) => {
-        if (u.actionType === "submitted" || u.createdAt < cutoff) return false;
+        if (u.actionType === "submitted" || !inRange(u.createdAt)) return false;
         const t = u.changes.find((c) => c.field === "Timing");
         const d = u.changes.find((c) => c.field === "Displaced by");
         return Boolean(
@@ -121,7 +145,7 @@ export function buildUpdateDigest(
               : r.displacedById,
         });
       }
-    } else if (r.displacedById && r.latestUpdateAt >= cutoff) {
+    } else if (r.displacedById && inRange(r.latestUpdateAt)) {
       shifted.push({
         req: r,
         from: "Previous schedule",
@@ -161,35 +185,28 @@ export function buildUpdateDigest(
   const lines: string[] = [];
   const h = (title: string) => {
     if (format === "markdown") return `## ${title}`;
-    if (format === "slack") return `*${title}*`;
-    return `${title.toUpperCase()}`;
+    return `${title}\n${"─".repeat(title.length)}`;
   };
-  const bullet = (text: string) => {
-    if (format === "slack") return `• ${text}`;
-    return `- ${text}`;
-  };
+  const bullet = (text: string) => `- ${text}`;
 
   if (format === "markdown") {
     lines.push(`# ${subject}`);
-    lines.push(`_Window: ${windowLabel} · Scope: ${scopeLabel}_`);
-  } else if (format === "slack") {
-    lines.push(`*${subject}*`);
-    lines.push(`_${windowLabel} · Scope: ${scopeLabel}_`);
+    lines.push(`_Timeframe: ${windowLabel} · Scope: ${scopeLabel}_`);
   } else {
     lines.push(`Subject: ${subject}`);
-    lines.push(`Window: ${windowLabel} | Scope: ${scopeLabel}`);
+    lines.push(`Timeframe: ${windowLabel} | Scope: ${scopeLabel}`);
   }
   lines.push("");
 
   // Section 1: Shipped
   lines.push(h(`Shipped / Live (${shipped.length})`));
   if (shipped.length === 0) {
-    lines.push(bullet(`No releases recorded in this window (${windowLabel.toLowerCase()}).`));
+    lines.push(bullet(`No releases recorded for ${windowLabel}.`));
   } else {
     for (const r of shipped) {
       lines.push(
         bullet(
-          `${formatId(r.id, format, origin)} ${r.title} (${r.team}) — Live ${formatShortDate(r.releasedAt ?? r.latestUpdateAt)}`
+          `${formatId(r.id, format, origin)} — ${r.title} (${r.team}) · Live ${formatShortDate(r.releasedAt ?? r.latestUpdateAt)}`
         )
       );
     }
@@ -199,7 +216,7 @@ export function buildUpdateDigest(
   // Section 2: Shifts & Displacements
   lines.push(h(`Priority & Timing Shifts (${shifted.length})`));
   if (shifted.length === 0) {
-    lines.push(bullet("No timing or priority shifts recorded in this window."));
+    lines.push(bullet(`No timing or priority shifts recorded for ${windowLabel}.`));
   } else {
     for (const s of shifted) {
       const displacedNote = s.displacedById
@@ -207,7 +224,7 @@ export function buildUpdateDigest(
         : "";
       lines.push(
         bullet(
-          `${formatId(s.req.id, format, origin)} ${s.req.title}: ${s.from} → ${s.to}${displacedNote}`
+          `${formatId(s.req.id, format, origin)} — ${s.req.title}: ${s.from} → ${s.to}${displacedNote}`
         )
       );
       lines.push(`  Reason (${formatShortDate(s.date)}): ${s.reason}`);
@@ -223,7 +240,7 @@ export function buildUpdateDigest(
     for (const r of active) {
       lines.push(
         bullet(
-          `${formatId(r.id, format, origin)} ${r.title} [${r.status}] — ${formatTimingSummary(r)}`
+          `${formatId(r.id, format, origin)} — ${r.title} [${r.status}] · ${formatTimingSummary(r)}`
         )
       );
     }
@@ -242,14 +259,14 @@ export function buildUpdateDigest(
     for (const r of attention) {
       lines.push(
         bullet(
-          `[Needs update] ${formatId(r.id, format, origin)} ${r.title} — ${r.needsUpdateReason ?? "Review required"}`
+          `[Needs update] ${formatId(r.id, format, origin)} — ${r.title}: ${r.needsUpdateReason ?? "Review required"}`
         )
       );
     }
     for (const r of upcomingReviews) {
       lines.push(
         bullet(
-          `[Next review: ${r.nextReviewLabel}] ${formatId(r.id, format, origin)} ${r.title}`
+          `[Next review: ${r.nextReviewLabel}] ${formatId(r.id, format, origin)} — ${r.title}`
         )
       );
     }
@@ -282,7 +299,7 @@ export function formatRequestStatusCard(
 ): string {
   const url = buildRequestUrl(request.id, origin);
   const lines = [
-    `*${request.id} — ${request.title}*`,
+    `${request.id} — ${request.title}`,
     `Team: ${request.team} · Status: ${request.status} · Priority: ${request.priority}`,
     `Timing: ${formatTimingSummary(request)}`,
   ];

@@ -58,7 +58,7 @@ export const DEPT_CHAPTERS: readonly TourChapter[] = [
     "dept-timeline",
     "Timeline View",
     "Timeline View",
-    "Switch to Timeline view to see committed dates, estimates, check-ins, and overdue items around Today"
+    "Switch to Timeline view to see committed dates, estimates, next reviews, and overdue items around Today"
   ),
   makeChapter(
     6,

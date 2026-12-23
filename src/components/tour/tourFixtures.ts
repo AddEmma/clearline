@@ -234,7 +234,7 @@ export const TOUR_REQUESTS: RequestRecord[] = [
     complianceNote: "Internal Ops reporting only; no PII exposed.",
     complianceScreenedBy: "Benjamina",
     complianceScreenedAt: "2026-12-11",
-    latestUpdateSummary: "Saved in backlog — next check-in date passed.",
+    latestUpdateSummary: "Saved in backlog — next review date passed.",
     latestUpdateAt: "2026-12-11",
     submittedAt: "2026-12-01",
     updatedAt: "2026-12-11",
@@ -246,7 +246,7 @@ export const TOUR_REQUESTS: RequestRecord[] = [
     releaseNote: null,
     displacedById: null,
     needsUpdate: true,
-    needsUpdateReason: "Next check-in date (18 Dec 2026) has passed.",
+    needsUpdateReason: "Next review date (18 Dec 2026) has passed.",
     updates: [
       {
         id: 2,
@@ -603,7 +603,7 @@ export const TOUR_REQUESTS: RequestRecord[] = [
     complianceNote: "Verify anonymization before external auditor sharing.",
     complianceScreenedBy: null,
     complianceScreenedAt: null,
-    latestUpdateSummary: "Compliance screening & check-in date needed.",
+    latestUpdateSummary: "Compliance screening & next review date needed.",
     latestUpdateAt: "2026-12-21",
     submittedAt: "2026-12-09",
     updatedAt: "2026-12-21",
@@ -615,7 +615,7 @@ export const TOUR_REQUESTS: RequestRecord[] = [
     releaseNote: null,
     displacedById: null,
     needsUpdate: true,
-    needsUpdateReason: "Next check-in date (15 Dec 2026) has passed.",
+    needsUpdateReason: "Next review date (15 Dec 2026) has passed.",
     updates: [
       {
         id: 10,

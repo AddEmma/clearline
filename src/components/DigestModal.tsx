@@ -25,6 +25,16 @@ interface DigestModalProps {
   activePersona: Persona;
 }
 
+type WindowPreset = "7" | "14" | "30" | "365" | "custom";
+
+function subtractDaysIso(isoDate: string, days: number): string {
+  const m = isoDate.slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return isoDate;
+  const dt = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  dt.setUTCDate(dt.getUTCDate() - days);
+  return dt.toISOString().slice(0, 10);
+}
+
 export function DigestModal({
   open,
   onClose,
@@ -33,8 +43,12 @@ export function DigestModal({
   activePersona,
 }: DigestModalProps) {
   const [team, setTeam] = useState<"All" | TeamName>("All");
-  const [windowDays, setWindowDays] = useState<DigestWindowDays>(7);
-  const [format, setFormat] = useState<DigestFormat>("slack");
+  const [windowPreset, setWindowPreset] = useState<WindowPreset>("7");
+  const [customFrom, setCustomFrom] = useState<string>(() =>
+    subtractDaysIso(today, 7)
+  );
+  const [customTo, setCustomTo] = useState<string>(today);
+  const [format, setFormat] = useState<DigestFormat>("email");
   const [copied, setCopied] = useState(false);
   const [webhookConfigured, setWebhookConfigured] = useState(false);
   const [isDemo, setIsDemo] = useState(activePersona.id.startsWith("demo-"));
@@ -69,16 +83,23 @@ export function DigestModal({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [open, onClose]);
 
+  const windowDays: DigestWindowDays =
+    windowPreset === "custom" ? 7 : (Number(windowPreset) as DigestWindowDays);
+  const fromDate = windowPreset === "custom" ? customFrom : undefined;
+  const toDate = windowPreset === "custom" ? customTo : undefined;
+
   const digest = useMemo(
     () =>
       buildUpdateDigest(requests, {
         team,
         windowDays,
+        fromDate,
+        toDate,
         today,
         format,
         origin: typeof window !== "undefined" ? window.location.origin : undefined,
       }),
-    [requests, team, windowDays, today, format]
+    [requests, team, windowDays, fromDate, toDate, today, format]
   );
 
   if (!open) return null;
@@ -100,6 +121,8 @@ export function DigestModal({
     const mdDigest = buildUpdateDigest(requests, {
       team,
       windowDays,
+      fromDate,
+      toDate,
       today,
       format: "markdown",
       origin: typeof window !== "undefined" ? window.location.origin : undefined,
@@ -127,6 +150,8 @@ export function DigestModal({
         body: JSON.stringify({
           team,
           windowDays,
+          ...(fromDate ? { fromDate } : {}),
+          ...(toDate ? { toDate } : {}),
           format,
           origin: typeof window !== "undefined" ? window.location.origin : undefined,
           sendWebhook: true,
@@ -229,20 +254,21 @@ export function DigestModal({
                 htmlFor="digest-window"
                 className="mb-1 block text-xs font-medium text-[var(--text-secondary)]"
               >
-                Time window
+                Timeframe
               </label>
               <select
                 id="digest-window"
-                value={windowDays}
+                value={windowPreset}
                 onChange={(e) =>
-                  setWindowDays(Number(e.target.value) as DigestWindowDays)
+                  setWindowPreset(e.target.value as WindowPreset)
                 }
                 className="h-9 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
               >
-                <option value={7}>Last 7 days</option>
-                <option value={14}>Last 14 days</option>
-                <option value={30}>Last 30 days</option>
-                <option value={365}>All time</option>
+                <option value="7">Last 7 days</option>
+                <option value="14">Last 14 days</option>
+                <option value="30">Last 30 days</option>
+                <option value="365">All time</option>
+                <option value="custom">Custom date range...</option>
               </select>
             </div>
 
@@ -259,28 +285,96 @@ export function DigestModal({
                 onChange={(e) => setFormat(e.target.value as DigestFormat)}
                 className="h-9 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
               >
-                <option value="slack">Slack / Teams</option>
-                <option value="email">Email (plain text)</option>
-                <option value="markdown">Markdown</option>
+                <option value="email">Email / Plain text</option>
+                <option value="markdown">Markdown / Teams</option>
               </select>
             </div>
           </div>
 
+          {windowPreset === "custom" && (
+            <div className="grid grid-cols-1 gap-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)] p-3 sm:grid-cols-2">
+              <div>
+                <label
+                  htmlFor="digest-from-date"
+                  className="mb-1 block text-xs font-medium text-[var(--text-secondary)]"
+                >
+                  From date
+                </label>
+                <input
+                  id="digest-from-date"
+                  type="date"
+                  value={customFrom}
+                  onChange={(e) => {
+                    const nextFrom = e.target.value;
+                    setCustomFrom(nextFrom);
+                    if (nextFrom && customTo && customTo < nextFrom) {
+                      setCustomTo(nextFrom);
+                    }
+                  }}
+                  className="h-9 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="digest-to-date"
+                  className="mb-1 block text-xs font-medium text-[var(--text-secondary)]"
+                >
+                  To date
+                </label>
+                <input
+                  id="digest-to-date"
+                  type="date"
+                  min={customFrom || undefined}
+                  value={customTo}
+                  onChange={(e) => setCustomTo(e.target.value)}
+                  className="h-9 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                />
+              </div>
+            </div>
+          )}
+
           {/* Summary chips */}
           <div className="flex flex-wrap items-center gap-2 text-[11px]">
-            <span className="rounded-full border border-[var(--committed-border)] bg-[var(--committed-bg)] px-2.5 py-0.5 font-semibold text-[var(--committed-text)]">
+            <span
+              title="Requests marked Done / Live in this timeframe"
+              className={`rounded-full border px-2.5 py-0.5 ${
+                digest.stats.shipped > 0
+                  ? "border-[var(--committed-border)] bg-[var(--committed-bg)] font-semibold text-[var(--committed-text)]"
+                  : "border-[var(--border-hairline)] bg-[var(--bg-subtle)] font-medium text-[var(--text-muted)]"
+              }`}
+            >
               {digest.stats.shipped} shipped
             </span>
-            <span className="rounded-full border border-[var(--amber-border)] bg-[var(--amber-bg)] px-2.5 py-0.5 font-semibold text-[var(--amber-text)]">
+            <span
+              title="Requests whose delivery date or priority moved in this timeframe"
+              className={`rounded-full border px-2.5 py-0.5 ${
+                digest.stats.shifted > 0
+                  ? "border-[var(--amber-border)] bg-[var(--amber-bg)] font-semibold text-[var(--amber-text)]"
+                  : "border-[var(--border-hairline)] bg-[var(--bg-subtle)] font-medium text-[var(--text-muted)]"
+              }`}
+            >
               {digest.stats.shifted} shifted
             </span>
-            <span className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2.5 py-0.5 font-medium text-[var(--text-secondary)]">
+            <span
+              title="Planned or In progress requests right now"
+              className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2.5 py-0.5 font-medium text-[var(--text-secondary)]"
+            >
               {digest.stats.active} active
             </span>
-            <span className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2.5 py-0.5 font-medium text-[var(--text-secondary)]">
+            <span
+              title="Open requests missing a review date or past their target date"
+              className={`rounded-full border px-2.5 py-0.5 ${
+                digest.stats.needsAttention > 0
+                  ? "border-[var(--amber-border)] bg-[var(--amber-bg)] font-semibold text-[var(--amber-text)]"
+                  : "border-[var(--border-hairline)] bg-[var(--bg-subtle)] font-medium text-[var(--text-muted)]"
+              }`}
+            >
               {digest.stats.needsAttention} need update
             </span>
-            <span className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2.5 py-0.5 font-medium text-[var(--text-secondary)]">
+            <span
+              title="Unscheduled open requests with a future next review date"
+              className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2.5 py-0.5 font-medium text-[var(--text-secondary)]"
+            >
               {digest.stats.upcomingReviews} upcoming reviews
             </span>
           </div>

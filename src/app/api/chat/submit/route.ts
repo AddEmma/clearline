@@ -13,6 +13,7 @@ import {
 } from "@/lib/ai";
 import { getCurrentSession } from "@/lib/auth";
 import { generateNextId, getDbForUser, isDemoUser } from "@/lib/db";
+import { dispatchEventNotificationWebhook } from "@/lib/notifyWebhook";
 import { getRequestById, notifyProductTeam } from "@/lib/queries";
 import { getTodayIso } from "@/lib/rules";
 import { TEAMS, type FeatureRequestDetails, type FieldChange, type TeamName } from "@/lib/types";
@@ -46,13 +47,13 @@ export async function POST(request: Request) {
         { status: 401 }
       );
     }
-    if (user.role === "stakeholder") {
+    if (user.role !== "requester") {
       return NextResponse.json(
         {
           ok: false,
           error: {
             code: "FORBIDDEN",
-            message: "Stakeholder accounts have read-only access.",
+            message: "Only department requesters can submit feature requests.",
             retryable: false,
           },
         },
@@ -141,9 +142,7 @@ export async function POST(request: Request) {
     const db = getDbForUser(user);
 
     const lockedTeam =
-      input.personaRole !== "product" &&
-      input.personaTeam &&
-      TEAMS.includes(input.personaTeam as TeamName)
+      input.personaTeam && TEAMS.includes(input.personaTeam as TeamName)
         ? (input.personaTeam as TeamName)
         : null;
     const team = lockedTeam ?? mapDepartmentToTeam(cleaned.department, input.personaTeam);
@@ -173,10 +172,7 @@ export async function POST(request: Request) {
           } satisfies FeatureRequestDetails)
         : null;
 
-    const effectiveRequesterName =
-      user.role === "product"
-        ? cleaned.requester_name || user.name
-        : user.name;
+    const effectiveRequesterName = user.name;
     const changes: FieldChange[] = [
       { field: "Status", from: "—", to: "Submitted" },
       { field: "Source", from: "—", to: "AI Feature Request Assistant" },
@@ -270,7 +266,7 @@ export async function POST(request: Request) {
           title: `${id} submitted via AI Assistant (${team})`,
           message: cleaned.title,
           createdAt: today,
-          excludeUserId: user.role === "product" ? user.id : null,
+          excludeUserId: null,
         });
 
         db.exec("COMMIT;");
@@ -293,6 +289,15 @@ export async function POST(request: Request) {
     }
 
     const created = getRequestById(id, db);
+    if (created) {
+      void dispatchEventNotificationWebhook({
+        eventType: "submitted",
+        request: created,
+        actorName: effectiveRequesterName,
+        summary: latestSummary,
+        isDemo: isDemoUser(user),
+      });
+    }
 
     return NextResponse.json(
       {

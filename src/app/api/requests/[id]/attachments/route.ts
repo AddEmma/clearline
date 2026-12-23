@@ -12,7 +12,7 @@ import {
 import { getCurrentSession } from "@/lib/auth";
 import { getDbForUser, getUploadsDir, isDemoUser } from "@/lib/db";
 import { getRequestById } from "@/lib/queries";
-import { isRequestVisibleToPersona } from "@/lib/rules";
+import { isOpenStatus, isRequestVisibleToPersona } from "@/lib/rules";
 
 export const dynamic = "force-dynamic";
 
@@ -46,6 +46,21 @@ export async function POST(
     if (!isRequestVisibleToPersona(existing, user)) {
       return NextResponse.json(
         { error: "You do not have access to this request." },
+        { status: 403 }
+      );
+    }
+    if (!isOpenStatus(existing.status)) {
+      return NextResponse.json(
+        { error: "Attachments can only be added to open requests." },
+        { status: 400 }
+      );
+    }
+    if (user.role !== "product" && existing.requesterId !== user.id) {
+      return NextResponse.json(
+        {
+          error:
+            "Only the request owner or Product Team can attach files to this request.",
+        },
         { status: 403 }
       );
     }

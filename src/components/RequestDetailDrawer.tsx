@@ -310,6 +310,11 @@ export function RequestDetailDrawer({
     (!estimateFromDate || !estimateToDate || estimateToDate < estimateFromDate);
   const committedDateInvalid =
     !isClosedTarget && timingType === "committed" && !committedDate;
+  const nextReviewInvalid =
+    !isClosedTarget &&
+    timingType === "not_estimated" &&
+    !nextReviewLabel.trim() &&
+    !nextReviewDate.trim();
 
   async function handleCopyLink() {
     if (!request) return;
@@ -455,9 +460,15 @@ export function RequestDetailDrawer({
       } else {
         const trimmedLabel = nextReviewLabel.trim();
         const trimmedDate = nextReviewDate.trim();
+        if (!trimmedLabel && !trimmedDate) {
+          setError(
+            'Please set a Next review cycle or date when timing is "Not estimated".'
+          );
+          return;
+        }
         computedNextReviewLabel =
           trimmedLabel ||
-          (trimmedDate ? `${formatShortDate(trimmedDate)} review` : null);
+          `${formatShortDate(trimmedDate)} review`;
         computedNextReviewDate = trimmedDate || null;
       }
     }
@@ -1101,7 +1112,15 @@ export function RequestDetailDrawer({
                       </div>
 
                       {timingType === "not_estimated" && (
-                        <div className="space-y-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3">
+                        <div
+                          className="space-y-2.5 rounded-lg border bg-[var(--bg-surface)] p-3"
+                          style={{
+                            borderColor:
+                              timingDatesTouched && nextReviewInvalid
+                                ? "var(--rose-border)"
+                                : "var(--border-hairline)",
+                          }}
+                        >
                           <div className="space-y-1">
                             <label
                               htmlFor="triage-next-review-label"
@@ -1172,6 +1191,7 @@ export function RequestDetailDrawer({
                                     preset.text ??
                                       `${dt.toLocaleString("en-US", { month: "long", year: "numeric", timeZone: "UTC" })} planning cycle`
                                   );
+                                  if (error) setError(null);
                                 }}
                                 className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--accent-border)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent-text)]"
                               >
@@ -1179,6 +1199,14 @@ export function RequestDetailDrawer({
                               </button>
                             ))}
                           </div>
+                          {timingDatesTouched && nextReviewInvalid && (
+                            <p
+                              className="text-[11px]"
+                              style={{ color: "var(--rose-text)" }}
+                            >
+                              Set a next review cycle or date (or use a Quick fill preset above).
+                            </p>
+                          )}
                         </div>
                       )}
 

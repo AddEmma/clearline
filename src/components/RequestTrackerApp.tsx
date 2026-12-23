@@ -149,6 +149,8 @@ export function RequestTrackerApp({
 
   const [notifications, setNotifications] = useState<NotificationRecord[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [notificationWebhookConfigured, setNotificationWebhookConfigured] =
+    useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [hydrated, setHydrated] = useState(false);
   const [loadedScopeKey, setLoadedScopeKey] = useState<string | null>(null);
@@ -455,6 +457,9 @@ export function RequestTrackerApp({
       if (!data || !Array.isArray(data.notifications)) return;
       setNotifications(data.notifications);
       setUnreadCount(data.unreadCount);
+      if (typeof data.webhookConfigured === "boolean") {
+        setNotificationWebhookConfigured(data.webhookConfigured);
+      }
     } catch {
       // ignore transient network abort during navigation
     }
@@ -790,7 +795,7 @@ export function RequestTrackerApp({
           }
         } else {
           const st = getRequesterStage(r);
-          if (st !== "Submitted" && st !== "Backlog") {
+          if (st !== "Submitted" && st !== "Under review" && st !== "Backlog") {
             return false;
           }
         }
@@ -1130,6 +1135,7 @@ export function RequestTrackerApp({
           onToggleTheme={toggleTheme}
           notifications={notifications}
           unreadCount={unreadCount}
+          notificationWebhookConfigured={notificationWebhookConfigured}
           onOpenNotification={handleOpenNotification}
           onMarkAllRead={handleMarkAllRead}
           sidebarCollapsed={sidebarCollapsed}
@@ -1312,11 +1318,11 @@ export function RequestTrackerApp({
                     <option value="Compliance">
                       Compliance check ({scopedCounts.compliance})
                     </option>
+                    <option value="Unscheduled">
+                      Status: Not scheduled yet
+                    </option>
                     {canSeeAllTeams ? (
                       <>
-                        <option value="Unscheduled">
-                          Status: Not scheduled yet
-                        </option>
                         {REQUEST_STATUSES.map((s) => (
                           <option key={s} value={s}>
                             {s} ({scopedCounts.byStatus[s] ?? 0})
