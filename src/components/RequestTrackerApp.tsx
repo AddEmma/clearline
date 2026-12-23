@@ -295,8 +295,11 @@ export function RequestTrackerApp({
       setSearchQuery(qParam);
     }
 
-    const reqParam = params.get("request");
+    const reqParam = params.get("request")?.trim();
     if (reqParam) {
+      if (!navParam) {
+        setActiveNav(initialReqNav);
+      }
       setActiveRequestId(reqParam);
       setDrawerMode("overview");
     }
@@ -923,25 +926,33 @@ export function RequestTrackerApp({
   const activeRequest = useMemo(
     () =>
       activeRequestId
-        ? scopedRequests.find((r) => r.id === activeRequestId) ?? null
+        ? scopedRequests.find(
+            (r) => r.id.toLowerCase() === activeRequestId.toLowerCase()
+          ) ?? null
         : null,
     [activeRequestId, scopedRequests]
   );
 
-  // Guard deep-linked request IDs outside the active persona's team scope
+  // Guard deep-linked request IDs that don't exist or are outside the active persona's team scope
   useEffect(() => {
     if (!hydrated || !activeRequestId) return;
     if (loadedScopeKey !== currentScopeKey) return;
-    if (scopedRequests.some((r) => r.id === activeRequestId)) return;
+    if (
+      scopedRequests.some(
+        (r) => r.id.toLowerCase() === activeRequestId.toLowerCase()
+      )
+    ) {
+      return;
+    }
 
     const blockedId = activeRequestId;
     setActiveRequestId(null);
     setDrawerMode("overview");
-    if (!canSeeAllTeams) {
-      showToast(
-        `Request ${blockedId} is outside your ${activePersona.team} department workspace.`
-      );
-    }
+    showToast(
+      canSeeAllTeams
+        ? `Request ${blockedId} was not found.`
+        : `Request ${blockedId} was not found or is outside your ${activePersona.team} department workspace.`
+    );
   }, [
     hydrated,
     activeRequestId,
@@ -1566,12 +1577,16 @@ export function RequestTrackerApp({
         onUpdated={handleUpdated}
         onOpenWithdraw={(req) => setWithdrawingRequest(req)}
         onNavigateRequest={(requestId) => {
-          const target = scopedRequests.find((r) => r.id === requestId);
+          const target = scopedRequests.find(
+            (r) => r.id.toLowerCase() === requestId.toLowerCase()
+          );
           if (target) {
             openRequest(target, false);
           } else {
             showToast(
-              `Request ${requestId} is outside your ${activePersona.team} department workspace.`
+              canSeeAllTeams
+                ? `Request ${requestId} was not found.`
+                : `Request ${requestId} was not found or is outside your ${activePersona.team} department workspace.`
             );
           }
         }}
