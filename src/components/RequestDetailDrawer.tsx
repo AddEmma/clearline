@@ -27,7 +27,6 @@ import {
   INLINE_SAFE_MIME_TYPES,
   formatFileSize,
 } from "@/lib/attachments";
-import { formatRequestStatusCard } from "@/lib/digest";
 import {
   COMPLIANCE_STATUS_META,
   DEV_STAGE_LABELS,
@@ -175,7 +174,6 @@ export function RequestDetailDrawer({
 }: RequestDetailDrawerProps) {
   const [mode, setMode] = useState<"overview" | "triage">("overview");
   const [copied, setCopied] = useState(false);
-  const [copiedSummary, setCopiedSummary] = useState(false);
   const [discoveryOpen, setDiscoveryOpen] = useState(true);
   const [historyOpen, setHistoryOpen] = useState(true);
   const leftScrollRef = useRef<HTMLDivElement | null>(null);
@@ -327,21 +325,6 @@ export function RequestDetailDrawer({
       setTimeout(() => setCopied(false), 1800);
     } catch {
       setCopied(false);
-    }
-  }
-
-  async function handleCopySummary() {
-    if (!request) return;
-    const summary = formatRequestStatusCard(
-      request,
-      typeof window !== "undefined" ? window.location.origin : undefined
-    );
-    try {
-      await navigator.clipboard.writeText(summary);
-      setCopiedSummary(true);
-      setTimeout(() => setCopiedSummary(false), 1800);
-    } catch {
-      setCopiedSummary(false);
     }
   }
 
@@ -617,26 +600,6 @@ export function RequestDetailDrawer({
                 <ArrowLeft className="h-4 w-4" aria-hidden="true" />
               </button>
             )}
-
-            <button
-              type="button"
-              onClick={handleCopySummary}
-              title="Copy formatted status summary for Slack or email"
-              aria-label="Copy formatted status summary"
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
-            >
-              {copiedSummary ? (
-                <>
-                  <Check className="h-3.5 w-3.5 text-[var(--committed-text)]" />
-                  <span className="hidden sm:inline">Summary copied</span>
-                </>
-              ) : (
-                <>
-                  <FileText className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">Copy summary</span>
-                </>
-              )}
-            </button>
 
             <button
               type="button"
