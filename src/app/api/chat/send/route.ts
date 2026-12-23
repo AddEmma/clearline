@@ -275,6 +275,7 @@ export async function POST(request: Request) {
       history,
       personaName: input.personaName,
       personaTeam: input.personaTeam,
+      personaRole: input.personaRole,
       forceSummary: input.forceSummary,
       similarRequests,
       currentDraft,

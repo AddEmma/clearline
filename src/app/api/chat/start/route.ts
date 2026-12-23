@@ -43,7 +43,7 @@ export async function POST() {
     const db = getDbForUser(user);
     const conversationId = crypto.randomUUID();
     const messageId = crypto.randomUUID();
-    const greeting = buildGreeting(user.name, user.team);
+    const greeting = buildGreeting(user.name, user.team, user.role);
     const createdAt = new Date().toISOString();
 
     const storedPayload = JSON.stringify({

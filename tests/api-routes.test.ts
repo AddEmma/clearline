@@ -23,6 +23,8 @@ const withdrawRoute = await import(
 const attachmentsRoute = await import(
   "../src/app/api/requests/[id]/attachments/route.ts"
 );
+const chatStartRoute = await import("../src/app/api/chat/start/route.ts");
+const chatSendRoute = await import("../src/app/api/chat/send/route.ts");
 const chatSubmitRoute = await import("../src/app/api/chat/submit/route.ts");
 const userByIdRoute = await import("../src/app/api/users/[id]/route.ts");
 const resetRoute = await import("../src/app/api/reset/route.ts");
@@ -348,5 +350,63 @@ describe("API Route Integration Guards", () => {
     assert.equal(data.targets.timingCoverageTargetPct, 90);
     assert.equal(data.targets.weeklyFollowupsBaseline, 15);
     assert.equal(data.targets.weeklyFollowupsTarget, 3);
+  });
+
+  it("handles casual greetings without burning follow-ups and gives PMs Preview Mode copy", async () => {
+    // Product Manager gets PM Preview greeting and "Hi" stays at 0 follow-ups
+    setCookieToken(pmProdToken);
+    const pmStartRes = await chatStartRoute.POST();
+    assert.equal(pmStartRes.status, 201);
+    const pmStartJson = (await pmStartRes.json()) as {
+      ok: boolean;
+      data: { conversationId: string; messages: Array<{ text: string }> };
+    };
+    assert.equal(pmStartJson.ok, true);
+    assert.match(pmStartJson.data.messages[0].text, /Preview Mode/i);
+    assert.doesNotMatch(
+      pmStartJson.data.messages[0].text,
+      /Tell me the feature request you'd like to submit/i
+    );
+
+    const pmHiRes = await chatSendRoute.POST(
+      makeJsonRequest("http://localhost/api/chat/send", "POST", {
+        conversationId: pmStartJson.data.conversationId,
+        clientMessageId: "msg-pm-hi-0001",
+        text: "Hi",
+      })
+    );
+    assert.equal(pmHiRes.status, 200);
+    const pmHiJson = (await pmHiRes.json()) as {
+      ok: boolean;
+      data: { state: string; questionsAsked: number; message: string };
+    };
+    assert.equal(pmHiJson.data.state, "asking");
+    assert.equal(pmHiJson.data.questionsAsked, 0);
+    assert.match(pmHiJson.data.message, /Preview Mode/i);
+    assert.doesNotMatch(pmHiJson.data.message, /Who needs this request/i);
+
+    // Requester saying "Hi" also stays at 0 follow-ups and does not treat "Hi" as a request
+    setCookieToken(reqOwnerToken);
+    const reqStartRes = await chatStartRoute.POST();
+    assert.equal(reqStartRes.status, 201);
+    const reqStartJson = (await reqStartRes.json()) as {
+      ok: boolean;
+      data: { conversationId: string; messages: Array<{ text: string }> };
+    };
+    const reqHiRes = await chatSendRoute.POST(
+      makeJsonRequest("http://localhost/api/chat/send", "POST", {
+        conversationId: reqStartJson.data.conversationId,
+        clientMessageId: "msg-req-hi-0001",
+        text: "Hi",
+      })
+    );
+    assert.equal(reqHiRes.status, 200);
+    const reqHiJson = (await reqHiRes.json()) as {
+      ok: boolean;
+      data: { state: string; questionsAsked: number; message: string };
+    };
+    assert.equal(reqHiJson.data.state, "asking");
+    assert.equal(reqHiJson.data.questionsAsked, 0);
+    assert.doesNotMatch(reqHiJson.data.message, /Who needs this request/i);
   });
 });

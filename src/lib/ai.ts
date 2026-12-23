@@ -352,11 +352,19 @@ export function isPlaceholderNotSpecified(value: string): boolean {
 
 export function buildGreeting(
   personaName?: string,
-  personaTeam?: string
+  personaTeam?: string,
+  personaRole?: string
 ): string {
   const name = personaName?.trim();
+  const firstName = name ? name.split(/\s+/)[0] : "";
   const team = personaTeam?.trim();
   const hasKnownTeam = Boolean(team && TEAMS.includes(team as TeamName));
+
+  if (personaRole === "product") {
+    return firstName
+      ? `Hi ${firstName}! This assistant is used by department teams (Ops, Logistics, Finance, BD, and HR) to draft and submit feature requests. Since Product Managers don't submit requests here, you're in **Preview Mode** — feel free to test a sample request flow or build a brief you can copy and share with a department requester.`
+      : "This assistant is used by department teams (Ops, Logistics, Finance, BD, and HR) to draft and submit feature requests. Since Product Managers don't submit requests here, you're in **Preview Mode** — feel free to test a sample request flow or build a brief you can copy and share with a department requester.";
+  }
 
   if (name && hasKnownTeam) {
     return `Hi ${name}! Tell me the feature request you'd like to submit (pre-filled for **${name}** · **${team}**). I'll create the request form for you — I'll only ask a quick clarification if anything isn't clear.`;
@@ -1139,6 +1147,64 @@ function isShortAcknowledgement(text: string): boolean {
   ].includes(cleaned);
 }
 
+export function isGreetingOrSmallTalk(text: string): boolean {
+  const cleaned = text
+    .trim()
+    .toLowerCase()
+    .replace(/[.!?,;:'"’]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!cleaned || cleaned.length > 60) return false;
+  return (
+    /^(?:hi+|hello+|hey+|heya|hiya|yo+|sup|hola|howdy|greetings)(?:\s+(?:there|ai|bot|assistant|team|everyone|all))?$/.test(
+      cleaned
+    ) ||
+    /^good\s+(?:morning|afternoon|evening|day)(?:\s+(?:there|ai|assistant))?$/.test(
+      cleaned
+    ) ||
+    /^(?:how\s+are\s+you(?:\s+doing)?|how\s*s\s+it\s+going|what\s*s\s+up|whats\s+up|who\s+are\s+you|what\s+(?:can\s+you\s+do|do\s+you\s+do|is\s+this))$/.test(
+      cleaned
+    ) ||
+    /^(?:test|testing|ping|hello\s+world|anyone\s+there|are\s+you\s+there|help|can\s+you\s+help(?:\s+me)?)$/.test(
+      cleaned
+    )
+  );
+}
+
+function isPmSubmitQuestion(text: string): boolean {
+  const cleaned = text
+    .trim()
+    .toLowerCase()
+    .replace(/[.!?,;:'"’]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!cleaned || cleaned.length > 100) return false;
+  return (
+    /^(?:can\s+i|how\s+(?:do|can)\s+i|i\s+want\s+to|i\s+d\s+like\s+to|why\s+can\s*t\s+i)\s+(?:submit|send|create|raise|file|log)\s+(?:a\s+)?(?:feature\s+)?request\b/.test(
+      cleaned
+    ) ||
+    /^(?:submit|send|create)\s+(?:a\s+)?(?:feature\s+)?request$/.test(cleaned)
+  );
+}
+
+function buildGreetingMetaReply(
+  personaName?: string,
+  personaRole?: string,
+  askedAboutSubmit = false
+): string {
+  const firstName = personaName?.trim().split(/\s+/)[0] || "";
+  const hi = firstName ? `Hi ${firstName}!` : "Hi there!";
+
+  if (personaRole === "product") {
+    if (askedAboutSubmit) {
+      return "Product Managers manage and triage incoming requests here rather than submitting them — submission stays restricted to department requesters (Ops, Logistics, Finance, BD, and HR). You can still describe a sample request here to preview the department intake flow, then use **Copy draft brief** to hand it off to a requester.";
+    }
+    return `${hi} You're in **Preview Mode** for the Department Intake Assistant. Try typing a sample department request (for example, *"Logistics needs automated delivery delay alerts"*) to test how the AI guides requesters and builds a structured brief you can copy.`;
+  }
+
+  return `${hi} Tell me about the feature or improvement you'd like to request — what problem are you running into today and who does it affect? I'll turn it into a structured request form for you.`;
+}
+
 function isContinueAfterDuplicate(text: string): boolean {
   const cleaned = text
     .trim()
@@ -1840,6 +1906,7 @@ function runLocalGuidedDiscovery({
   history,
   personaName,
   personaTeam,
+  personaRole,
   forceSummary = false,
   similarRequests = [],
   currentDraft = null,
@@ -1847,6 +1914,7 @@ function runLocalGuidedDiscovery({
   history: ChatHistoryMessage[];
   personaName?: string;
   personaTeam?: string;
+  personaRole?: string;
   forceSummary?: boolean;
   similarRequests?: SimilarRequestMatch[];
   currentDraft?: Partial<ChatSummary> | null;
@@ -1966,10 +2034,15 @@ function runLocalGuidedDiscovery({
   if (prevState === "ready_for_review" || currentDraft) {
     const updatedLabels = applyReviewEditInstruction(collected, latestUserText);
     const summary = toSummary();
+    const isProduct = personaRole === "product";
     const message =
       updatedLabels.length > 0
-        ? `Updated ${updatedLabels.join(", ")} in the review card below. Review the changes and click Approve & Submit when ready.`
-        : "Updated the draft below. Review the changes and click Approve & Submit when ready.";
+        ? isProduct
+          ? `Updated ${updatedLabels.join(", ")} in the preview draft below. You can keep refining or use Copy draft brief to share with a department requester.`
+          : `Updated ${updatedLabels.join(", ")} in the review card below. Review the changes and click Approve & Submit when ready.`
+        : isProduct
+          ? "Updated the preview draft below. You can keep refining or use Copy draft brief to share with a department requester."
+          : "Updated the draft below. Review the changes and click Approve & Submit when ready.";
     return {
       state: "ready_for_review",
       message,
@@ -1986,6 +2059,34 @@ function runLocalGuidedDiscovery({
   }
 
   const wantsSummaryNow = forceSummary || isFinishNowCommand(latestUserText);
+  const hasCollectedRequest = Boolean(
+    collected.title?.trim() || collected.problem_statement?.trim()
+  );
+
+  // Never turn casual greetings ("Hi", "Hello", "Test") or PM submit questions into a feature request
+  if (
+    !wantsSummaryNow &&
+    !hasCollectedRequest &&
+    (isGreetingOrSmallTalk(latestUserText) ||
+      (personaRole === "product" && isPmSubmitQuestion(latestUserText)))
+  ) {
+    const askedAboutSubmit =
+      personaRole === "product" && isPmSubmitQuestion(latestUserText);
+    return {
+      state: "asking",
+      message: buildGreetingMetaReply(personaName, personaRole, askedAboutSubmit),
+      covered: [],
+      quickReplies: [],
+      questionsAsked: 0,
+      maxQuestions: MAX_FOLLOW_UP_QUESTIONS,
+      askedBundles: [],
+      pendingBundle: "",
+      isMetaReply: true,
+      summary: null,
+      collected,
+      pendingGap: "",
+    };
+  }
 
   // Stop immediately on cancel / duplicate-dismissal phrases
   if (!wantsSummaryNow && isCancelIntent(latestUserText)) {
@@ -2219,14 +2320,17 @@ function runLocalGuidedDiscovery({
 
   if (shouldFinalize) {
     const summary = toSummary();
+    const isProduct = personaRole === "product";
     const similarNote =
       similarRequests.length > 0
-        ? ` Check the ${similarRequests.length} related request${similarRequests.length === 1 ? "" : "s"} below before approving.`
+        ? ` Check the ${similarRequests.length} related request${similarRequests.length === 1 ? "" : "s"} below${isProduct ? "." : " before approving."}`
         : "";
 
     return {
       state: "ready_for_review",
-      message: `I've drafted **${summary.title}** below. Make sure you review the form for accurate data before submitting the request.${similarNote}`,
+      message: isProduct
+        ? `I've drafted a preview for **${summary.title}** below. Product Managers can't submit requests directly — you can edit this preview or copy the brief to share with a department requester.${similarNote}`
+        : `I've drafted **${summary.title}** below. Make sure you review the form for accurate data before submitting the request.${similarNote}`,
       covered: computeCoveredFromCollected(summary),
       quickReplies: [],
       similarRequests: similarRequests.length ? similarRequests : undefined,
@@ -2273,6 +2377,7 @@ export async function generateDiscoveryTurn({
   history,
   personaName,
   personaTeam,
+  personaRole,
   forceSummary = false,
   similarRequests = [],
   currentDraft = null,
@@ -2280,30 +2385,66 @@ export async function generateDiscoveryTurn({
   history: ChatHistoryMessage[];
   personaName?: string;
   personaTeam?: string;
+  personaRole?: string;
   forceSummary?: boolean;
   similarRequests?: SimilarRequestMatch[];
   currentDraft?: Partial<ChatSummary> | null;
 }): Promise<DiscoveryTurn> {
+  const latestUserText =
+    [...history].reverse().find((m) => m.role === "user")?.content.trim() ?? "";
+  const priorQuestionsAsked = countFollowUpQuestions(history);
+  const isEditingDraft = Boolean(currentDraft);
+
+  // Intercept greetings / small-talk before burning a follow-up question or LLM call
+  if (
+    !forceSummary &&
+    !isEditingDraft &&
+    priorQuestionsAsked === 0 &&
+    (isGreetingOrSmallTalk(latestUserText) ||
+      (personaRole === "product" && isPmSubmitQuestion(latestUserText)))
+  ) {
+    const askedAboutSubmit =
+      personaRole === "product" && isPmSubmitQuestion(latestUserText);
+    return {
+      state: "asking",
+      message: buildGreetingMetaReply(personaName, personaRole, askedAboutSubmit),
+      covered: [],
+      quickReplies: [],
+      questionsAsked: 0,
+      maxQuestions: MAX_FOLLOW_UP_QUESTIONS,
+      askedBundles: [],
+      pendingBundle: "",
+      isMetaReply: true,
+      summary: null,
+      collected: {
+        requester_name: personaName?.trim() || "",
+        department:
+          personaTeam && TEAMS.includes(personaTeam as TeamName)
+            ? personaTeam
+            : "",
+      },
+      pendingGap: "",
+    };
+  }
+
   if (!isOpenRouterConfigured()) {
     return runLocalGuidedDiscovery({
       history,
       personaName,
       personaTeam,
+      personaRole,
       forceSummary,
       similarRequests,
       currentDraft,
     });
   }
 
-  const latestUserText =
-    [...history].reverse().find((m) => m.role === "user")?.content.trim() ?? "";
-  const priorQuestionsAsked = countFollowUpQuestions(history);
   const remaining = Math.max(0, MAX_FOLLOW_UP_QUESTIONS - priorQuestionsAsked);
-  const isEditingDraft = Boolean(currentDraft);
+  const isProduct = personaRole === "product";
 
   const personaContext =
     personaName || personaTeam
-      ? `\n\nCURRENT SIGNED-IN REQUESTER CONTEXT\n- Name: ${personaName || "Unknown"}\n- Team: ${personaTeam || "Not stated"}\nUse these to pre-fill requester_name and department unless stated otherwise.`
+      ? `\n\nCURRENT SIGNED-IN USER CONTEXT\n- Name: ${personaName || "Unknown"}\n- Team: ${personaTeam || "Not stated"}\n- Role: ${isProduct ? "Product Manager (Preview Mode — cannot submit requests, can only preview and copy draft briefs)" : "Department Requester"}\nUse these to pre-fill requester_name and department unless stated otherwise.`
       : "";
 
   const budgetNote = isEditingDraft
@@ -2336,8 +2477,9 @@ export async function generateDiscoveryTurn({
     turn.state = "ready_for_review";
     turn.summary = await requestSummary(history, currentDraft);
     turn.quickReplies = [];
-    turn.message =
-      "I've drafted your feature request form below. Make sure you review the form for accurate data before submitting the request.";
+    turn.message = isProduct
+      ? "I've drafted a preview feature request below. Product Managers can't submit requests directly — you can edit this preview or copy the brief to share with a department requester."
+      : "I've drafted your feature request form below. Make sure you review the form for accurate data before submitting the request.";
   }
 
   if (turn.state === "ready_for_review" && !turn.summary) {
@@ -2356,9 +2498,10 @@ export async function generateDiscoveryTurn({
     }
     turn.questionsAsked = priorQuestionsAsked;
     turn.maxQuestions = MAX_FOLLOW_UP_QUESTIONS;
-    if (!turn.message) {
-      turn.message =
-        "I've drafted your feature request form below. Make sure you review the form for accurate data before submitting the request.";
+    if (!turn.message || isProduct) {
+      turn.message = isProduct
+        ? `I've drafted a preview for **${turn.summary.title || "this feature"}** below. Product Managers can't submit requests directly — you can edit this preview or copy the brief to share with a department requester.`
+        : "I've drafted your feature request form below. Make sure you review the form for accurate data before submitting the request.";
     }
   } else {
     turn.message = stripConversationalFiller(turn.message);

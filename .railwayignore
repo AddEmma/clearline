@@ -1,0 +1,10 @@
+.git
+.next
+node_modules
+data
+*.mp4
+*.tsbuildinfo
+.env*.local
+PRD_ Request Tracking.md
+ui-ux-design-guide.md
+UI_Design_Principles_-_Michael_Filipiuk.md

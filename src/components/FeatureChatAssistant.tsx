@@ -24,6 +24,7 @@ import {
   Send,
   Sparkles,
   User,
+  X,
   Zap,
 } from "lucide-react";
 import { formatShortDate } from "@/lib/rules";
@@ -93,6 +94,12 @@ const WORKFLOW_STEPS = [
   { id: 2, label: "Clarify" },
   { id: 3, label: "Review & Approve" },
   { id: 4, label: "Submitted" },
+] as const;
+
+const PM_PREVIEW_WORKFLOW_STEPS = [
+  { id: 1, label: "Test intake" },
+  { id: 2, label: "Clarify" },
+  { id: 3, label: "Preview & Copy Brief" },
 ] as const;
 
 interface FieldDef {
@@ -344,7 +351,7 @@ function renderInlineMarkdown(text: string): ReactNode[] {
 }
 
 function storageKeyFor(personaId: string): string {
-  return `cl-feature-chat-v1-${personaId}`;
+  return `cl-feature-chat-v2-${personaId}`;
 }
 
 function readStored(personaId: string): PersistedChatState | null {
@@ -426,6 +433,7 @@ export function FeatureChatAssistant({
   const [chatError, setChatError] = useState<ChatErrorState | null>(null);
   const [submittedId, setSubmittedId] = useState("");
   const [copiedBrief, setCopiedBrief] = useState(false);
+  const [previewBannerDismissed, setPreviewBannerDismissed] = useState(false);
   const [inputText, setInputText] = useState("");
   const isProductPreview = activePersona.role === "product";
   const [aiMode, setAiMode] = useState<"openrouter" | "local_fallback">(
@@ -849,7 +857,9 @@ export function FeatureChatAssistant({
     const hasUserMessage = messages.some((m) => m.role === "user");
     if (phase !== "submitted" && hasUserMessage) {
       const ok = window.confirm(
-        "Start a new request? This draft conversation stays saved in history, but you will begin a fresh discovery chat."
+        isProductPreview
+          ? "Reset this preview chat? You will start a fresh test conversation."
+          : "Start a new request? This draft conversation stays saved in history, but you will begin a fresh discovery chat."
       );
       if (!ok) return;
     }
@@ -970,13 +980,21 @@ export function FeatureChatAssistant({
     }
   }
 
-  const hasUserMessage = messages.some((m) => m.role === "user");
+  const hasSubstantiveProgress =
+    questionsAsked > 0 ||
+    phase === "review" ||
+    phase === "submitting" ||
+    phase === "submitted" ||
+    Boolean(draft);
+  const workflowSteps = isProductPreview
+    ? PM_PREVIEW_WORKFLOW_STEPS
+    : WORKFLOW_STEPS;
   const activeWorkflowStep =
-    phase === "submitted"
+    phase === "submitted" && !isProductPreview
       ? 4
       : phase === "review" || phase === "submitting" || (reviewOpen && Boolean(draft))
         ? 3
-        : hasUserMessage
+        : hasSubstantiveProgress
           ? 2
           : 1;
   const composerOpen = phase === "chatting" || phase === "review";
@@ -1026,13 +1044,13 @@ export function FeatureChatAssistant({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
-            {phase === "chatting" && hasUserMessage && (
+            {phase === "chatting" && questionsAsked > 0 && (
               <span className="inline-flex h-7 items-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2.5 text-[11px] font-medium tabular-nums text-[var(--text-secondary)]">
                 Follow-up {Math.min(questionsAsked, maxQuestions)} of {maxQuestions} max
               </span>
             )}
 
-            {hasUserMessage && phase === "chatting" && (
+            {questionsAsked > 0 && phase === "chatting" && (
               <button
                 type="button"
                 onClick={() =>
@@ -1044,7 +1062,9 @@ export function FeatureChatAssistant({
                 className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2.5 text-xs font-semibold text-[var(--accent-text)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--accent-fg)]"
               >
                 <Zap className="h-3.5 w-3.5" aria-hidden="true" />
-                <span className="hidden md:inline">Generate draft now</span>
+                <span className="hidden md:inline">
+                  {isProductPreview ? "Preview draft now" : "Generate draft now"}
+                </span>
                 <span className="md:hidden">Draft</span>
               </button>
             )}
@@ -1055,18 +1075,27 @@ export function FeatureChatAssistant({
               disabled={phase === "loading" || phase === "sending"}
               className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] disabled:opacity-50"
             >
-              <MessageSquarePlus className="h-3.5 w-3.5" aria-hidden="true" />
-              <span className="hidden sm:inline">New request</span>
+              {isProductPreview ? (
+                <>
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span className="hidden sm:inline">Reset preview</span>
+                </>
+              ) : (
+                <>
+                  <MessageSquarePlus className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span className="hidden sm:inline">New request</span>
+                </>
+              )}
             </button>
           </div>
         </div>
 
-        {/* 4-Step Workflow Indicator */}
+        {/* Workflow Indicator */}
         <ol
           aria-label="Feature request workflow"
           className="mt-3 flex flex-wrap items-center gap-x-1.5 gap-y-1.5 sm:flex-nowrap sm:gap-2"
         >
-          {WORKFLOW_STEPS.map((step, idx) => {
+          {workflowSteps.map((step, idx) => {
             const done = activeWorkflowStep > step.id;
             const current = activeWorkflowStep === step.id;
             return (
@@ -1091,7 +1120,7 @@ export function FeatureChatAssistant({
                   )}
                   <span>{step.label}</span>
                 </span>
-                {idx < WORKFLOW_STEPS.length - 1 && (
+                {idx < workflowSteps.length - 1 && (
                   <span
                     className={`hidden h-px flex-1 sm:block ${
                       done ? "bg-[var(--committed-border)]" : "bg-[var(--border-hairline)]"
@@ -1104,22 +1133,31 @@ export function FeatureChatAssistant({
           })}
         </ol>
 
-        {isProductPreview && (
+        {isProductPreview && !previewBannerDismissed && (
           <div className="mt-3 flex items-start gap-2.5 rounded-xl border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3.5 py-2.5 text-xs leading-[18px]">
             <Info
               className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent-text)]"
               aria-hidden="true"
             />
-            <div className="min-w-0 text-[var(--text-primary)]">
+            <div className="min-w-0 flex-1 text-[var(--text-primary)]">
               <span className="font-semibold text-[var(--accent-text)]">
                 Department Intake Tool — Preview Mode:
               </span>{" "}
-              This AI Assistant is used by other departments (Ops, Logistics,
-              Finance, BD, and HR) to draft and submit structured feature
-              requests. As a Product Manager, you can test the experience and
-              copy draft briefs, while submitting requests stays restricted to
-              department requesters.
+              Ops, Logistics, Finance, BD, and HR use this assistant to turn
+              ideas into structured feature requests. Product Managers triage
+              requests rather than submitting them — use this sandbox to test
+              the intake experience or copy a draft brief to hand off to a
+              department requester.
             </div>
+            <button
+              type="button"
+              onClick={() => setPreviewBannerDismissed(true)}
+              aria-label="Close preview notice"
+              title="Close notice"
+              className="-mr-1 -mt-0.5 inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-[var(--accent-text)]/80 transition-colors hover:bg-[var(--accent-border)]/30 hover:text-[var(--accent-text)]"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
           </div>
         )}
       </div>
@@ -1302,14 +1340,20 @@ export function FeatureChatAssistant({
               <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[var(--border-hairline)] pb-3.5">
                 <div className="min-w-0">
                   <h3 className="font-display text-sm font-semibold text-[var(--text-primary)]">
-                    {isEditingReview
-                      ? "Edit Feature Request"
-                      : "Review & Approve Feature Request"}
+                    {isProductPreview
+                      ? isEditingReview
+                        ? "Edit Preview Draft"
+                        : "Preview Feature Request Draft"
+                      : isEditingReview
+                        ? "Edit Feature Request"
+                        : "Review & Approve Feature Request"}
                   </h3>
                   <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-                    {isEditingReview
-                      ? "Update any section below, then make sure you review the form for accurate data before submitting the request."
-                      : "This request has not been submitted yet. Make sure you review the form for accurate data before submitting the request."}
+                    {isProductPreview
+                      ? "Preview only — Product Managers cannot submit feature requests. Edit or copy this brief to share with a department requester."
+                      : isEditingReview
+                        ? "Update any section below, then make sure you review the form for accurate data before submitting the request."
+                        : "This request has not been submitted yet. Make sure you review the form for accurate data before submitting the request."}
                   </p>
                   <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--text-secondary)]">
                     <span className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2 py-0.5 font-medium">
@@ -1585,19 +1629,35 @@ export function FeatureChatAssistant({
                 </div>
               )}
 
-              <div
-                className="mt-4 flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium"
-                style={{
-                  backgroundColor: "var(--amber-bg)",
-                  borderColor: "var(--amber-border)",
-                  color: "var(--amber-text)",
-                }}
-              >
-                <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span>
-                  Make sure you review the form for accurate data before submitting the request.
-                </span>
-              </div>
+              {isProductPreview ? (
+                <div
+                  className="mt-4 flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium"
+                  style={{
+                    backgroundColor: "var(--accent-soft)",
+                    borderColor: "var(--accent-border)",
+                    color: "var(--accent-text)",
+                  }}
+                >
+                  <Info className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>
+                    Preview mode — submission is restricted to department requesters. Use Copy draft brief below to share this draft with a team member.
+                  </span>
+                </div>
+              ) : (
+                <div
+                  className="mt-4 flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium"
+                  style={{
+                    backgroundColor: "var(--amber-bg)",
+                    borderColor: "var(--amber-border)",
+                    color: "var(--amber-text)",
+                  }}
+                >
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>
+                    Make sure you review the form for accurate data before submitting the request.
+                  </span>
+                </div>
+              )}
 
               <div className="mt-4 flex flex-wrap items-center gap-2.5 border-t border-[var(--border-hairline)] pt-4">
                 {isProductPreview ? (
@@ -1734,12 +1794,18 @@ export function FeatureChatAssistant({
                 : phase === "failed"
                   ? "Press Retry above to continue..."
                   : phase === "review"
-                    ? "Ask the AI to adjust any section, or approve above..."
+                    ? isProductPreview
+                      ? "Ask the AI to adjust any section, or copy the draft brief above..."
+                      : "Ask the AI to adjust any section, or approve above..."
                     : phase === "loading"
                       ? "Loading..."
-                      : messages.some((m) => m.role === "user")
-                        ? "Explain in your own words — include who needs it, the problem today, and expected outcome..."
-                        : "Describe what you need, who it's for, and what problem it solves..."
+                      : isProductPreview
+                        ? questionsAsked > 0
+                          ? "Answer the follow-up as a department requester would to see how the draft builds..."
+                          : "Try a sample department request to preview the intake flow (e.g., 'Ops needs bulk CSV export')..."
+                        : questionsAsked > 0
+                          ? "Explain in your own words — include who needs it, the problem today, and expected outcome..."
+                          : "Describe what you need, who it's for, and what problem it solves..."
             }
             aria-label="Your message to the Feature Request Assistant"
             className="min-h-[40px] flex-1 resize-none rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3.5 py-2.5 text-sm leading-[20px] text-[var(--text-primary)] outline-none transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)] focus:bg-[var(--bg-surface)] disabled:opacity-60"

@@ -125,7 +125,7 @@ export function RequestTrackerApp({
   );
   const defaultRequestsNav: NavSection =
     activePersona.role === "requester" ? "mine" : "all";
-  const [viewMode, setViewMode] = useState<ViewMode>("list");
+  const [viewMode, setViewMode] = useState<ViewMode>("board");
   const [selectedTeam, setSelectedTeam] = useState<"All" | TeamName>("All");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("All");
   const [typeFilter, setTypeFilter] = useState<"All" | RequestType>("All");
@@ -212,7 +212,7 @@ export function RequestTrackerApp({
       setViewMode(viewParam);
     } else {
       try {
-        const savedView = localStorage.getItem("vi-view-mode") as ViewMode | null;
+        const savedView = localStorage.getItem("vi-view-mode-v2") as ViewMode | null;
         if (savedView && validViews.includes(savedView)) {
           setViewMode(savedView);
         }
@@ -312,7 +312,7 @@ export function RequestTrackerApp({
     if (!hydrated) return;
 
     try {
-      localStorage.setItem("vi-view-mode", viewMode);
+      localStorage.setItem("vi-view-mode-v2", viewMode);
     } catch {
       // ignore storage errors
     }
@@ -324,7 +324,7 @@ export function RequestTrackerApp({
         else url.searchParams.delete(key);
       };
 
-      setOrDelete("view", viewMode !== "list" ? viewMode : null);
+      setOrDelete("view", viewMode !== "board" ? viewMode : null);
       setOrDelete("nav", activeNav !== defaultRequestsNav ? activeNav : null);
       setOrDelete("status", statusFilter !== "All" ? statusFilter : null);
       setOrDelete("team", selectedTeam !== "All" ? selectedTeam : null);
@@ -1164,6 +1164,11 @@ export function RequestTrackerApp({
                   ? "Requests"
                   : heading.title}
               </span>
+              {activeNav === "assistant" && activePersona.role === "product" && (
+                <span className="rounded-full border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2.5 py-0.5 font-sans text-[11px] font-semibold text-[var(--accent-text)]">
+                  PM Preview
+                </span>
+              )}
               {!canSeeAllTeams &&
                 activeNav !== "guide" &&
                 activeNav !== "assistant" && (
@@ -1199,8 +1204,8 @@ export function RequestTrackerApp({
               >
                 {(
                   [
-                    { id: "list", label: "List", icon: List },
                     { id: "board", label: "Board", icon: Kanban },
+                    { id: "list", label: "List", icon: List },
                     { id: "timeline", label: "Timeline", icon: CalendarRange },
                   ] as const
                 ).map((tab) => {

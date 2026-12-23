@@ -157,7 +157,7 @@ function SidebarContent({
                 aria-hidden="true"
               />
             ),
-            badge: "AI",
+            badge: activePersona.role === "product" ? "Preview" : "AI",
             badgeTone: "accent" as const,
           },
         ]
