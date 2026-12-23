@@ -5,8 +5,6 @@ import {
   BarChart3,
   BookOpen,
   ChevronsUpDown,
-  CloudDownload,
-  CloudUpload,
   Inbox,
   Lock,
   LogOut,
@@ -45,8 +43,6 @@ interface SidebarProps {
   onOpenManageUsers?: () => void;
   onOpenSubmit: () => void;
   onResetDemo: () => Promise<void>;
-  sheetsSyncConfigured?: boolean;
-  onSheetsSync?: (action: "push" | "pull") => Promise<void>;
   collapsed: boolean;
   mobileOpen: boolean;
   onCloseMobile: () => void;
@@ -75,8 +71,6 @@ function SidebarContent({
   onOpenManageUsers,
   onOpenSubmit,
   onResetDemo,
-  sheetsSyncConfigured = false,
-  onSheetsSync,
   collapsed,
   onCloseMobile,
   tourAccountOpen,
@@ -84,7 +78,6 @@ function SidebarContent({
   const [accountOpen, setAccountOpen] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
   const [resetting, setResetting] = useState(false);
-  const [syncingSheets, setSyncingSheets] = useState<"push" | "pull" | null>(null);
   const accountRef = useRef<HTMLDivElement>(null);
   const effectiveAccountOpen = tourAccountOpen ?? accountOpen;
 
@@ -536,55 +529,6 @@ function SidebarContent({
                     <Users className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>Manage users</span>
                   </button>
-                )}
-
-                {!isDemoSession && sheetsSyncConfigured && onSheetsSync && (
-                  <>
-                    <button
-                      type="button"
-                      disabled={syncingSheets !== null}
-                      onClick={async () => {
-                        setSyncingSheets("push");
-                        try {
-                          await onSheetsSync("push");
-                          setAccountOpen(false);
-                          onCloseMobile();
-                        } finally {
-                          setSyncingSheets(null);
-                        }
-                      }}
-                      className="flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] disabled:opacity-60"
-                    >
-                      <CloudUpload className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>
-                        {syncingSheets === "push"
-                          ? "Pushing to Sheets..."
-                          : "Push to Sheets"}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={syncingSheets !== null}
-                      onClick={async () => {
-                        setSyncingSheets("pull");
-                        try {
-                          await onSheetsSync("pull");
-                          setAccountOpen(false);
-                          onCloseMobile();
-                        } finally {
-                          setSyncingSheets(null);
-                        }
-                      }}
-                      className="flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] disabled:opacity-60"
-                    >
-                      <CloudDownload className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>
-                        {syncingSheets === "pull"
-                          ? "Pulling from Sheets..."
-                          : "Pull from Sheets"}
-                      </span>
-                    </button>
-                  </>
                 )}
 
                 {isDemoSession &&

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getCurrentSession } from "@/lib/auth";
-import { getDbForUser, isDemoUser } from "@/lib/db";
+import { getDbForUser } from "@/lib/db";
 import { getRequestById } from "@/lib/queries";
 import {
   DEV_STAGE_LABELS,
@@ -9,7 +9,6 @@ import {
   getTodayIso,
   isRequestVisibleToPersona,
 } from "@/lib/rules";
-import { mirrorMutationToSheets } from "@/lib/sheetsSync";
 import {
   COMPLIANCE_STATUSES,
   DEV_STAGES,
@@ -676,55 +675,6 @@ export async function PATCH(
     }
 
     const updated = getRequestById(id, db);
-    if (updated) {
-      let notificationsToMirror: Array<{
-        id: number;
-        requestId: string;
-        recipientId: string;
-        title: string;
-        message: string;
-        isRead: boolean;
-        createdAt: string;
-      }> = [];
-      if (hasMaterialChange) {
-        const latestNote = db
-          .prepare(
-            "SELECT * FROM notifications WHERE request_id = ? ORDER BY id DESC LIMIT 1"
-          )
-          .get(id) as
-          | {
-              id: number;
-              request_id: string;
-              recipient_id: string;
-              title: string;
-              message: string;
-              is_read: number;
-              created_at: string;
-            }
-          | undefined;
-        if (latestNote) {
-          notificationsToMirror = [
-            {
-              id: latestNote.id,
-              requestId: latestNote.request_id,
-              recipientId: latestNote.recipient_id,
-              title: latestNote.title,
-              message: latestNote.message,
-              isRead: latestNote.is_read === 1,
-              createdAt: latestNote.created_at,
-            },
-          ];
-        }
-      }
-      if (!isDemoUser(user)) {
-        void mirrorMutationToSheets({
-          action: "update",
-          request: updated,
-          updates: updated.updates.slice(0, 1),
-          notifications: notificationsToMirror,
-        });
-      }
-    }
     return NextResponse.json(updated);
   } catch (err) {
     console.error("PATCH /api/requests/[id] failed:", err);

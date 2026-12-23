@@ -13,7 +13,6 @@ import {
   getTodayIso,
   isRequestVisibleToPersona,
 } from "@/lib/rules";
-import { mirrorMutationToSheets } from "@/lib/sheetsSync";
 import {
   DATA_EXPORT_FORMATS,
   PRIORITIES,
@@ -456,13 +455,6 @@ export async function POST(request: Request) {
     }
 
     const created = getRequestById(id, db);
-    if (created && !isDemoUser(user)) {
-      void mirrorMutationToSheets({
-        action: "create",
-        request: created,
-        updates: created.updates.slice(0, 1),
-      });
-    }
     return NextResponse.json(created, { status: 201 });
   } catch (err) {
     console.error("POST /api/requests failed:", err);

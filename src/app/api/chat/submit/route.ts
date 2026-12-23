@@ -15,7 +15,6 @@ import { getCurrentSession } from "@/lib/auth";
 import { generateNextId, getDbForUser, isDemoUser } from "@/lib/db";
 import { getRequestById, notifyProductTeam } from "@/lib/queries";
 import { getTodayIso } from "@/lib/rules";
-import { mirrorMutationToSheets } from "@/lib/sheetsSync";
 import { TEAMS, type FeatureRequestDetails, type FieldChange, type TeamName } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -294,13 +293,6 @@ export async function POST(request: Request) {
     }
 
     const created = getRequestById(id, db);
-    if (created && !isDemoUser(user)) {
-      void mirrorMutationToSheets({
-        action: "create",
-        request: created,
-        updates: created.updates.slice(0, 1),
-      });
-    }
 
     return NextResponse.json(
       {

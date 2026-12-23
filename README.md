@@ -24,7 +24,7 @@ Open [http://localhost:3000](http://localhost:3000).
 ### Authentication & Demo Sandbox
 
 - **Production:** Google Workspace SSO restricted to `@vitara.ag` (configurable via `ALLOWED_EMAIL_DOMAIN`). Returning users keep their assigned department and role across sign-ins.
-- **Demo Mode:** Click **Demo** on the login page to launch an isolated SQLite sandbox (`data/request-tracker-demo.db`) pre-seeded with realistic requests. Demo sessions cannot mutate production users, trigger production Google Sheets sync, or reset production data.
+- **Demo Mode:** Click **Demo** on the login page to launch an isolated SQLite sandbox (`data/request-tracker-demo.db`) pre-seeded with realistic requests. Demo sessions cannot mutate production users or reset production data.
 
 ---
 
@@ -34,7 +34,7 @@ Open [http://localhost:3000](http://localhost:3000).
 | --- | --- | --- |
 | **Department Requester** | Own department only (`Ops`, `Logistics`, `Finance`, `BD`, `HR`) | Submit Feature & Data Export requests, use the AI Assistant, attach files, track progress across 7 clear stages, and withdraw their own open requests. |
 | **Stakeholder / Lead** | All departments (**read-only**) | Inspect all 8 PRD statuses, distinguish `Under review` vs. `Planned`, view Dashboard & Weekly Digest, and track timing changes without write/admin permissions. |
-| **Product Team** | All departments | Full triage & prioritization, edit status/dev stage/timing, set or update **Next review** dates when `Not estimated`, screen compliance, manage users & roles, send Weekly Digests, and run Google Sheets sync. |
+| **Product Team** | All departments | Full triage & prioritization, edit status/dev stage/timing, set or update **Next review** dates when `Not estimated`, screen compliance, manage users & roles, and send Weekly Digests. |
 
 ---
 
@@ -49,8 +49,7 @@ Open [http://localhost:3000](http://localhost:3000).
 - **Prominent Latest Update & Audit History:** The request detail modal prominently shows the latest update (and Decline/Withdrawal reason) alongside an immutable change history recording date, editor, role, before → after changes, and explanation.
 - **Minimal-Friction Intake + Optional Details:** Feature requests require only a title and problem description (with optional outcome, reference model, consequences, requested timeline, and attachments). Data Export requests guide users through a 3-step scope & confidentiality acknowledgement flow.
 - **AI Discovery Assistant:** Conversational intake assistant (OpenRouter or built-in local fallback) that checks for duplicate/related requests and drafts structured briefs for review.
-- **Multiple Views & Weekly Digest:** List (paginated), Board (6 PRD status columns for Product/Stakeholder; 7 chronological stage columns for Requesters), Timeline, and Analytics Dashboard with one-click **Weekly Update Digest** (copy, Markdown download, and optional Slack/Teams webhook).
-- **Google Sheets Sync Bridge (Optional):** Non-blocking mirroring and manual Push/Pull controls via `docs/SyncBridge.gs` (including `request_type`, `request_details_json`, `displaced_by_id`, and compliance screening metadata).
+- **Multiple Views & Weekly Digest:** List (paginated), Board (6 PRD status columns for Product/Stakeholder; 6 chronological stage columns for Requesters with explicit `Under review` vs. `Planned` badges), Timeline, and Analytics Dashboard with one-click **Weekly Update Digest** (copy, Markdown download, and optional Slack/Teams webhook).
 
 ---
 

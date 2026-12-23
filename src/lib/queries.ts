@@ -430,34 +430,3 @@ export function notifyProductTeam(
     );
   }
 }
-
-export function getAllSyncExportData(dbOverride?: DatabaseSync): {
-  requests: RequestRecord[];
-  updates: RequestUpdateRecord[];
-  notifications: NotificationRecord[];
-} {
-  const db = dbOverride ?? getDb();
-  const { requests } = getAllRequestsData(db);
-
-  const updateRows = db
-    .prepare("SELECT * FROM request_updates ORDER BY created_at ASC, id ASC")
-    .all() as unknown as RawUpdateRow[];
-
-  const notificationRows = db
-    .prepare("SELECT * FROM notifications ORDER BY created_at ASC, id ASC")
-    .all() as unknown as RawNotificationRow[];
-
-  return {
-    requests,
-    updates: updateRows.map(mapUpdateRow),
-    notifications: notificationRows.map((row) => ({
-      id: row.id,
-      requestId: row.request_id,
-      recipientId: row.recipient_id,
-      title: row.title,
-      message: row.message,
-      isRead: row.is_read === 1,
-      createdAt: row.created_at,
-    })),
-  };
-}

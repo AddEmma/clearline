@@ -139,7 +139,6 @@ export function RequestTrackerApp({
   const [switchingDemoRole, setSwitchingDemoRole] = useState<
     "product-benjamina" | "product-emmanuel" | "stakeholder" | "ops" | null
   >(null);
-  const [sheetsSyncConfigured, setSheetsSyncConfigured] = useState(false);
 
   const [activeRequestId, setActiveRequestId] = useState<string | null>(null);
   const [drawerMode, setDrawerMode] = useState<"overview" | "triage">(
@@ -483,19 +482,6 @@ export function RequestTrackerApp({
   }, [hydrated, activePersona, refreshRequests, refreshNotifications]);
 
   useEffect(() => {
-    if (!hydrated || activePersona.role !== "product" || activePersona.id.startsWith("demo-")) {
-      setSheetsSyncConfigured(false);
-      return;
-    }
-    fetch("/api/sync/sheets", { cache: "no-store" })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        setSheetsSyncConfigured(Boolean(data?.configured && !data?.disabledInDemo));
-      })
-      .catch(() => setSheetsSyncConfigured(false));
-  }, [hydrated, activePersona.id, activePersona.role]);
-
-  useEffect(() => {
     if (activePersona.role !== "requester" && activeNav === "mine") {
       setActiveNav("all");
     }
@@ -620,36 +606,6 @@ export function RequestTrackerApp({
     await fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
     window.location.href = "/login";
   }, []);
-
-  const handleSheetsSync = useCallback(
-    async (action: "push" | "pull") => {
-      try {
-        const res = await fetch("/api/sync/sheets", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action }),
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok || !data?.ok) {
-          showToast(data?.error || `Google Sheets ${action} failed.`);
-          return;
-        }
-        if (action === "pull") {
-          await refreshRequests();
-          showToast(
-            `Pulled ${data.imported ?? 0} new request(s) from Google Sheets (${data.skipped ?? 0} skipped).`
-          );
-        } else {
-          showToast(
-            `Pushed ${data.pushedRequests ?? 0} request(s) to Google Sheets.`
-          );
-        }
-      } catch {
-        showToast("Network error during Google Sheets sync.");
-      }
-    },
-    [refreshRequests, showToast]
-  );
 
   const handleSwitchDemoRole = useCallback(
     async (
@@ -1146,8 +1102,6 @@ export function RequestTrackerApp({
         }
         onOpenSubmit={() => setSubmitOpen(true)}
         onResetDemo={handleResetDemo}
-        sheetsSyncConfigured={sheetsSyncConfigured}
-        onSheetsSync={handleSheetsSync}
         collapsed={sidebarCollapsed}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
