@@ -12,6 +12,7 @@ function makeChapter(
     shortLabel,
     label,
     caption,
+    audioUrl: `/tour-audio/${id}.mp3`,
     startMs: index * CHAPTER_MS,
     endMs: (index + 1) * CHAPTER_MS,
   };

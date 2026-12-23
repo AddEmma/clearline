@@ -8,6 +8,8 @@ import {
   Play,
   Plus,
   RotateCcw,
+  Volume2,
+  VolumeX,
   X,
 } from "lucide-react";
 import type { AuthUser } from "@/lib/types";
@@ -50,6 +52,8 @@ export function ProductTourOverlay({
   const [playing, setPlaying] = useState(false);
   const [finished, setFinished] = useState(false);
   const [speed, setSpeed] = useState<PlaybackSpeed>(1);
+  const [muted, setMuted] = useState(false);
+  const [seekSeq, setSeekSeq] = useState(0);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const [reducedMotion, setReducedMotion] = useState(false);
 
@@ -57,7 +61,11 @@ export function ProductTourOverlay({
   const playingRef = useRef(false);
   const finishedRef = useRef(false);
   const speedRef = useRef<PlaybackSpeed>(1);
+  const mutedRef = useRef(false);
   const lastFrameRef = useRef<number | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const preloadAudioRef = useRef<HTMLAudioElement | null>(null);
+  const loadedAudioUrlRef = useRef<string | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const [stageScale, setStageScale] = useState(920 / 1280);
   const chapterBtnRefs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -81,6 +89,7 @@ export function ProductTourOverlay({
     setElapsedMs(clamped);
     setFinished(finishedRef.current);
     setPlaying(playingRef.current);
+    setSeekSeq((n) => n + 1);
   }, []);
 
   const handleTrackSwitch = useCallback(
@@ -106,12 +115,33 @@ export function ProductTourOverlay({
     });
   }, []);
 
+  const handleToggleMute = useCallback(() => {
+    const next = !mutedRef.current;
+    mutedRef.current = next;
+    setMuted(next);
+    const audio = audioRef.current;
+    if (!audio) return;
+    audio.muted = next;
+    if (
+      !next &&
+      playingRef.current &&
+      !finishedRef.current &&
+      audio.paused &&
+      (!Number.isFinite(audio.duration) ||
+        audio.currentTime < audio.duration - 0.05)
+    ) {
+      void audio.play().catch(() => {});
+    }
+  }, []);
+
   // Start playback whenever modal opens
   useEffect(() => {
     if (!open) {
       playingRef.current = false;
       lastFrameRef.current = null;
       setPlaying(false);
+      audioRef.current?.pause();
+      loadedAudioUrlRef.current = null;
       return;
     }
 
@@ -122,6 +152,8 @@ export function ProductTourOverlay({
     const nextTrack: TourTrack =
       activePersona.role === "product" ? "product" : "department";
     setTrack(nextTrack);
+    setMuted(false);
+    mutedRef.current = false;
     const nextCount =
       nextTrack === "product" ? PM_CHAPTERS.length : DEPT_CHAPTERS.length;
     totalTourMsRef.current = nextCount * CHAPTER_MS;
@@ -202,16 +234,118 @@ export function ProductTourOverlay({
         e.preventDefault();
         const cur = Math.min(lastIdx, Math.floor(elapsedRef.current / CHAPTER_MS));
         seekTo(Math.max(0, cur - 1) * CHAPTER_MS, true);
+      } else if (e.key === "m" || e.key === "M") {
+        e.preventDefault();
+        handleToggleMute();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onClose, seekTo]);
+  }, [open, onClose, seekTo, handleToggleMute]);
 
   const chapterIdx = Math.min(
     chapterCount - 1,
     Math.floor(elapsedMs / CHAPTER_MS)
   );
+
+  // Sync voiceover narration clip on chapter change / manual seek
+  useEffect(() => {
+    if (!open) return;
+    const audio = audioRef.current;
+    if (!audio) return;
+    const activeChapters = track === "product" ? PM_CHAPTERS : DEPT_CHAPTERS;
+    const activeChapter = activeChapters[chapterIdx];
+    if (!activeChapter) return;
+    const localSec =
+      Math.max(0, Math.min(CHAPTER_MS, elapsedRef.current - chapterIdx * CHAPTER_MS)) /
+      1000;
+
+    if (loadedAudioUrlRef.current !== activeChapter.audioUrl) {
+      loadedAudioUrlRef.current = activeChapter.audioUrl;
+      audio.pause();
+      audio.src = activeChapter.audioUrl;
+      audio.playbackRate = speedRef.current;
+      audio.muted = mutedRef.current;
+
+      if (localSec > 0.08) {
+        const onLoaded = () => {
+          if (loadedAudioUrlRef.current !== activeChapter.audioUrl) return;
+          if (Number.isFinite(audio.duration) && localSec >= audio.duration) {
+            audio.pause();
+            return;
+          }
+          audio.currentTime = localSec;
+          if (playingRef.current && !finishedRef.current) {
+            void audio.play().catch(() => {});
+          }
+        };
+        audio.addEventListener("loadedmetadata", onLoaded, { once: true });
+        audio.load();
+      } else {
+        audio.currentTime = 0;
+        if (playingRef.current && !finishedRef.current) {
+          void audio.play().catch(() => {});
+        }
+      }
+
+      const nextChapter = activeChapters[chapterIdx + 1];
+      if (nextChapter && typeof Audio !== "undefined") {
+        const pre = new Audio(nextChapter.audioUrl);
+        pre.preload = "auto";
+        preloadAudioRef.current = pre;
+      }
+    } else {
+      audio.playbackRate = speedRef.current;
+      audio.muted = mutedRef.current;
+      if (Number.isFinite(audio.duration) && localSec >= audio.duration - 0.05) {
+        audio.pause();
+      } else {
+        try {
+          audio.currentTime = localSec;
+        } catch {
+          // ignore if metadata is not yet ready
+        }
+        if (playingRef.current && !finishedRef.current) {
+          void audio.play().catch(() => {});
+        }
+      }
+    }
+  }, [open, track, chapterIdx, seekSeq]);
+
+  // Sync play / pause / finish state with voiceover audio
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    if (!open || !playing || finished) {
+      audio.pause();
+      return;
+    }
+    audio.playbackRate = speedRef.current;
+    audio.muted = mutedRef.current;
+    if (
+      audio.paused &&
+      (!Number.isFinite(audio.duration) ||
+        audio.currentTime < audio.duration - 0.05)
+    ) {
+      void audio.play().catch(() => {});
+    }
+  }, [open, playing, finished]);
+
+  // Live speed & mute sync
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!open || !audio) return;
+    audio.playbackRate = speed;
+    audio.muted = muted;
+  }, [open, speed, muted]);
+
+  // Cleanup audio on unmount
+  useEffect(() => {
+    return () => {
+      audioRef.current?.pause();
+      preloadAudioRef.current?.pause();
+    };
+  }, []);
 
   // Keep the 1280×720 real-UI virtual viewport cleanly fitted to the 16:9 stage
   useEffect(() => {
@@ -594,6 +728,34 @@ export function ProductTourOverlay({
               {formatTime(totalTourMs, totalTourMs)}
             </span>
           </div>
+
+          {/* Hidden Narration Audio Element */}
+          <audio
+            ref={audioRef}
+            preload="auto"
+            aria-hidden="true"
+            className="hidden"
+          />
+
+          {/* Mute / Unmute Narration Toggle */}
+          <button
+            type="button"
+            onClick={handleToggleMute}
+            aria-label={muted ? "Unmute narration" : "Mute narration"}
+            aria-pressed={muted}
+            title={muted ? "Unmute narration (M)" : "Mute narration (M)"}
+            className={`inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border transition-colors ${
+              muted
+                ? "border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                : "border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-text)] hover:border-[var(--accent)]"
+            }`}
+          >
+            {muted ? (
+              <VolumeX className="h-3.5 w-3.5" aria-hidden="true" />
+            ) : (
+              <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+          </button>
 
           {/* Playback Speed Toggle */}
           <button

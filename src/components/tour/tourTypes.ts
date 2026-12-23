@@ -8,6 +8,7 @@ export interface TourChapter {
   shortLabel: string;
   label: string;
   caption: string;
+  audioUrl: string;
   startMs: number;
   endMs: number;
 }
