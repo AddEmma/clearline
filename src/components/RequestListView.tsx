@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { ChevronLeft, ChevronRight, Edit3, SearchX } from "lucide-react";
+import { ChevronLeft, ChevronRight, Edit3, Paperclip, SearchX } from "lucide-react";
 import { formatShortDate } from "@/lib/rules";
 import type { Persona, RequestRecord } from "@/lib/types";
 import {
@@ -195,6 +195,15 @@ export function RequestListView({
                     <span className="shrink-0">
                       {formatShortDate(req.submittedAt)}
                     </span>
+                    {req.attachments && req.attachments.length > 0 && (
+                      <span
+                        className="inline-flex items-center gap-0.5 text-[var(--text-muted)]"
+                        title={`${req.attachments.length} attachment${req.attachments.length === 1 ? "" : "s"}`}
+                      >
+                        <Paperclip className="h-3 w-3" aria-hidden="true" />
+                        <span>{req.attachments.length}</span>
+                      </span>
+                    )}
                   </div>
                 </div>
 

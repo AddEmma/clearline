@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Edit3,
   Info,
+  Paperclip,
   Rocket,
   SearchX,
 } from "lucide-react";
@@ -538,8 +539,17 @@ export function RequestBoardView({
                             <AvatarInitials name={req.requesterName} size="xs" />
                             <span className="truncate">{req.requesterName}</span>
                           </span>
-                          <span className="shrink-0">
-                            {formatShortDate(req.latestUpdateAt)}
+                          <span className="flex shrink-0 items-center gap-1.5">
+                            {req.attachments && req.attachments.length > 0 && (
+                              <span
+                                className="inline-flex items-center gap-0.5"
+                                title={`${req.attachments.length} attachment${req.attachments.length === 1 ? "" : "s"}`}
+                              >
+                                <Paperclip className="h-2.5 w-2.5" aria-hidden="true" />
+                                <span>{req.attachments.length}</span>
+                              </span>
+                            )}
+                            <span>{formatShortDate(req.latestUpdateAt)}</span>
                           </span>
                         </div>
                       </article>

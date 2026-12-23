@@ -230,6 +230,18 @@ export interface FeatureRequestDetails {
   expectedOutcome: string;
   similarModel: string;
   consequencesIfNotImplemented: string;
+  requestedTimeline?: string;
+  requestedTimelineNote?: string;
+}
+
+export interface RequestAttachmentRecord {
+  id: string;
+  requestId: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  uploadedBy: string;
+  createdAt: string;
 }
 
 export interface DataExportRequestDetails {
@@ -293,6 +305,7 @@ export interface RequestRecord {
   needsUpdate: boolean;
   needsUpdateReason: string | null;
   updates: RequestUpdateRecord[];
+  attachments: RequestAttachmentRecord[];
 }
 
 export interface RequestCounts {

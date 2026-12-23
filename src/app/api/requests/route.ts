@@ -36,6 +36,11 @@ const featureDetailsSchema = z.object({
     .trim()
     .min(3, "Please describe the consequences if this is not implemented.")
     .max(2000),
+  requestedTimeline: z
+    .string()
+    .trim()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "Please pick a valid requested timeline date."),
+  requestedTimelineNote: z.string().trim().max(200).optional(),
 });
 
 const dataExportDetailsSchema = z.object({
@@ -296,12 +301,15 @@ export async function POST(request: Request) {
         );
       }
       if (input.featureDetails) {
+        const note = input.featureDetails.requestedTimelineNote?.trim();
         const details: FeatureRequestDetails = {
           kind: "feature",
           expectedOutcome: input.featureDetails.expectedOutcome,
           similarModel: input.featureDetails.similarModel,
           consequencesIfNotImplemented:
             input.featureDetails.consequencesIfNotImplemented,
+          requestedTimeline: input.featureDetails.requestedTimeline,
+          ...(note ? { requestedTimelineNote: note } : {}),
         };
         requestDetails = details;
       }
@@ -357,6 +365,13 @@ export async function POST(request: Request) {
     ];
     if (priority !== "Not yet assigned") {
       changes.push({ field: "Priority", from: "—", to: priority });
+    }
+    if (requestType === "feature" && input.featureDetails?.requestedTimeline) {
+      changes.push({
+        field: "Requested timeline",
+        from: "—",
+        to: input.featureDetails.requestedTimeline,
+      });
     }
     if (complianceStatus === "review") {
       changes.push({

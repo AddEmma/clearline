@@ -9,6 +9,7 @@ import {
   type DiscoveryDetails,
   type FieldChange,
   type NotificationRecord,
+  type RequestAttachmentRecord,
   type RequestCounts,
   type RequestIntakeDetails,
   type RequestRecord,
@@ -73,6 +74,29 @@ interface RawNotificationRow {
   message: string;
   is_read: number;
   created_at: string;
+}
+
+interface RawAttachmentRow {
+  id: string;
+  request_id: string;
+  file_name: string;
+  stored_path: string;
+  mime_type: string;
+  size_bytes: number;
+  uploaded_by: string;
+  created_at: string;
+}
+
+function mapAttachmentRow(row: RawAttachmentRow): RequestAttachmentRecord {
+  return {
+    id: row.id,
+    requestId: row.request_id,
+    fileName: row.file_name,
+    mimeType: row.mime_type,
+    sizeBytes: row.size_bytes,
+    uploadedBy: row.uploaded_by,
+    createdAt: row.created_at,
+  };
 }
 
 function mapUpdateRow(row: RawUpdateRow): RequestUpdateRecord {
@@ -160,7 +184,8 @@ function parseRequestDetails(
 function mapRequestRow(
   row: RawRequestRow,
   updates: RequestUpdateRecord[],
-  todayIso: string
+  todayIso: string,
+  attachments: RequestAttachmentRecord[] = []
 ): RequestRecord {
   const status = row.status as RequestStatus;
   const timingType = row.timing_type as TimingType;
@@ -215,9 +240,10 @@ function mapRequestRow(
     releasedAt: row.released_at ?? null,
     releaseNote: row.release_note ?? null,
     displacedById: row.displaced_by_id ?? null,
-    needsUpdate,
+    needsUpdate: needsUpdate,
     needsUpdateReason: reason,
     updates,
+    attachments,
   };
 }
 
@@ -271,8 +297,27 @@ export function getAllRequestsData(dbOverride?: DatabaseSync): {
     updatesByReq.set(u.request_id, list);
   }
 
+  const attachmentRows = db
+    .prepare(
+      "SELECT * FROM request_attachments ORDER BY created_at ASC, id ASC"
+    )
+    .all() as unknown as RawAttachmentRow[];
+
+  const attachmentsByReq = new Map<string, RequestAttachmentRecord[]>();
+  for (const a of attachmentRows) {
+    const mapped = mapAttachmentRow(a);
+    const list = attachmentsByReq.get(a.request_id) ?? [];
+    list.push(mapped);
+    attachmentsByReq.set(a.request_id, list);
+  }
+
   const requests = reqRows.map((row) =>
-    mapRequestRow(row, updatesByReq.get(row.id) ?? [], today)
+    mapRequestRow(
+      row,
+      updatesByReq.get(row.id) ?? [],
+      today,
+      attachmentsByReq.get(row.id) ?? []
+    )
   );
 
   return {
@@ -301,7 +346,18 @@ export function getRequestById(
     )
     .all(id) as unknown as RawUpdateRow[];
 
-  return mapRequestRow(row, updateRows.map(mapUpdateRow), today);
+  const attachmentRows = db
+    .prepare(
+      "SELECT * FROM request_attachments WHERE request_id = ? ORDER BY created_at ASC, id ASC"
+    )
+    .all(id) as unknown as RawAttachmentRow[];
+
+  return mapRequestRow(
+    row,
+    updateRows.map(mapUpdateRow),
+    today,
+    attachmentRows.map(mapAttachmentRow)
+  );
 }
 
 export function getNotificationsForRecipient(

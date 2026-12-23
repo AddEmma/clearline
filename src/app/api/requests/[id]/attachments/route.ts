@@ -1,0 +1,169 @@
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { NextResponse } from "next/server";
+import {
+  MAX_ATTACHMENTS_PER_REQUEST,
+  MAX_ATTACHMENT_BYTES,
+  isAllowedAttachment,
+  resolveSafeMimeType,
+  sanitizeFileName,
+} from "@/lib/attachments";
+import { getCurrentSession } from "@/lib/auth";
+import { getDbForUser, getUploadsDir, isDemoUser } from "@/lib/db";
+import { getRequestById } from "@/lib/queries";
+import { isRequestVisibleToPersona } from "@/lib/rules";
+
+export const dynamic = "force-dynamic";
+
+export async function POST(
+  request: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  const user = await getCurrentSession();
+  if (!user) {
+    return NextResponse.json(
+      { error: "Authentication required." },
+      { status: 401 }
+    );
+  }
+  if (user.role === "stakeholder") {
+    return NextResponse.json(
+      { error: "Stakeholder accounts have read-only access." },
+      { status: 403 }
+    );
+  }
+
+  try {
+    const { id } = await context.params;
+    const db = getDbForUser(user);
+    const existing = getRequestById(id, db);
+    if (!existing) {
+      return NextResponse.json(
+        { error: "Request not found." },
+        { status: 404 }
+      );
+    }
+    if (!isRequestVisibleToPersona(existing, user)) {
+      return NextResponse.json(
+        { error: "You do not have access to this request." },
+        { status: 403 }
+      );
+    }
+
+    const formData = await request.formData().catch(() => null);
+    if (!formData) {
+      return NextResponse.json(
+        { error: "Invalid multipart form data." },
+        { status: 400 }
+      );
+    }
+
+    const rawFiles = formData.getAll("files");
+    const files = rawFiles.filter(
+      (entry): entry is File => entry instanceof File
+    );
+
+    if (files.length === 0) {
+      return NextResponse.json(
+        { error: "Please select at least one file to upload." },
+        { status: 400 }
+      );
+    }
+
+    if (existing.attachments.length + files.length > MAX_ATTACHMENTS_PER_REQUEST) {
+      return NextResponse.json(
+        {
+          error: `Maximum ${MAX_ATTACHMENTS_PER_REQUEST} files allowed per request.`,
+        },
+        { status: 400 }
+      );
+    }
+
+    for (const file of files) {
+      if (file.size <= 0) {
+        return NextResponse.json(
+          { error: `File "${file.name}" is empty.` },
+          { status: 400 }
+        );
+      }
+      if (file.size > MAX_ATTACHMENT_BYTES) {
+        return NextResponse.json(
+          {
+            error: `File "${file.name}" exceeds the 5 MB size limit.`,
+          },
+          { status: 400 }
+        );
+      }
+      if (!isAllowedAttachment(file.name, file.type)) {
+        return NextResponse.json(
+          {
+            error: `File type not allowed for "${file.name}". Allowed: PNG, JPG, WebP, PDF, Excel, CSV, Word, or TXT.`,
+          },
+          { status: 400 }
+        );
+      }
+    }
+
+    const uploadsRoot = path.resolve(getUploadsDir(isDemoUser(user)));
+    const safeRequestFolder = existing.id.replace(/[^a-zA-Z0-9_-]/g, "");
+    const reqDir = path.resolve(uploadsRoot, safeRequestFolder);
+    if (!reqDir.startsWith(uploadsRoot + path.sep)) {
+      return NextResponse.json(
+        { error: "Invalid request directory." },
+        { status: 400 }
+      );
+    }
+    fs.mkdirSync(reqDir, { recursive: true });
+
+    const insertStmt = db.prepare(`
+      INSERT INTO request_attachments (
+        id, request_id, file_name, stored_path, mime_type, size_bytes, uploaded_by, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+
+    const nowIso = new Date().toISOString();
+    for (const file of files) {
+      const attId = `att-${crypto.randomUUID().slice(0, 12)}`;
+      const safeName = sanitizeFileName(file.name);
+      const diskFileName = `${attId}-${safeName}`;
+      const fullPath = path.resolve(reqDir, diskFileName);
+      if (!fullPath.startsWith(uploadsRoot + path.sep)) {
+        return NextResponse.json(
+          { error: "Invalid attachment path." },
+          { status: 400 }
+        );
+      }
+      const buffer = Buffer.from(await file.arrayBuffer());
+      fs.writeFileSync(fullPath, buffer);
+
+      const storedPath = `${safeRequestFolder}/${diskFileName}`;
+      const mimeType = resolveSafeMimeType(safeName, file.type);
+      insertStmt.run(
+        attId,
+        existing.id,
+        safeName,
+        storedPath,
+        mimeType,
+        buffer.length,
+        user.name,
+        nowIso
+      );
+    }
+
+    const updated = getRequestById(existing.id, db);
+    return NextResponse.json(
+      {
+        attachments: updated?.attachments ?? [],
+        request: updated,
+      },
+      { status: 201 }
+    );
+  } catch (err) {
+    console.error("POST /api/requests/[id]/attachments failed:", err);
+    return NextResponse.json(
+      { error: "Failed to upload attachment(s)." },
+      { status: 500 }
+    );
+  }
+}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
   ArrowLeft,
@@ -9,10 +9,18 @@ import {
   Database,
   Lightbulb,
   Lock,
+  Paperclip,
   ShieldCheck,
   Sparkles,
   X,
 } from "lucide-react";
+import {
+  ATTACHMENT_ACCEPT_ATTR,
+  MAX_ATTACHMENTS_PER_REQUEST,
+  MAX_ATTACHMENT_BYTES,
+  formatFileSize,
+  isAllowedAttachment,
+} from "@/lib/attachments";
 import {
   DATA_EXPORT_FORMATS,
   DATA_EXPORT_PURPOSES,
@@ -92,10 +100,16 @@ export function SubmitRequestModal({
   const [expectedOutcome, setExpectedOutcome] = useState("");
   const [similarModel, setSimilarModel] = useState("");
   const [consequences, setConsequences] = useState("");
+  const [requestedTimeline, setRequestedTimeline] = useState("");
+  const [requestedTimelineNote, setRequestedTimelineNote] = useState("");
   const [priority, setPriority] = useState<PriorityLevel>("Not yet assigned");
   const [flagCompliance, setFlagCompliance] = useState(false);
   const [complianceNote, setComplianceNote] = useState("");
   const [complianceScreened, setComplianceScreened] = useState(false);
+
+  // Optional attachments (shared across both request types)
+  const [attachedFiles, setAttachedFiles] = useState<File[]>([]);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Data Export state
   const [exportTitle, setExportTitle] = useState("");
@@ -140,10 +154,13 @@ export function SubmitRequestModal({
     setExpectedOutcome("");
     setSimilarModel("");
     setConsequences("");
+    setRequestedTimeline("");
+    setRequestedTimelineNote("");
     setPriority("Not yet assigned");
     setFlagCompliance(false);
     setComplianceNote("");
     setComplianceScreened(false);
+    setAttachedFiles([]);
 
     setExportTitle("");
     setPurposes([]);
@@ -291,6 +308,10 @@ export function SubmitRequestModal({
       );
       return;
     }
+    if (!requestedTimeline) {
+      setError("Please select your requested timeline date.");
+      return;
+    }
     if (isProduct && !flagCompliance && !complianceScreened) {
       setError(
         "Please complete the compliance screening check before submitting."
@@ -322,6 +343,8 @@ export function SubmitRequestModal({
             expectedOutcome: out,
             similarModel: sim,
             consequencesIfNotImplemented: cons,
+            requestedTimeline,
+            requestedTimelineNote: requestedTimelineNote.trim() || undefined,
           },
         }),
       });
@@ -330,7 +353,22 @@ export function SubmitRequestModal({
         setError(data?.error || "Could not submit feature request.");
         return;
       }
-      onCreated(data as RequestRecord);
+      let finalRecord = data as RequestRecord;
+      if (attachedFiles.length > 0) {
+        const fd = new FormData();
+        for (const f of attachedFiles) {
+          fd.append("files", f);
+        }
+        const uploadRes = await fetch(
+          `/api/requests/${encodeURIComponent(finalRecord.id)}/attachments`,
+          { method: "POST", body: fd }
+        );
+        const uploadData = await uploadRes.json().catch(() => null);
+        if (uploadRes.ok && uploadData?.request) {
+          finalRecord = uploadData.request as RequestRecord;
+        }
+      }
+      onCreated(finalRecord);
       onClose();
     } catch {
       setError("Network error while submitting request.");
@@ -397,7 +435,22 @@ export function SubmitRequestModal({
         setError(data?.error || "Could not submit data export request.");
         return;
       }
-      onCreated(data as RequestRecord);
+      let finalRecord = data as RequestRecord;
+      if (attachedFiles.length > 0) {
+        const fd = new FormData();
+        for (const f of attachedFiles) {
+          fd.append("files", f);
+        }
+        const uploadRes = await fetch(
+          `/api/requests/${encodeURIComponent(finalRecord.id)}/attachments`,
+          { method: "POST", body: fd }
+        );
+        const uploadData = await uploadRes.json().catch(() => null);
+        if (uploadRes.ok && uploadData?.request) {
+          finalRecord = uploadData.request as RequestRecord;
+        }
+      }
+      onCreated(finalRecord);
       onClose();
     } catch {
       setError("Network error while submitting data export request.");
@@ -411,6 +464,109 @@ export function SubmitRequestModal({
     borderColor: "var(--border-hairline)",
     color: "var(--text-primary)",
   };
+
+  function handleAddFiles(fileList: FileList | null) {
+    if (!fileList || fileList.length === 0) return;
+    const incoming = Array.from(fileList);
+    const next = [...attachedFiles];
+
+    for (const file of incoming) {
+      if (next.length >= MAX_ATTACHMENTS_PER_REQUEST) {
+        setError(`Maximum ${MAX_ATTACHMENTS_PER_REQUEST} files allowed per request.`);
+        break;
+      }
+      if (file.size <= 0) {
+        setError(`File "${file.name}" is empty.`);
+        continue;
+      }
+      if (file.size > MAX_ATTACHMENT_BYTES) {
+        setError(`File "${file.name}" exceeds the 5 MB limit.`);
+        continue;
+      }
+      if (!isAllowedAttachment(file.name, file.type)) {
+        setError(
+          `File type not allowed for "${file.name}". Allowed: PNG, JPG, WebP, PDF, Excel, CSV, Word, or TXT.`
+        );
+        continue;
+      }
+      next.push(file);
+    }
+
+    setAttachedFiles(next);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = "";
+    }
+  }
+
+  function renderAttachmentPicker() {
+    return (
+      <div className="space-y-2 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-subtle)] p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="text-xs font-medium text-[var(--text-secondary)]">
+            Attach file(s){" "}
+            <span className="font-normal text-[var(--text-muted)]">
+              (optional · max {MAX_ATTACHMENTS_PER_REQUEST} files, 5 MB each)
+            </span>
+          </div>
+          <button
+            type="button"
+            disabled={attachedFiles.length >= MAX_ATTACHMENTS_PER_REQUEST}
+            onClick={() => fileInputRef.current?.click()}
+            className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[11px] font-semibold text-[var(--text-primary)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent-text)] disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <Paperclip className="h-3 w-3" aria-hidden="true" />
+            <span>Add file</span>
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            accept={ATTACHMENT_ACCEPT_ATTR}
+            className="hidden"
+            onChange={(e) => handleAddFiles(e.target.files)}
+          />
+        </div>
+
+        <p className="text-[10.5px] text-[var(--text-muted)]">
+          PNG, JPG, WebP, PDF, Excel, CSV, Word, or TXT
+        </p>
+
+        {attachedFiles.length > 0 && (
+          <ul className="space-y-1.5 pt-1">
+            {attachedFiles.map((file, idx) => (
+              <li
+                key={`${file.name}-${file.size}-${idx}`}
+                className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs"
+              >
+                <span className="flex min-w-0 items-center gap-2">
+                  <Paperclip
+                    className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]"
+                    aria-hidden="true"
+                  />
+                  <span className="truncate font-medium text-[var(--text-primary)]">
+                    {file.name}
+                  </span>
+                  <span className="shrink-0 font-mono text-[10.5px] text-[var(--text-muted)]">
+                    {formatFileSize(file.size)}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  aria-label={`Remove ${file.name}`}
+                  onClick={() =>
+                    setAttachedFiles((prev) => prev.filter((_, i) => i !== idx))
+                  }
+                  className="inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div
@@ -721,6 +877,50 @@ export function SubmitRequestModal({
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
                     <label
+                      htmlFor="req-timeline"
+                      className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]"
+                    >
+                      Requested timeline <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      id="req-timeline"
+                      type="date"
+                      value={requestedTimeline}
+                      onChange={(e) => {
+                        setRequestedTimeline(e.target.value);
+                        if (error) setError(null);
+                      }}
+                      className="h-9 w-full rounded-lg border px-3 text-xs outline-none focus:border-[var(--accent)]"
+                      style={inputStyle}
+                    />
+                    <p className="mt-1 text-[10.5px] text-[var(--text-muted)]">
+                      Target date you need this by — helps Product prioritize
+                      (not a committed date).
+                    </p>
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="req-timeline-note"
+                      className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]"
+                    >
+                      Timeline context (optional)
+                    </label>
+                    <input
+                      id="req-timeline-note"
+                      type="text"
+                      maxLength={200}
+                      value={requestedTimelineNote}
+                      onChange={(e) => setRequestedTimelineNote(e.target.value)}
+                      placeholder="e.g. Before Q1 audit or harvest season"
+                      className="h-9 w-full rounded-lg border px-3 text-xs outline-none focus:border-[var(--accent)]"
+                      style={inputStyle}
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label
                       htmlFor="req-priority"
                       className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]"
                     >
@@ -814,6 +1014,8 @@ export function SubmitRequestModal({
                     </label>
                   )}
                 </div>
+
+                {renderAttachmentPicker()}
               </div>
             </div>
 
@@ -1182,6 +1384,8 @@ export function SubmitRequestModal({
                       style={inputStyle}
                     />
                   </div>
+
+                  {renderAttachmentPicker()}
                 </div>
               )}
 

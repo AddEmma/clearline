@@ -11,8 +11,11 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  Download,
   Edit3,
+  FileText,
   GitBranch,
+  Paperclip,
   Rocket,
   ShieldAlert,
   ShieldCheck,
@@ -20,6 +23,10 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import {
+  INLINE_SAFE_MIME_TYPES,
+  formatFileSize,
+} from "@/lib/attachments";
 import {
   COMPLIANCE_STATUS_META,
   DEV_STAGE_LABELS,
@@ -630,6 +637,49 @@ export function RequestDetailDrawer({
                       >
                         {formatReviewLabel(request.nextReviewLabel) ||
                           "Needs check-in date"}
+                      </dd>
+                    </div>
+                  )}
+
+                  {request.requestDetails?.kind === "feature" &&
+                    request.requestDetails.requestedTimeline && (
+                      <div className="flex items-start justify-between gap-4 py-3">
+                        <dt className="shrink-0 text-[var(--text-muted)]">
+                          Requester timeline
+                        </dt>
+                        <dd className="text-right">
+                          <div className="font-medium tabular-nums text-[var(--text-primary)]">
+                            {formatShortDate(
+                              request.requestDetails.requestedTimeline
+                            )}
+                          </div>
+                          {request.requestDetails.requestedTimelineNote && (
+                            <div className="mt-0.5 text-[11px] leading-[15px] text-[var(--text-muted)]">
+                              {request.requestDetails.requestedTimelineNote}
+                            </div>
+                          )}
+                        </dd>
+                      </div>
+                    )}
+
+                  {request.requestDetails?.kind === "data_export" && (
+                    <div className="flex items-start justify-between gap-4 py-3">
+                      <dt className="shrink-0 text-[var(--text-muted)]">
+                        Requester timeline
+                      </dt>
+                      <dd className="text-right">
+                        <div className="font-medium tabular-nums text-[var(--text-primary)]">
+                          Preferred:{" "}
+                          {formatShortDate(
+                            request.requestDetails.preferredDueDate
+                          )}
+                        </div>
+                        <div className="mt-0.5 text-[11px] tabular-nums text-[var(--text-muted)]">
+                          Ultimate:{" "}
+                          {formatShortDate(
+                            request.requestDetails.ultimateDueDate
+                          )}
+                        </div>
                       </dd>
                     </div>
                   )}
@@ -1359,70 +1409,83 @@ export function RequestDetailDrawer({
                 <div className="animate-fade-in mt-3">
                   <ol className="divide-y divide-[var(--border-hairline)]">
                     {request.updates.map((entry) => (
-                      <li key={entry.id} className="space-y-1.5 py-3.5 first:pt-0 last:pb-0">
-                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                          <div className="flex items-center gap-2">
+                      <li
+                        key={entry.id}
+                        className="space-y-2 py-3.5 first:pt-0 last:pb-0"
+                      >
+                        <div className="flex items-start justify-between gap-2 text-xs">
+                          <div className="flex min-w-0 items-center gap-2">
                             <AvatarInitials
                               name={entry.editorName}
                               role={entry.editorRole}
                               size="xs"
                             />
-                            <span className="font-semibold text-[var(--text-primary)]">
-                              {entry.editorName}
-                            </span>
-                            <span className="text-[11px] text-[var(--text-muted)]">
-                              {entry.editorRole}
-                            </span>
+                            <div className="min-w-0">
+                              <div className="truncate font-semibold leading-tight text-[var(--text-primary)]">
+                                {entry.editorName}
+                              </div>
+                              <div className="truncate text-[11px] leading-tight text-[var(--text-muted)]">
+                                {entry.editorRole}
+                              </div>
+                            </div>
                           </div>
-                          <span className="text-[11px] tabular-nums text-[var(--text-muted)]">
+                          <span className="shrink-0 pt-0.5 text-[11px] tabular-nums text-[var(--text-muted)]">
                             {formatShortDate(entry.createdAt)}
                           </span>
                         </div>
-    
+
+                        {entry.reason && (
+                          <p className="text-xs leading-[18px] text-[var(--text-secondary)]">
+                            {entry.reason}
+                          </p>
+                        )}
+
                         {entry.changes.length > 0 && (
-                          <div className="flex flex-wrap gap-1.5 pl-7">
+                          <dl className="divide-y divide-[var(--border-hairline)] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-1">
                             {entry.changes.map((c, idx) => {
-                              const fromLabel =
+                              const rawFrom =
                                 c.field === "Status"
                                   ? formatStatusForAudience(c.from, isProduct)
                                   : c.from;
-                              const toLabel =
+                              const rawTo =
                                 c.field === "Status"
                                   ? formatStatusForAudience(c.to, isProduct)
                                   : c.to;
+                              const formatVal = (val: string) =>
+                                /^\d{4}-\d{2}-\d{2}$/.test(val.trim())
+                                  ? formatShortDate(val.trim())
+                                  : val;
+                              const fromLabel = formatVal(rawFrom);
+                              const toLabel = formatVal(rawTo);
                               const showFrom =
                                 Boolean(c.from) &&
                                 c.from !== "—" &&
                                 fromLabel !== toLabel;
-    
+
                               return (
-                                <span
+                                <div
                                   key={`${entry.id}-${idx}`}
-                                  className="inline-flex flex-wrap items-center gap-1 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)]"
+                                  className="flex items-baseline justify-between gap-3 py-1 text-[11px]"
                                 >
-                                  <span className="font-medium text-[var(--text-muted)]">
-                                    {c.field}:
-                                  </span>
-                                  {showFrom && (
-                                    <>
-                                      <span className="line-through opacity-75">
-                                        {fromLabel}
-                                      </span>
-                                      <ArrowRight className="h-3 w-3 opacity-60" />
-                                    </>
-                                  )}
-                                  <span className="font-semibold text-[var(--text-primary)]">
-                                    {toLabel}
-                                  </span>
-                                </span>
+                                  <dt className="shrink-0 text-[var(--text-muted)]">
+                                    {c.field}
+                                  </dt>
+                                  <dd className="flex flex-wrap items-center justify-end gap-1 text-right font-medium text-[var(--text-primary)]">
+                                    {showFrom && (
+                                      <>
+                                        <span className="font-normal text-[var(--text-muted)] line-through">
+                                          {fromLabel}
+                                        </span>
+                                        <ArrowRight className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
+                                      </>
+                                    )}
+                                    <span>{toLabel}</span>
+                                  </dd>
+                                </div>
                               );
                             })}
-                          </div>
+                          </dl>
                         )}
-    
-                        <p className="pl-7 text-xs leading-[18px] text-[var(--text-secondary)]">
-                          {entry.reason}
-                        </p>
                       </li>
                     ))}
                   </ol>
@@ -1855,6 +1918,70 @@ export function RequestDetailDrawer({
                 </div>
               );
             })()}
+
+            {/* Attachments Section */}
+            {request.attachments && request.attachments.length > 0 && (
+              <div className="space-y-2.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)] p-4">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-muted)]">
+                  <Paperclip className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Attachments ({request.attachments.length})</span>
+                </div>
+                <ul className="space-y-2">
+                  {request.attachments.map((att) => {
+                    const baseHref = `/api/requests/${encodeURIComponent(request.id)}/attachments/${encodeURIComponent(att.id)}`;
+                    const isImage = INLINE_SAFE_MIME_TYPES.has(
+                      (att.mimeType || "").toLowerCase()
+                    );
+                    return (
+                      <li
+                        key={att.id}
+                        className="flex flex-col gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-2.5 sm:flex-row sm:items-center sm:justify-between"
+                      >
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          {isImage ? (
+                            <a
+                              href={`${baseHref}?inline=1`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="h-10 w-10 shrink-0 overflow-hidden rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)]"
+                              title={`Preview ${att.fileName}`}
+                            >
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img
+                                src={`${baseHref}?inline=1`}
+                                alt={att.fileName}
+                                className="h-full w-full object-cover"
+                              />
+                            </a>
+                          ) : (
+                            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-muted)]">
+                              <FileText className="h-4 w-4" aria-hidden="true" />
+                            </div>
+                          )}
+                          <div className="min-w-0">
+                            <div className="truncate text-xs font-medium text-[var(--text-primary)]">
+                              {att.fileName}
+                            </div>
+                            <div className="text-[10.5px] text-[var(--text-muted)]">
+                              {formatFileSize(att.sizeBytes)} · Uploaded by{" "}
+                              {att.uploadedBy}
+                            </div>
+                          </div>
+                        </div>
+                        <a
+                          href={baseHref}
+                          download={att.fileName}
+                          className="inline-flex h-7 shrink-0 items-center gap-1 self-start rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2.5 text-[11px] font-semibold text-[var(--text-primary)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent-text)] sm:self-auto"
+                        >
+                          <Download className="h-3 w-3" aria-hidden="true" />
+                          <span>Download</span>
+                        </a>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            )}
 
             {/* Collapsible Discovery Brief (AI Assistant submissions only) */}
             {request.discoveryDetails && (() => {

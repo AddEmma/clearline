@@ -13,7 +13,7 @@ const globalForDb = globalThis as unknown as {
   __requestTrackerDemoSchemaVersion?: number;
 };
 
-const SCHEMA_VERSION = 11;
+const SCHEMA_VERSION = 12;
 
 const DEMO_SEED_ID_MAP: Record<string, string> = {
   "ops-rashida": "demo-rashida-ops",
@@ -53,6 +53,10 @@ const DEMO_DB_PATH = path.join(DB_DIR, "request-tracker-demo.db");
 
 export function isDemoUser(user: { id: string } | null | undefined): boolean {
   return Boolean(user?.id?.startsWith("demo-"));
+}
+
+export function getUploadsDir(isDemo: boolean): string {
+  return path.join(DB_DIR, isDemo ? "uploads-demo" : "uploads");
 }
 
 function initSchema(
@@ -246,6 +250,21 @@ function initSchema(
       key TEXT PRIMARY KEY,
       value TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS request_attachments (
+      id TEXT PRIMARY KEY,
+      request_id TEXT NOT NULL,
+      file_name TEXT NOT NULL,
+      stored_path TEXT NOT NULL,
+      mime_type TEXT NOT NULL,
+      size_bytes INTEGER NOT NULL,
+      uploaded_by TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (request_id) REFERENCES requests(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_request_attachments_request_id
+      ON request_attachments(request_id);
   `);
 
   // One-time refresh of demo sandbox requests to plain-English sample data (preserves users & sessions)
@@ -563,6 +582,7 @@ export function resetDatabase(options?: { isDemo?: boolean }): void {
   try {
     db.exec("DELETE FROM conversation_messages;");
     db.exec("DELETE FROM notifications;");
+    db.exec("DELETE FROM request_attachments;");
     db.exec("DELETE FROM request_updates;");
     db.exec("DELETE FROM requests;");
     db.exec("DELETE FROM sqlite_sequence;");
@@ -570,6 +590,13 @@ export function resetDatabase(options?: { isDemo?: boolean }): void {
   } catch (err) {
     db.exec("ROLLBACK;");
     throw err;
+  }
+  if (isDemo) {
+    try {
+      fs.rmSync(getUploadsDir(true), { recursive: true, force: true });
+    } catch {
+      // ignore cleanup errors
+    }
   }
   if (isDemo || shouldSeedDemoData()) {
     seedData(db, { isDemo });
