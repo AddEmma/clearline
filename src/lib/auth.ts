@@ -17,6 +17,7 @@ export interface RawUserRow {
   team: string;
   google_sub: string | null;
   is_active: number;
+  email_notifications_enabled?: number;
   created_at: string;
   updated_at: string;
 }
@@ -122,6 +123,7 @@ export function mapUserRowToAuthUser(row: RawUserRow): AuthUser {
     description: roleDescriptionFor(role, row.team),
     isActive: row.is_active === 1,
     canSelectProductManager: isProductAdminEmail(displayEmail),
+    emailNotificationsEnabled: row.email_notifications_enabled !== 0,
   };
 }
 

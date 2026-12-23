@@ -151,6 +151,13 @@ export function RequestTrackerApp({
   const [unreadCount, setUnreadCount] = useState(0);
   const [notificationWebhookConfigured, setNotificationWebhookConfigured] =
     useState(false);
+  const [emailNotificationsConfigured, setEmailNotificationsConfigured] =
+    useState(false);
+  const [emailNotificationsEnabled, setEmailNotificationsEnabled] = useState(
+    currentUser.emailNotificationsEnabled !== false
+  );
+  const [savingEmailPref, setSavingEmailPref] = useState(false);
+  const [sendingTestEmail, setSendingTestEmail] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [hydrated, setHydrated] = useState(false);
   const [loadedScopeKey, setLoadedScopeKey] = useState<string | null>(null);
@@ -460,10 +467,22 @@ export function RequestTrackerApp({
       if (typeof data.webhookConfigured === "boolean") {
         setNotificationWebhookConfigured(data.webhookConfigured);
       }
+      if (typeof data.emailConfigured === "boolean") {
+        setEmailNotificationsConfigured(data.emailConfigured);
+      }
+      if (typeof data.emailNotificationsEnabled === "boolean") {
+        setEmailNotificationsEnabled(data.emailNotificationsEnabled);
+      }
     } catch {
       // ignore transient network abort during navigation
     }
   }, []);
+
+  useEffect(() => {
+    setEmailNotificationsEnabled(
+      activePersona.emailNotificationsEnabled !== false
+    );
+  }, [activePersona.id, activePersona.emailNotificationsEnabled]);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -548,6 +567,76 @@ export function RequestTrackerApp({
     });
     await refreshNotifications();
   }, [refreshNotifications]);
+
+  const handleToggleEmailNotifications = useCallback(
+    async (enabled: boolean) => {
+      const previous = emailNotificationsEnabled;
+      setEmailNotificationsEnabled(enabled);
+      setSavingEmailPref(true);
+      try {
+        const res = await fetch("/api/notifications", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ emailNotificationsEnabled: enabled }),
+        });
+        const data = await res.json().catch(() => null);
+        if (!res.ok) {
+          setEmailNotificationsEnabled(previous);
+          showToast(
+            data?.error || "Could not update email notification preference."
+          );
+          return;
+        }
+        const savedEnabled =
+          typeof data?.emailNotificationsEnabled === "boolean"
+            ? data.emailNotificationsEnabled
+            : enabled;
+        setEmailNotificationsEnabled(savedEnabled);
+        setActivePersona((prev) => ({
+          ...prev,
+          emailNotificationsEnabled: savedEnabled,
+        }));
+        if (typeof data?.emailConfigured === "boolean") {
+          setEmailNotificationsConfigured(data.emailConfigured);
+        }
+        if (typeof data?.webhookConfigured === "boolean") {
+          setNotificationWebhookConfigured(data.webhookConfigured);
+        }
+        showToast(
+          savedEnabled
+            ? "Email notifications turned on."
+            : "Email notifications muted (in-app only)."
+        );
+      } catch {
+        setEmailNotificationsEnabled(previous);
+        showToast("Network error while updating email preference.");
+      } finally {
+        setSavingEmailPref(false);
+      }
+    },
+    [emailNotificationsEnabled, showToast]
+  );
+
+  const handleSendTestEmail = useCallback(async () => {
+    setSendingTestEmail(true);
+    try {
+      const res = await fetch("/api/notifications", {
+        method: "POST",
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        showToast(data?.error || "Could not send test email.");
+        return;
+      }
+      showToast(
+        `Test email sent to ${activePersona.email} — check your inbox.`
+      );
+    } catch {
+      showToast("Network error while sending test email.");
+    } finally {
+      setSendingTestEmail(false);
+    }
+  }, [activePersona.email, showToast]);
 
   const handleCreated = useCallback(
     async (created: RequestRecord) => {
@@ -953,7 +1042,7 @@ export function RequestTrackerApp({
                 Select your department
               </h2>
               <p className="mt-1 text-xs leading-[18px] text-[var(--text-secondary)]">
-                Vitara Requests will show requests belonging to your department.
+                Vitara will show requests belonging to your department.
               </p>
             </div>
 
@@ -1136,6 +1225,14 @@ export function RequestTrackerApp({
           notifications={notifications}
           unreadCount={unreadCount}
           notificationWebhookConfigured={notificationWebhookConfigured}
+          emailNotificationsConfigured={emailNotificationsConfigured}
+          emailNotificationsEnabled={emailNotificationsEnabled}
+          savingEmailPref={savingEmailPref}
+          sendingTestEmail={sendingTestEmail}
+          onToggleEmailNotifications={(enabled) =>
+            void handleToggleEmailNotifications(enabled)
+          }
+          onSendTestEmail={() => void handleSendTestEmail()}
           onOpenNotification={handleOpenNotification}
           onMarkAllRead={handleMarkAllRead}
           sidebarCollapsed={sidebarCollapsed}

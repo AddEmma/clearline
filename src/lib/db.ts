@@ -13,7 +13,7 @@ const globalForDb = globalThis as unknown as {
   __requestTrackerDemoSchemaVersion?: number;
 };
 
-const SCHEMA_VERSION = 12;
+const SCHEMA_VERSION = 13;
 
 const DEMO_SEED_ID_MAP: Record<string, string> = {
   "ops-rashida": "demo-rashida-ops",
@@ -231,6 +231,7 @@ function initSchema(
       team TEXT NOT NULL DEFAULT 'Ops',
       google_sub TEXT,
       is_active INTEGER NOT NULL DEFAULT 1,
+      email_notifications_enabled INTEGER NOT NULL DEFAULT 1,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
@@ -266,6 +267,17 @@ function initSchema(
     CREATE INDEX IF NOT EXISTS idx_request_attachments_request_id
       ON request_attachments(request_id);
   `);
+
+  // Idempotent migration for users.email_notifications_enabled (v13)
+  const userColumns = db
+    .prepare("PRAGMA table_info(users)")
+    .all() as Array<{ name: string }>;
+  const existingUserCols = new Set(userColumns.map((c) => c.name));
+  if (!existingUserCols.has("email_notifications_enabled")) {
+    db.exec(
+      "ALTER TABLE users ADD COLUMN email_notifications_enabled INTEGER NOT NULL DEFAULT 1;"
+    );
+  }
 
   // One-time refresh of demo sandbox requests to plain-English sample data (preserves users & sessions)
   if (isDemo) {

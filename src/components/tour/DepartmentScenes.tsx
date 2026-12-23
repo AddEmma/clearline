@@ -135,7 +135,7 @@ export function DepartmentScene({
             messages: [
               {
                 role: "assistant",
-                text: "Hi Rashida! Describe the feature you need and I'll draft your request form — checking Vitara Requests for similar requests first.",
+                text: "Hi Rashida! Describe the feature you need and I'll draft your request form — checking Vitara for similar requests first.",
               },
               {
                 role: "user",
@@ -143,7 +143,7 @@ export function DepartmentScene({
               },
               {
                 role: "assistant",
-                text: "I found a **related request** already in Vitara Requests. Before I draft your form, which team handles weekly stock counts?",
+                text: "I found a **related request** already in Vitara. Before I draft your form, which team handles weekly stock counts?",
                 similarRequests: [
                   {
                     id: "O4",
@@ -342,15 +342,16 @@ export function DepartmentScene({
     );
   }
 
-  // 8: Real Requests Page — Notifications, Global Search, Dark Mode & Collapse Sidebar
-  const notifOpen = localMs >= 500 && localMs < 2600;
-  const notifRead = localMs >= 1850;
+  // 8: Real Requests Page — In-app & Email Notifications, Global Search, Dark Mode & Collapse Sidebar
+  const notifOpen = localMs >= 400 && localMs < 3500;
+  const emailEnabled = !(localMs >= 1350 && localMs < 2050);
+  const notifRead = localMs >= 2750;
   const searchQuery =
-    localMs >= 2800 && localMs < 4700
-      ? typingSlice("approval", localMs, 2850, 3850)
+    localMs >= 3600 && localMs < 4950
+      ? typingSlice("approval", localMs, 3650, 4450)
       : "";
-  const theme = localMs >= 4700 ? "dark" : "light";
-  const collapsed = localMs >= 5800;
+  const theme = localMs >= 5000 ? "dark" : "light";
+  const collapsed = localMs >= 5950;
 
   const filtered = OPS_REQUESTS.filter((r) => {
     if (!searchQuery) return true;
@@ -369,6 +370,8 @@ export function DepartmentScene({
       sidebarCollapsed={collapsed}
       notifOpen={notifOpen}
       notifRead={notifRead}
+      emailNotificationsConfigured
+      emailNotificationsEnabled={emailEnabled}
       notifications={TOUR_NOTIFICATIONS_DEPT}
     >
       <RequestListView

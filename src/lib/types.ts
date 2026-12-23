@@ -140,6 +140,7 @@ export interface AuthUser extends Persona {
   email: string;
   isActive: boolean;
   canSelectProductManager?: boolean;
+  emailNotificationsEnabled?: boolean;
 }
 
 export const DEMO_PERSONAS: readonly Persona[] = [

@@ -692,7 +692,7 @@ export function findSimilarRequests(
 
 // ─── Prompts (OpenRouter Mode — Intelligent 3-Question PM Analyst) ───
 
-const DISCOVERY_PROMPT = `You are a Feature Request Intake Assistant for Vitara Requests.
+const DISCOVERY_PROMPT = `You are a Feature Request Intake Assistant for Vitara.
 
 YOUR SOLE PURPOSE
 Capture what the user is asking for and draft their feature request form so they can review and submit it to the Product Team.
@@ -784,7 +784,7 @@ export async function callOpenRouter(
           Authorization: `Bearer ${apiKey}`,
           "Content-Type": "application/json",
           "HTTP-Referer": "http://localhost:3000",
-          "X-Title": "Vitara Requests Feature Request Assistant",
+          "X-Title": "Vitara Request Tracker",
         },
         body: JSON.stringify({
           model,

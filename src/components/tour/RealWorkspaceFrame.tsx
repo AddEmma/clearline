@@ -47,6 +47,9 @@ interface RealWorkspaceFrameProps {
   sidebarCollapsed?: boolean;
   notifOpen?: boolean;
   notifRead?: boolean;
+  emailNotificationsConfigured?: boolean;
+  emailNotificationsEnabled?: boolean;
+  sendingTestEmail?: boolean;
   accountMenuOpen?: boolean;
   scrollTop?: number;
   notifications: NotificationRecord[];
@@ -69,6 +72,9 @@ export function RealWorkspaceFrame({
   sidebarCollapsed = false,
   notifOpen = false,
   notifRead = false,
+  emailNotificationsConfigured = true,
+  emailNotificationsEnabled = true,
+  sendingTestEmail = false,
   accountMenuOpen = false,
   scrollTop = 0,
   notifications,
@@ -162,6 +168,11 @@ export function RealWorkspaceFrame({
           onToggleTheme={noop}
           notifications={displayNotifs}
           unreadCount={unreadCount}
+          emailNotificationsConfigured={emailNotificationsConfigured}
+          emailNotificationsEnabled={emailNotificationsEnabled}
+          sendingTestEmail={sendingTestEmail}
+          onToggleEmailNotifications={noop}
+          onSendTestEmail={noop}
           onOpenNotification={noop}
           onMarkAllRead={noop}
           sidebarCollapsed={sidebarCollapsed}
@@ -216,8 +227,8 @@ export function RealWorkspaceFrame({
                 >
                   {(
                     [
-                      { id: "list", label: "List", icon: List },
                       { id: "board", label: "Board", icon: Kanban },
+                      { id: "list", label: "List", icon: List },
                       { id: "timeline", label: "Timeline", icon: CalendarRange },
                     ] as const
                   ).map((tab) => {

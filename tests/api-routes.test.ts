@@ -10,6 +10,7 @@ process.env.DATA_DIR = tmpDataDir;
 process.env.ALLOWED_EMAIL_DOMAIN = "vitara.ag";
 delete process.env.SEED_DEMO_DATA;
 delete process.env.NOTIFICATION_WEBHOOK_URL;
+delete process.env.RESEND_API_KEY;
 
 const { SESSION_COOKIE_NAME, createSession } = await import(
   "../src/lib/auth.ts"
@@ -29,6 +30,11 @@ const chatSubmitRoute = await import("../src/app/api/chat/submit/route.ts");
 const userByIdRoute = await import("../src/app/api/users/[id]/route.ts");
 const resetRoute = await import("../src/app/api/reset/route.ts");
 const targetsRoute = await import("../src/app/api/analytics/targets/route.ts");
+const notificationsRoute = await import("../src/app/api/notifications/route.ts");
+const { buildNotificationEmail, resolveEmailRecipients } = await import(
+  "../src/lib/notifyEmail.ts"
+);
+const { getRequestById } = await import("../src/lib/queries.ts");
 
 function setCookieToken(token: string | null) {
   const g = globalThis as unknown as {
@@ -408,5 +414,159 @@ describe("API Route Integration Guards", () => {
     assert.equal(reqHiJson.data.state, "asking");
     assert.equal(reqHiJson.data.questionsAsked, 0);
     assert.doesNotMatch(reqHiJson.data.message, /Who needs this request/i);
+  });
+
+  it("persists requester-only email notification preference and resolves only requesters", async () => {
+    // Product Team does not receive email notifications or expose email controls
+    setCookieToken(pmProdToken);
+    const pmGetRes = await notificationsRoute.GET();
+    assert.equal(pmGetRes.status, 200);
+    const pmInitialJson = (await pmGetRes.json()) as {
+      emailConfigured: boolean;
+      emailNotificationsEnabled: boolean;
+    };
+    assert.equal(pmInitialJson.emailConfigured, false);
+    assert.equal(pmInitialJson.emailNotificationsEnabled, false);
+
+    const pmPatchRes = await notificationsRoute.PATCH(
+      makeJsonRequest("http://localhost/api/notifications", "PATCH", {
+        emailNotificationsEnabled: false,
+      })
+    );
+    assert.equal(pmPatchRes.status, 403);
+
+    // Fetch created request record for recipient/template checks
+    const reqRecord = getRequestById(createdRequestId, getDb());
+    assert.ok(reqRecord);
+
+    // submitted / withdrawn never email Product Team (in-app only)
+    assert.equal(
+      resolveEmailRecipients({
+        eventType: "submitted",
+        request: reqRecord,
+        actorUserId: "u-ops-1",
+      }).length,
+      0
+    );
+    assert.equal(
+      resolveEmailRecipients({
+        eventType: "withdrawn",
+        request: reqRecord,
+        actorUserId: "u-ops-1",
+      }).length,
+      0
+    );
+
+    // Requester has email notifications enabled by default, Resend key unset -> emailConfigured: false
+    setCookieToken(reqOwnerToken);
+    const getInitialRes = await notificationsRoute.GET();
+    assert.equal(getInitialRes.status, 200);
+    const initialJson = (await getInitialRes.json()) as {
+      emailConfigured: boolean;
+      emailNotificationsEnabled: boolean;
+    };
+    assert.equal(initialJson.emailConfigured, false);
+    assert.equal(initialJson.emailNotificationsEnabled, true);
+
+    // On updated/declined/live -> opted-in requester (actor excluded)
+    const requesterRecipients = resolveEmailRecipients({
+      eventType: "live",
+      request: reqRecord,
+      actorUserId: "u-pm-1",
+    });
+    assert.deepEqual(
+      requesterRecipients.map((r) => r.id),
+      ["u-ops-1"]
+    );
+    const declinedRecipients = resolveEmailRecipients({
+      eventType: "declined",
+      request: reqRecord,
+      actorUserId: "u-pm-1",
+    });
+    assert.deepEqual(
+      declinedRecipients.map((r) => r.id),
+      ["u-ops-1"]
+    );
+    const actorSelfExcluded = resolveEmailRecipients({
+      eventType: "updated",
+      request: reqRecord,
+      actorUserId: "u-ops-1",
+    });
+    assert.equal(actorSelfExcluded.length, 0);
+
+    // Turn off email notifications for requester -> persists in SQLite and excludes requester
+    const muteRes = await notificationsRoute.PATCH(
+      makeJsonRequest("http://localhost/api/notifications", "PATCH", {
+        emailNotificationsEnabled: false,
+      })
+    );
+    assert.equal(muteRes.status, 200);
+    const muteJson = (await muteRes.json()) as {
+      emailNotificationsEnabled: boolean;
+    };
+    assert.equal(muteJson.emailNotificationsEnabled, false);
+
+    assert.equal(
+      resolveEmailRecipients({
+        eventType: "updated",
+        request: reqRecord,
+        actorUserId: "u-pm-1",
+      }).length,
+      0
+    );
+
+    // Re-enable email notifications for requester and confirm persistence on GET
+    const unmuteRes = await notificationsRoute.PATCH(
+      makeJsonRequest("http://localhost/api/notifications", "PATCH", {
+        emailNotificationsEnabled: true,
+      })
+    );
+    assert.equal(unmuteRes.status, 200);
+    const getAfterRes = await notificationsRoute.GET();
+    const afterJson = (await getAfterRes.json()) as {
+      emailNotificationsEnabled: boolean;
+    };
+    assert.equal(afterJson.emailNotificationsEnabled, true);
+
+    // Email builder escapes HTML and includes direct link
+    const email = buildNotificationEmail({
+      eventType: "updated",
+      request: {
+        ...reqRecord,
+        title: `Report <script>alert("xss")</script>`,
+      },
+      actorName: "Prod PM",
+      summary: `Moved to <b>Planned</b> & confirmed`,
+      recipientName: "Ops Owner",
+      appBaseUrl: "https://requests.vitara.ag",
+    });
+    assert.ok(email.subject.includes(reqRecord.id));
+    assert.ok(email.html.includes(`https://requests.vitara.ag/?request=${encodeURIComponent(reqRecord.id)}`));
+    assert.ok(!email.html.includes("<script>"));
+    assert.ok(email.html.includes("&lt;script&gt;"));
+    assert.ok(email.html.includes("&lt;b&gt;Planned&lt;/b&gt; &amp; confirmed"));
+    assert.ok(email.text.includes(`https://requests.vitara.ag/?request=${encodeURIComponent(reqRecord.id)}`));
+  });
+
+  it("guards POST /api/notifications test email endpoint properly", async () => {
+    setCookieToken(null);
+    const unauthRes = await notificationsRoute.POST();
+    assert.equal(unauthRes.status, 401);
+
+    setCookieToken(pmProdToken);
+    const pmRes = await notificationsRoute.POST();
+    assert.equal(pmRes.status, 403);
+
+    setCookieToken(stakeholderToken);
+    const stkRes = await notificationsRoute.POST();
+    assert.equal(stkRes.status, 403);
+
+    setCookieToken(demoPmToken);
+    const demoRes = await notificationsRoute.POST();
+    assert.equal(demoRes.status, 403);
+
+    setCookieToken(reqOwnerToken);
+    const missingKeyRes = await notificationsRoute.POST();
+    assert.equal(missingKeyRes.status, 400);
   });
 });

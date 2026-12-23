@@ -1205,7 +1205,7 @@ export function FeatureChatAssistant({
                   <div className="pl-9">
                     <div className="max-w-xl overflow-hidden rounded-xl border border-[var(--accent-border)] bg-[var(--accent-soft)]/50">
                       <div className="flex items-center justify-between border-b border-[var(--accent-border)]/60 px-3.5 py-2 text-[11px] font-semibold text-[var(--accent-text)]">
-                        <span>Related requests already in Vitara Requests</span>
+                        <span>Related requests already in Vitara</span>
                         <span className="font-mono text-[10px] opacity-80">
                           {msg.similarRequests.length} match
                           {msg.similarRequests.length === 1 ? "" : "es"}
@@ -1305,7 +1305,7 @@ export function FeatureChatAssistant({
               </p>
               {!chatError.retryable && (
                 <p className="mt-1.5 text-[11px] text-[var(--text-secondary)]">
-                  Your conversation is saved. Contact your Vitara Requests admin if
+                  Your conversation is saved. Contact your Vitara admin if
                   this keeps happening.
                 </p>
               )}

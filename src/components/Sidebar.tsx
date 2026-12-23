@@ -197,13 +197,13 @@ function SidebarContent({
       >
         <div
           className={`flex items-center ${collapsed ? "justify-center" : "gap-2.5"}`}
-          title={collapsed ? "Vitara Requests — Request Tracker" : undefined}
+          title={collapsed ? "Vitara — Request Tracker" : undefined}
         >
           <BrandLogo size={32} className="shadow-sm" />
           {!collapsed && (
             <div className="min-w-0 leading-tight">
               <div className="truncate font-display text-sm font-semibold tracking-tight text-[var(--text-primary)]">
-                Vitara Requests
+                Vitara
               </div>
               <div className="truncate text-[11px] font-medium text-[var(--text-muted)]">
                 Request Tracker

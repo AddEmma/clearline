@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getCurrentSession } from "@/lib/auth";
 import { getDbForUser, isDemoUser } from "@/lib/db";
+import { dispatchEventEmailNotifications } from "@/lib/notifyEmail";
 import { dispatchEventNotificationWebhook } from "@/lib/notifyWebhook";
 import { getRequestById } from "@/lib/queries";
 import {
@@ -694,6 +695,14 @@ export async function PATCH(
         eventType: nextStatus === "Done" ? "live" : actionType,
         request: updated,
         actorName: input.actorName,
+        summary: input.reason,
+        isDemo: isDemoUser(user),
+      });
+      void dispatchEventEmailNotifications({
+        eventType: nextStatus === "Done" ? "live" : actionType,
+        request: updated,
+        actorName: input.actorName,
+        actorUserId: user.id,
         summary: input.reason,
         isDemo: isDemoUser(user),
       });

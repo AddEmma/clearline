@@ -77,9 +77,9 @@ export const DEPT_CHAPTERS: readonly TourChapter[] = [
   makeChapter(
     8,
     "dept-workspace",
-    "Notifications & Tools",
-    "Notifications & Workspace",
-    "Stay updated with the Notifications bell, jump anywhere via Search (/), toggle Dark mode, or collapse the sidebar"
+    "Notifications & Email",
+    "In-App & Email Notifications",
+    "Open the bell for real-time updates, toggle Email notifications or send a test email, search (/), switch to Dark mode, or collapse the sidebar"
   ),
 ];
 
@@ -131,14 +131,14 @@ export const PM_CHAPTERS: readonly TourChapter[] = [
     "pm-ai-guide",
     "AI & Guide",
     "AI Assistant & Status Guide",
-    "Use AI Assistant to scope structured briefs and Status Guide to see how PM statuses map to department stages"
+    "Preview the department AI Assistant to see how teams draft briefs, and check Status Guide for stage mappings"
   ),
   makeChapter(
     7,
     "pm-workspace",
     "Search & Alerts",
     "Notifications & Workspace",
-    "Search across all teams with (/), open alerts from the Notifications bell, switch themes, or collapse the sidebar ([)"
+    "Search across all teams with (/), open in-app submission alerts from the Notifications bell, switch themes, or collapse the sidebar ([)"
   ),
   makeChapter(
     8,
@@ -238,18 +238,22 @@ export const DEPT_KEYFRAMES: readonly (readonly Keyframe[])[] = [
     { t: 3800, x: 56, y: 48 },
     { t: 5800, x: 50, y: 56 },
   ],
-  // 8: Notifications, Search, Dark Mode & Collapse Sidebar
+  // 8: In-App & Email Notifications, Search, Dark Mode & Collapse Sidebar
   [
     { t: 0, x: 92.8, y: 4 },
-    { t: 500, x: 92.8, y: 4, click: true },
-    { t: 1700, x: 89, y: 12 },
-    { t: 1850, x: 89, y: 12, click: true },
-    { t: 2700, x: 80, y: 4 },
-    { t: 2800, x: 80, y: 4, click: true },
-    { t: 4550, x: 96.5, y: 4 },
-    { t: 4700, x: 96.5, y: 4, click: true },
-    { t: 5650, x: 22.8, y: 4 },
-    { t: 5800, x: 22.8, y: 4, click: true },
+    { t: 400, x: 92.8, y: 4, click: true },
+    { t: 1200, x: 93.5, y: 17.5 },
+    { t: 1350, x: 93.5, y: 17.5, click: true },
+    { t: 1950, x: 93.5, y: 17.5 },
+    { t: 2050, x: 93.5, y: 17.5, click: true },
+    { t: 2600, x: 91, y: 11.5 },
+    { t: 2750, x: 91, y: 11.5, click: true },
+    { t: 3500, x: 80, y: 4 },
+    { t: 3600, x: 80, y: 4, click: true },
+    { t: 4850, x: 96.5, y: 4 },
+    { t: 5000, x: 96.5, y: 4, click: true },
+    { t: 5800, x: 22.8, y: 4 },
+    { t: 5950, x: 22.8, y: 4, click: true },
     { t: 6800, x: 42, y: 36 },
   ],
 ];

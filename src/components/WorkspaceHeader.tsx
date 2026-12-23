@@ -7,6 +7,7 @@ import {
   Check,
   ChevronDown,
   Loader2,
+  Mail,
   Menu,
   Moon,
   PanelLeftClose,
@@ -32,6 +33,12 @@ interface WorkspaceHeaderProps {
   notifications: NotificationRecord[];
   unreadCount: number;
   notificationWebhookConfigured?: boolean;
+  emailNotificationsConfigured?: boolean;
+  emailNotificationsEnabled?: boolean;
+  savingEmailPref?: boolean;
+  sendingTestEmail?: boolean;
+  onToggleEmailNotifications?: (enabled: boolean) => void;
+  onSendTestEmail?: () => void;
   onOpenNotification: (n: NotificationRecord) => void;
   onMarkAllRead: () => void;
   sidebarCollapsed: boolean;
@@ -70,6 +77,12 @@ export function WorkspaceHeader({
   notifications,
   unreadCount,
   notificationWebhookConfigured = false,
+  emailNotificationsConfigured = false,
+  emailNotificationsEnabled = true,
+  savingEmailPref = false,
+  sendingTestEmail = false,
+  onToggleEmailNotifications,
+  onSendTestEmail,
   onOpenNotification,
   onMarkAllRead,
   sidebarCollapsed,
@@ -85,6 +98,12 @@ export function WorkspaceHeader({
   const notifRef = useRef<HTMLDivElement>(null);
   const demoMenuRef = useRef<HTMLDivElement>(null);
   const effectiveNotifOpen = tourNotifOpen ?? notifOpen;
+  const showEmailControls =
+    activePersona.role === "requester" && Boolean(onToggleEmailNotifications);
+  const emailActiveForUser =
+    activePersona.role === "requester" &&
+    emailNotificationsConfigured &&
+    emailNotificationsEnabled;
 
   useEffect(() => {
     function handleOutside(e: MouseEvent) {
@@ -370,12 +389,24 @@ export function WorkspaceHeader({
                   <span
                     className="shrink-0 whitespace-nowrap rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[9.5px] font-medium text-[var(--text-muted)]"
                     title={
-                      notificationWebhookConfigured
-                        ? "In-app notifications plus external webhook alerts enabled"
-                        : "In-app notifications active (set NOTIFICATION_WEBHOOK_URL for external alerts)"
+                      emailActiveForUser && notificationWebhookConfigured
+                        ? "In-app, email (Resend), and external webhook alerts enabled"
+                        : emailActiveForUser
+                          ? "In-app and email (Resend) notifications enabled"
+                          : notificationWebhookConfigured
+                            ? "In-app notifications plus external webhook alerts enabled"
+                            : activePersona.role === "requester"
+                              ? "In-app notifications active (set RESEND_API_KEY for email alerts)"
+                              : "In-app notifications active"
                     }
                   >
-                    {notificationWebhookConfigured ? "In-app + Webhook" : "In-app"}
+                    {emailActiveForUser && notificationWebhookConfigured
+                      ? "In-app + Email + Webhook"
+                      : emailActiveForUser
+                        ? "In-app + Email"
+                        : notificationWebhookConfigured
+                          ? "In-app + Webhook"
+                          : "In-app"}
                   </span>
                 </div>
                 {unreadCount > 0 && (
@@ -388,6 +419,83 @@ export function WorkspaceHeader({
                   </button>
                 )}
               </div>
+
+              {showEmailControls && onToggleEmailNotifications && (
+                <div className="border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)]/55 px-4 py-2.5">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex min-w-0 items-start gap-2">
+                      <Mail
+                        className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]"
+                        aria-hidden="true"
+                      />
+                      <div className="min-w-0">
+                        <div className="text-[11.5px] font-medium text-[var(--text-primary)]">
+                          Email notifications
+                        </div>
+                        <div className="truncate text-[10.5px] leading-[14px] text-[var(--text-muted)]">
+                          {activePersona.id.startsWith("demo-")
+                            ? "Simulated in demo — no external emails sent"
+                            : emailNotificationsConfigured
+                              ? emailNotificationsEnabled
+                                ? activePersona.email
+                                  ? `Sending to ${activePersona.email}`
+                                  : "Enabled for your account"
+                                : "Muted — in-app only"
+                              : "Preference saved — set RESEND_API_KEY to activate"}
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={emailNotificationsEnabled}
+                      aria-label="Toggle email notifications"
+                      disabled={savingEmailPref}
+                      onClick={() =>
+                        onToggleEmailNotifications(!emailNotificationsEnabled)
+                      }
+                      className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border transition-colors disabled:opacity-60 ${
+                        emailNotificationsEnabled
+                          ? "border-[var(--accent)] bg-[var(--accent)]"
+                          : "border-[var(--border-strong)] bg-[var(--bg-surface)]"
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-3.5 w-3.5 transform rounded-full shadow-xs transition-transform ${
+                          emailNotificationsEnabled
+                            ? "translate-x-[18px] bg-white"
+                            : "translate-x-[2px] bg-[var(--text-muted)]"
+                        }`}
+                      />
+                    </button>
+                  </div>
+                  {!activePersona.id.startsWith("demo-") &&
+                    emailNotificationsConfigured &&
+                    emailNotificationsEnabled &&
+                    onSendTestEmail && (
+                      <div className="mt-2 pl-[22px]">
+                        <button
+                          type="button"
+                          disabled={sendingTestEmail}
+                          onClick={onSendTestEmail}
+                          className="inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--accent-border)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent-text)] disabled:cursor-not-allowed disabled:opacity-60"
+                        >
+                          {sendingTestEmail && (
+                            <Loader2
+                              className="h-3 w-3 animate-spin"
+                              aria-hidden="true"
+                            />
+                          )}
+                          <span>
+                            {sendingTestEmail
+                              ? "Sending..."
+                              : "Send test email"}
+                          </span>
+                        </button>
+                      </div>
+                    )}
+                </div>
+              )}
 
               {notifications.length === 0 ? (
                 <div className="px-4 py-6 text-center text-xs leading-[18px] text-[var(--text-muted)]">

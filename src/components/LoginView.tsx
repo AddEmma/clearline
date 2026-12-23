@@ -227,7 +227,7 @@ export function LoginView({
         <div className="flex flex-col items-center text-center">
           <BrandLogo size={44} className="shadow-sm" />
           <h1 className="mt-3.5 font-display text-2xl font-bold tracking-tight text-[var(--text-primary)]">
-            Vitara Requests
+            Vitara
           </h1>
           <p className="mt-1 text-xs text-[var(--text-secondary)]">
             Request Tracker
@@ -249,7 +249,7 @@ export function LoginView({
             </h2>
             <p className="mt-1 text-xs leading-[18px] text-[var(--text-secondary)]">
               Use your <strong>@{allowedDomain}</strong> Google Workspace account
-              to access Vitara Requests.
+              to access Vitara Request Tracker.
             </p>
           </div>
 
@@ -426,7 +426,7 @@ export function LoginView({
                   Demo Mode
                 </h2>
                 <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-                  Enter your name and choose a department to test Vitara Requests right away.
+                  Enter your name and choose a department to test Vitara right away.
                 </p>
               </div>
               <button

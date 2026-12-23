@@ -279,7 +279,7 @@ export function ProductManagerScene({
             messages: [
               {
                 role: "assistant",
-                text: "Hi Benjamina! Describe a feature idea and I'll check Vitara Requests for related requests and draft a structured form.",
+                text: "Hi Benjamina! Describe a feature idea and I'll check Vitara for related requests and draft a structured form.",
               },
               {
                 role: "user",
@@ -287,7 +287,7 @@ export function ProductManagerScene({
               },
               {
                 role: "assistant",
-                text: "I found a **related request** already under review in Vitara Requests. Should this replace manual CSV exports or run alongside them?",
+                text: "I found a **related request** already under review in Vitara. Should this replace manual CSV exports or run alongside them?",
                 similarRequests: [
                   {
                     id: "F5",
