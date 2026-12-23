@@ -25,7 +25,7 @@ const EVENT_BADGE_COLORS: Record<
   NotificationEventType,
   { bg: string; border: string; text: string }
 > = {
-  submitted: { bg: "#eef2ff", border: "#c7d2fe", text: "#3730a3" },
+  submitted: { bg: "#e8f8f0", border: "#9fe2c4", text: "#0c6b43" },
   updated: { bg: "#eff6ff", border: "#bfdbfe", text: "#1d4ed8" },
   declined: { bg: "#fff1f2", border: "#fecdd3", text: "#be123c" },
   withdrawn: { bg: "#f8fafc", border: "#cbd5e1", text: "#334155" },
@@ -103,7 +103,7 @@ export function buildNotificationEmail(params: {
   const ctaHtml = requestUrl
     ? `<div style="margin-top:20px;">
          <a href="${escapeHtml(requestUrl)}"
-            style="display:inline-block;padding:10px 18px;background:#4f46e5;color:#ffffff;text-decoration:none;border-radius:8px;font-size:13px;font-weight:600;">
+            style="display:inline-block;padding:10px 18px;background:#159962;color:#ffffff;text-decoration:none;border-radius:8px;font-size:13px;font-weight:600;">
            View request ${escapeHtml(request.id)}
          </a>
        </div>`
@@ -207,7 +207,7 @@ export async function sendTestEmail(params: {
   const ctaHtml = appUrl
     ? `<div style="margin-top:20px;">
          <a href="${escapeHtml(appUrl)}"
-            style="display:inline-block;padding:10px 18px;background:#4f46e5;color:#ffffff;text-decoration:none;border-radius:8px;font-size:13px;font-weight:600;">
+            style="display:inline-block;padding:10px 18px;background:#159962;color:#ffffff;text-decoration:none;border-radius:8px;font-size:13px;font-weight:600;">
            Open Vitara Request Tracker
          </a>
        </div>`

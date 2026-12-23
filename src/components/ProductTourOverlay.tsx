@@ -373,8 +373,8 @@ export function ProductTourOverlay({
                 top: `${ripple.y}%`,
                 width: 26,
                 height: 26,
-                borderColor: "#6366f1",
-                backgroundColor: "rgba(99, 102, 241, 0.25)",
+                borderColor: "#1ab373",
+                backgroundColor: "rgba(26, 179, 115, 0.25)",
               }}
             />
           )}
@@ -535,7 +535,7 @@ export function ProductTourOverlay({
                   style={{
                     width: `${progressPct}%`,
                     background:
-                      "linear-gradient(90deg, #4f46e5 0%, #818cf8 100%)",
+                      "linear-gradient(90deg, #107c4f 0%, #1ab373 100%)",
                   }}
                 />
               </div>

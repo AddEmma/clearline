@@ -1407,7 +1407,7 @@ export function RequestDetailDrawer({
                             setComplianceTouched(true);
                             if (error) setError(null);
                           }}
-                          className="mt-0.5 h-4 w-4 rounded accent-[#4f46e5]"
+                          className="mt-0.5 h-4 w-4 rounded accent-[#159962]"
                         />
                         <span className="block">
                           <span
