@@ -206,47 +206,51 @@ export function RequestDetailDrawer({
 
   const isProduct = activePersona.role === "product";
   const showFullStatuses = canViewAllTeams(activePersona.role);
+  const requestId = request?.id ?? null;
+  const latestRequestRef = useRef<RequestRecord | null>(request);
+  latestRequestRef.current = request;
 
   useEffect(() => {
-    if (!request) return;
+    const current = latestRequestRef.current;
+    if (!current || !requestId) return;
     setMode(isProduct && initialMode === "triage" ? "triage" : "overview");
     setDiscoveryOpen(true);
     setHistoryOpen(true);
-    const nextStatus = presetDecline ? "Declined" : request.status;
+    const nextStatus = presetDecline ? "Declined" : current.status;
     setStatus(nextStatus);
-    setPriority(request.priority);
-    setRoadmapLink(request.roadmapLink ?? "");
+    setPriority(current.priority);
+    setRoadmapLink(current.roadmapLink ?? "");
     setTimingType(
-      request.timingType === "delivered" ? "not_estimated" : request.timingType
+      current.timingType === "delivered" ? "not_estimated" : current.timingType
     );
-    const dates = initTimingDatesFromRequest(request);
+    const dates = initTimingDatesFromRequest(current);
     setEstimateFromDate(dates.from);
     setEstimateToDate(dates.to);
     setCommittedDate(dates.committed);
-    setNextReviewLabel(request.nextReviewLabel ?? "");
-    setNextReviewDate(request.nextReviewDate ?? "");
+    setNextReviewLabel(current.nextReviewLabel ?? "");
+    setNextReviewDate(current.nextReviewDate ?? "");
     setTimingDatesTouched(false);
-    setComplianceStatus(request.complianceStatus);
-    setComplianceNote(request.complianceNote ?? "");
-    setComplianceScreened(Boolean(request.complianceScreenedAt));
+    setComplianceStatus(current.complianceStatus);
+    setComplianceNote(current.complianceNote ?? "");
+    setComplianceScreened(Boolean(current.complianceScreenedAt));
     setComplianceTouched(false);
     setDevStage(
       presetDecline
         ? "none"
         : nextStatus === "Done"
           ? "live"
-          : request.devStage
+          : current.devStage
     );
-    setReleasedAt(request.releasedAt ?? "");
-    setReleaseNote(request.releaseNote ?? "");
-    setDisplacedById(request.displacedById ?? "");
+    setReleasedAt(current.releasedAt ?? "");
+    setReleaseNote(current.releaseNote ?? "");
+    setDisplacedById(current.displacedById ?? "");
     setCopied(false);
     setReason("");
     setReasonTouched(false);
     setError(null);
     leftScrollRef.current?.scrollTo({ top: 0 });
     rightScrollRef.current?.scrollTo({ top: 0 });
-  }, [request, initialMode, presetDecline, isProduct]);
+  }, [requestId, initialMode, presetDecline, isProduct]);
 
   useEffect(() => {
     if (!isProduct && mode === "triage") {
@@ -282,13 +286,13 @@ export function RequestDetailDrawer({
   }, [request, isProduct, tourState]);
 
   useEffect(() => {
-    if (!request || tourState?.embedded) return;
+    if (!requestId || tourState?.embedded) return;
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") onClose();
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [request, onClose, tourState?.embedded]);
+  }, [requestId, onClose, tourState?.embedded]);
 
   if (!request) return null;
 

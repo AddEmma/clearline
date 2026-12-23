@@ -25,21 +25,23 @@ export function WithdrawModal({
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
+  const requestId = request?.id ?? null;
+
   useEffect(() => {
-    if (request) {
+    if (requestId) {
       setReason(tourReason ?? "");
       setError(null);
     }
-  }, [request, tourReason]);
+  }, [requestId, tourReason]);
 
   useEffect(() => {
-    if (!request || tourEmbedded) return;
+    if (!requestId || tourEmbedded) return;
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") onClose();
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [request, onClose, tourEmbedded]);
+  }, [requestId, onClose, tourEmbedded]);
 
   if (!request) return null;
 
