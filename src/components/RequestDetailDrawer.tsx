@@ -63,6 +63,25 @@ import {
 } from "./StatusBadges";
 import { TimingJourneyStrip } from "./TimingJourneyStrip";
 
+export interface RequestDetailTourState {
+  embedded?: boolean;
+  mode?: "overview" | "triage";
+  historyOpen?: boolean;
+  status?: RequestStatus;
+  priority?: string;
+  devStage?: DevStage;
+  timingType?: TimingType;
+  estimateFromDate?: string;
+  estimateToDate?: string;
+  committedDate?: string;
+  complianceStatus?: ComplianceStatus;
+  complianceScreened?: boolean;
+  roadmapLink?: string;
+  reason?: string;
+  leftScrollTop?: number;
+  rightScrollTop?: number;
+}
+
 interface RequestDetailDrawerProps {
   request: RequestRecord | null;
   allRequests: RequestRecord[];
@@ -73,6 +92,7 @@ interface RequestDetailDrawerProps {
   onUpdated: (updated: RequestRecord) => void;
   onOpenWithdraw: (req: RequestRecord) => void;
   onNavigateRequest: (requestId: string) => void;
+  tourState?: RequestDetailTourState;
 }
 
 const COMPLIANCE_OPTIONS: Array<{ value: ComplianceStatus; label: string }> = [
@@ -147,6 +167,7 @@ export function RequestDetailDrawer({
   onUpdated,
   onOpenWithdraw,
   onNavigateRequest,
+  tourState,
 }: RequestDetailDrawerProps) {
   const [mode, setMode] = useState<"overview" | "triage">("overview");
   const [copied, setCopied] = useState(false);
@@ -226,13 +247,38 @@ export function RequestDetailDrawer({
   }, [isProduct, mode]);
 
   useEffect(() => {
-    if (!request) return;
+    if (!request || !tourState) return;
+    if (tourState.mode !== undefined) {
+      setMode(isProduct && tourState.mode === "triage" ? "triage" : "overview");
+    }
+    if (tourState.historyOpen !== undefined) setHistoryOpen(tourState.historyOpen);
+    if (tourState.status !== undefined) setStatus(tourState.status);
+    if (tourState.priority !== undefined) setPriority(tourState.priority);
+    if (tourState.devStage !== undefined) setDevStage(tourState.devStage);
+    if (tourState.timingType !== undefined) setTimingType(tourState.timingType);
+    if (tourState.estimateFromDate !== undefined) setEstimateFromDate(tourState.estimateFromDate);
+    if (tourState.estimateToDate !== undefined) setEstimateToDate(tourState.estimateToDate);
+    if (tourState.committedDate !== undefined) setCommittedDate(tourState.committedDate);
+    if (tourState.complianceStatus !== undefined) setComplianceStatus(tourState.complianceStatus);
+    if (tourState.complianceScreened !== undefined) setComplianceScreened(tourState.complianceScreened);
+    if (tourState.roadmapLink !== undefined) setRoadmapLink(tourState.roadmapLink);
+    if (tourState.reason !== undefined) setReason(tourState.reason);
+    if (tourState.leftScrollTop !== undefined) {
+      rightScrollRef.current?.scrollTo({ top: tourState.leftScrollTop });
+    }
+    if (tourState.rightScrollTop !== undefined) {
+      leftScrollRef.current?.scrollTo({ top: tourState.rightScrollTop });
+    }
+  }, [request, isProduct, tourState]);
+
+  useEffect(() => {
+    if (!request || tourState?.embedded) return;
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") onClose();
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [request, onClose]);
+  }, [request, onClose, tourState?.embedded]);
 
   if (!request) return null;
 
@@ -487,7 +533,11 @@ export function RequestDetailDrawer({
       aria-labelledby="detail-drawer-title"
     >
       <div
-        className="animate-scale-in flex h-[90dvh] w-[90vw] max-w-[1440px] flex-col overflow-hidden rounded-2xl border"
+        className={`animate-scale-in flex flex-col overflow-hidden rounded-2xl border ${
+          tourState?.embedded
+            ? "h-[90%] w-[92%] max-w-[1160px]"
+            : "h-[90dvh] w-[90vw] max-w-[1440px]"
+        }`}
         style={{
           backgroundColor: "var(--bg-surface-elevated)",
           borderColor: "var(--border-strong)",

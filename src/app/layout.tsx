@@ -23,7 +23,7 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Clearline — Request Tracker",
+  title: "Vitara Requests — Request Tracker",
   description:
     "Submit requests, track real status, see honest provisional estimates versus committed dates, and audit every decision.",
 };

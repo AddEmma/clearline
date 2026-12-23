@@ -14,27 +14,6 @@ import { BrandLogo } from "./BrandLogo";
 
 type DemoTeamOption = "Ops" | "Logistics" | "Finance" | "BD" | "HR" | "Product";
 
-const DEMO_PM_ACCOUNTS = [
-  { name: "Benjamina", email: "benjamina@vitara.ag" },
-  { name: "Emmanuel", email: "emmanuel@vitara.ag" },
-] as const;
-
-const QUICK_DEMO_NAMES: Array<{
-  name: string;
-  email?: string;
-  team: DemoTeamOption;
-  role?: "requester" | "stakeholder" | "product";
-}> = [
-  { name: "Rashida", team: "Ops" },
-  { name: "David Osei", team: "Ops", role: "stakeholder" },
-  { name: "Michael Kyei", team: "Logistics" },
-  { name: "Senyo Dordzi", team: "Finance" },
-  { name: "Ama Mensah", team: "BD" },
-  { name: "Maame Yaa", team: "HR" },
-  { name: "Benjamina", email: "benjamina@vitara.ag", team: "Product", role: "product" },
-  { name: "Emmanuel", email: "emmanuel@vitara.ag", team: "Product", role: "product" },
-];
-
 const DEMO_TEAMS: Array<{
   value: DemoTeamOption;
   label: string;
@@ -81,10 +60,7 @@ export function LoginView({
   const [theme, setTheme] = useState<"light" | "dark">("light");
   const [demoOpen, setDemoOpen] = useState(false);
   const [demoName, setDemoName] = useState("");
-  const [demoEmail, setDemoEmail] = useState("");
   const [demoTeam, setDemoTeam] = useState<DemoTeamOption>("Ops");
-  const [demoRole, setDemoRole] = useState<"requester" | "stakeholder">("requester");
-  const [demoTeamTouched, setDemoTeamTouched] = useState(false);
   const [demoError, setDemoError] = useState<string | null>(null);
   const [demoLoading, setDemoLoading] = useState(false);
   const error = initialError
@@ -114,13 +90,6 @@ export function LoginView({
       setDemoError("Please enter a name (at least 2 characters).");
       return;
     }
-    const trimmedEmail = demoEmail.trim();
-    if (demoTeam === "Product" && !trimmedEmail) {
-      setDemoError(
-        "Please enter an approved PM email (benjamina@vitara.ag or emmanuel@vitara.ag)."
-      );
-      return;
-    }
     setDemoError(null);
     setDemoLoading(true);
     try {
@@ -129,9 +98,8 @@ export function LoginView({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name: trimmed,
-          ...(demoTeam === "Product" ? { email: trimmedEmail } : {}),
           team: demoTeam,
-          role: demoTeam === "Product" ? "product" : demoRole,
+          role: demoTeam === "Product" ? "product" : "requester",
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -184,10 +152,10 @@ export function LoginView({
         <div className="flex flex-col items-center text-center">
           <BrandLogo size={44} className="shadow-sm" />
           <h1 className="mt-3.5 font-display text-2xl font-bold tracking-tight text-[var(--text-primary)]">
-            Clearline
+            Vitara Requests
           </h1>
           <p className="mt-1 text-xs text-[var(--text-secondary)]">
-            Product Ops Request Tracker
+            Request Tracker
           </p>
           <span className="mt-2.5 inline-flex items-center gap-1.5 rounded-full border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--accent-text)]">
             <ShieldCheck className="h-3 w-3" aria-hidden="true" />
@@ -206,7 +174,7 @@ export function LoginView({
             </h2>
             <p className="mt-1 text-xs leading-[18px] text-[var(--text-secondary)]">
               Use your <strong>@{allowedDomain}</strong> Google Workspace account
-              to access Clearline.
+              to access Vitara Requests.
             </p>
           </div>
 
@@ -382,7 +350,7 @@ export function LoginView({
                   Demo Mode
                 </h2>
                 <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-                  Select a name and department to test Clearline right away.
+                  Enter your name and choose a department to test Vitara Requests right away.
                 </p>
               </div>
               <button
@@ -427,45 +395,9 @@ export function LoginView({
                       setDemoName(e.target.value);
                       if (demoError) setDemoError(null);
                     }}
-                    placeholder="Enter a name (e.g. Ama Mensah)"
+                    placeholder="Enter your full name"
                     className="h-10 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3 text-sm text-[var(--text-primary)] outline-none transition focus:border-[var(--accent)]"
                   />
-                  <div className="mt-2 flex flex-wrap gap-1.5">
-                    {QUICK_DEMO_NAMES.map((preset) => {
-                      const active = demoName.trim() === preset.name;
-                      return (
-                        <button
-                          key={preset.name}
-                          type="button"
-                          onClick={() => {
-                            setDemoName(preset.name);
-                            if (preset.team === "Product") {
-                              setDemoTeam("Product");
-                              setDemoTeamTouched(true);
-                              setDemoEmail(preset.email ?? "");
-                            } else {
-                              if (!demoTeamTouched) {
-                                setDemoTeam(preset.team);
-                              }
-                              setDemoRole(
-                                preset.role === "stakeholder"
-                                  ? "stakeholder"
-                                  : "requester"
-                              );
-                            }
-                            if (demoError) setDemoError(null);
-                          }}
-                          className={`cursor-pointer rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                            active
-                              ? "border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-text)]"
-                              : "border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
-                          }`}
-                        >
-                          {preset.name}
-                        </button>
-                      );
-                    })}
-                  </div>
                 </div>
 
                 <div>
@@ -482,7 +414,6 @@ export function LoginView({
                           type="button"
                           onClick={() => {
                             setDemoTeam(item.value);
-                            setDemoTeamTouched(true);
                           }}
                           className={`cursor-pointer rounded-xl border p-3 text-left transition-colors ${
                             isProduct ? "col-span-2" : ""
@@ -517,110 +448,6 @@ export function LoginView({
                   </div>
                 </div>
 
-                {demoTeam === "Product" && (
-                  <div>
-                    <label
-                      htmlFor="demo-pm-email"
-                      className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]"
-                    >
-                      PM Email
-                    </label>
-                    <input
-                      id="demo-pm-email"
-                      type="email"
-                      value={demoEmail}
-                      onChange={(e) => {
-                        setDemoEmail(e.target.value);
-                        if (demoError) setDemoError(null);
-                      }}
-                      placeholder="benjamina@vitara.ag or emmanuel@vitara.ag"
-                      className="h-10 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3 text-sm text-[var(--text-primary)] outline-none transition focus:border-[var(--accent)]"
-                    />
-                    <div className="mt-2 flex flex-wrap gap-1.5">
-                      {DEMO_PM_ACCOUNTS.map((pm) => {
-                        const active =
-                          demoEmail.trim().toLowerCase() === pm.email;
-                        return (
-                          <button
-                            key={pm.email}
-                            type="button"
-                            onClick={() => {
-                              setDemoEmail(pm.email);
-                              const trimmedName = demoName.trim();
-                              if (
-                                !trimmedName ||
-                                DEMO_PM_ACCOUNTS.some(
-                                  (other) => other.name === trimmedName
-                                )
-                              ) {
-                                setDemoName(pm.name);
-                              }
-                              if (demoError) setDemoError(null);
-                            }}
-                            className={`cursor-pointer rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                              active
-                                ? "border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-text)]"
-                                : "border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
-                            }`}
-                          >
-                            {pm.email}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-
-                {demoTeam !== "Product" && (
-                  <div>
-                    <span className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
-                      Role
-                    </span>
-                    <div className="grid grid-cols-2 gap-2">
-                      {(
-                        [
-                          {
-                            id: "requester" as const,
-                            label: "Department Requester",
-                            desc: "Submit & withdraw own requests",
-                          },
-                          {
-                            id: "stakeholder" as const,
-                            label: "Stakeholder / Lead",
-                            desc: "Read-only department visibility",
-                          },
-                        ] as const
-                      ).map((r) => {
-                        const selected = demoRole === r.id;
-                        return (
-                          <button
-                            key={r.id}
-                            type="button"
-                            onClick={() => setDemoRole(r.id)}
-                            className={`cursor-pointer rounded-xl border p-2.5 text-left transition-colors ${
-                              selected
-                                ? "border-[var(--accent)] bg-[var(--accent-soft)]"
-                                : "border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)]"
-                            }`}
-                          >
-                            <div
-                              className={`text-xs font-semibold ${
-                                selected
-                                  ? "text-[var(--accent-text)]"
-                                  : "text-[var(--text-primary)]"
-                              }`}
-                            >
-                              {r.label}
-                            </div>
-                            <p className="mt-0.5 text-[10px] leading-[14px] text-[var(--text-muted)]">
-                              {r.desc}
-                            </p>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
               </div>
 
               <div className="flex shrink-0 items-center justify-end gap-2.5 border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] px-5 py-3.5">

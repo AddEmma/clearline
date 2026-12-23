@@ -87,20 +87,6 @@ export async function POST(request: Request) {
     }
 
     const input = parsed.data;
-    if (input.personaRole === "stakeholder") {
-      return NextResponse.json(
-        {
-          ok: false,
-          error: {
-            code: "FORBIDDEN",
-            message:
-              "Stakeholder accounts have read-only access and cannot send messages.",
-            retryable: false,
-          },
-        },
-        { status: 403 }
-      );
-    }
 
     const conversationId = validateConversationId(input.conversationId);
     const clientMessageId = validateToken(

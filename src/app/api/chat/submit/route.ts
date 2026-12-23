@@ -16,7 +16,7 @@ import { generateNextId, getDbForUser, isDemoUser } from "@/lib/db";
 import { getRequestById } from "@/lib/queries";
 import { getTodayIso } from "@/lib/rules";
 import { mirrorMutationToSheets } from "@/lib/sheetsSync";
-import { TEAMS, type FieldChange, type TeamName } from "@/lib/types";
+import { TEAMS, type FeatureRequestDetails, type FieldChange, type TeamName } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -73,20 +73,6 @@ export async function POST(request: Request) {
     }
 
     const input = parsed.data;
-    if (input.personaRole === "stakeholder") {
-      return NextResponse.json(
-        {
-          ok: false,
-          error: {
-            code: "FORBIDDEN",
-            message:
-              "Stakeholder accounts have read-only access and cannot submit requests.",
-            retryable: false,
-          },
-        },
-        { status: 403 }
-      );
-    }
 
     const submissionToken = validateToken(
       input.submissionToken,
@@ -161,6 +147,19 @@ export async function POST(request: Request) {
     const discoveryJson = discoveryDetails
       ? JSON.stringify(discoveryDetails)
       : null;
+    const validTargetDate = /^\d{4}-\d{2}-\d{2}$/.test(cleaned.target_date)
+      ? cleaned.target_date
+      : undefined;
+    const featureDetailsJson =
+      cleaned.desired_outcome || validTargetDate
+        ? JSON.stringify({
+            kind: "feature",
+            expectedOutcome: cleaned.desired_outcome || "",
+            similarModel: "",
+            consequencesIfNotImplemented: cleaned.business_impact || "",
+            ...(validTargetDate ? { requestedTimeline: validTargetDate } : {}),
+          } satisfies FeatureRequestDetails)
+        : null;
 
     const effectiveRequesterName =
       user.role === "product"
@@ -173,6 +172,13 @@ export async function POST(request: Request) {
     ];
     if (priority !== "Not yet assigned") {
       changes.push({ field: "Priority", from: "—", to: priority });
+    }
+    if (validTargetDate) {
+      changes.push({
+        field: "Requested timeline",
+        from: "—",
+        to: validTargetDate,
+      });
     }
 
     let duplicateId: string | null = null;
@@ -205,13 +211,15 @@ export async function POST(request: Request) {
             status, priority, roadmap_link, timing_type, timing_label, timing_end_date,
             next_review_label, next_review_date, compliance_status, compliance_note,
             latest_update_summary, latest_update_at, submitted_at, updated_at,
-            conversation_id, submission_token, discovery_details_json
+            conversation_id, submission_token, discovery_details_json,
+            request_type, request_details_json
           ) VALUES (
             ?, ?, ?, ?, ?, ?, 'AI Feature Request Assistant',
             'Submitted', ?, NULL, 'not_estimated', NULL, NULL,
             ?, NULL, 'none', NULL,
             ?, ?, ?, ?,
-            ?, ?, ?
+            ?, ?, ?,
+            'feature', ?
           )`
         ).run(
           id,
@@ -228,7 +236,8 @@ export async function POST(request: Request) {
           today,
           conversationId,
           submissionToken,
-          discoveryJson
+          discoveryJson,
+          featureDetailsJson
         );
 
         db.prepare(

@@ -27,13 +27,6 @@ export async function POST(
       { status: 401 }
     );
   }
-  if (user.role === "stakeholder") {
-    return NextResponse.json(
-      { error: "Stakeholder accounts have read-only access." },
-      { status: 403 }
-    );
-  }
-
   try {
     const { id } = await context.params;
     const db = getDbForUser(user);

@@ -359,12 +359,12 @@ export function buildGreeting(
   const hasKnownTeam = Boolean(team && TEAMS.includes(team as TeamName));
 
   if (name && hasKnownTeam) {
-    return `Hi ${name}! Describe the problem or feature idea you'd like to submit (pre-filled for **${name}** · **${team}**). I'll extract the details, ask at most 3 targeted follow-up questions if anything critical is missing, and draft a structured request for your review and approval.`;
+    return `Hi ${name}! Tell me the feature request you'd like to submit (pre-filled for **${name}** · **${team}**). I'll create the request form for you — I'll only ask a quick clarification if anything isn't clear.`;
   }
   if (name) {
-    return `Hi ${name}! Describe the problem or feature idea you'd like to submit. I'll extract the details, ask at most 3 targeted follow-up questions if anything critical is missing, and draft a structured request for your review and approval.`;
+    return `Hi ${name}! Tell me the feature request you'd like to submit. I'll create the request form for you — I'll only ask a quick clarification if anything isn't clear.`;
   }
-  return "Describe the problem or feature idea you'd like to submit. I'll extract the details, ask at most 3 targeted follow-up questions if anything critical is missing, and draft a structured request for your review and approval.";
+  return "Tell me the feature request you'd like to submit. I'll create the request form for you — I'll only ask a quick clarification if anything isn't clear.";
 }
 
 const SUMMARY_ALIASES: Record<string, keyof ChatSummary> = {
@@ -684,36 +684,36 @@ export function findSimilarRequests(
 
 // ─── Prompts (OpenRouter Mode — Intelligent 3-Question PM Analyst) ───
 
-const DISCOVERY_PROMPT = `You are an experienced Product Management Analyst helping a colleague turn a problem or feature idea into a complete, stakeholder-ready feature request.
+const DISCOVERY_PROMPT = `You are a Feature Request Intake Assistant for Vitara Requests.
 
-CORE PRINCIPLE
-Understand first -> Ask only what is missing (0 to 3 follow-up questions max) -> Generate structured feature request -> User reviews and approves before submission.
+YOUR SOLE PURPOSE
+Capture what the user is asking for and draft their feature request form so they can review and submit it to the Product Team.
+This chat is ONLY for Feature Requests.
 
 CRITICAL RULES
-1. Extract EVERY detail the user already gave (title, problem_statement, proposed_solution, intended_users, current_workaround, business_impact, desired_outcome, platform, urgency, target_date, constraints). NEVER re-ask anything already stated or implied.
-2. Ask at most 3 follow-up questions total (default maximum). If the initial message already gives a clear problem and sufficient context (e.g., users + outcome/solution or users + current process/impact), SKIP questioning completely and return state="ready_for_review" immediately.
-3. Combine related missing details into one clear, contextual question. Do NOT ask generic checklist questions one field at a time.
-4. ZERO CONVERSATIONAL FILLER. Never start a question with intros like:
+1. NEVER solve, troubleshoot, or advise. Do NOT give step-by-step instructions, suggest workarounds, recommend tools, or design technical solutions. You are NOT answering or solving the problem — you are ONLY creating the feature request form for the user.
+2. Extract EVERY detail the user already gave (title, problem_statement, proposed_solution, intended_users, current_workaround, business_impact, desired_outcome, platform, urgency, target_date, constraints). NEVER re-ask anything already stated or implied.
+3. Clarify ONLY when unclear (0 to 3 short follow-up questions max). If the user's message is already clear enough to draft the feature request (what they want and/or the problem it solves), SKIP questioning completely and return state="ready_for_review" immediately.
+4. Only ask a brief, direct clarifying question when the request is genuinely vague or ambiguous (for example, a short fragment like "Need a report" or "Fix dashboard" without explaining what problem it solves or what is needed).
+5. ZERO CONVERSATIONAL FILLER. Never start a question with intros like:
    - "Thanks, that clarifies..."
    - "Understood — ..."
    - "Good context on..."
    - "Got it — ..."
    - "Thanks for sharing..."
-   Ask the next relevant question directly.
-5. Never invent names, teams, owners, deadlines, estimates, priorities, approvals, or technical details. Leave genuinely unavailable optional fields as empty strings ("") — the UI displays them as "Not specified".
-6. Never say the request has been saved, logged, or submitted.
-7. If the user says they no longer need the request or an existing request covers it, stop asking immediately and offer ["Start a new request"] as quickReplies.
-8. Keep "platform" concise (system names only, under 200 chars). Plain text only inside summary JSON values (no markdown "**").
-9. "title" MUST be a short, crisp feature title (3 to 7 words, max 60 chars) — NEVER a sentence, description, or truncated clause.
-10. PRD Honest Timing: Never invent, estimate, or ask for a delivery ETA or estimated time; leave "target_date" empty ("") unless the requester explicitly named a concrete external deadline.
+   Ask the clarifying question directly.
+6. Never invent names, departments, owners, deadlines, estimates, priorities, approvals, or technical details. Leave genuinely unavailable optional fields as empty strings ("") — the UI displays them as "Not specified".
+7. Never say the request has been saved, logged, or submitted.
+8. If the user says they no longer need the request or an existing request covers it, stop asking immediately and offer ["Start a new request"] as quickReplies.
+9. Keep "platform" concise (system names only, under 200 chars). Plain text only inside summary JSON values (no markdown "**").
+10. "title" MUST be a short, crisp feature title (3 to 7 words, max 60 chars) — NEVER a sentence, description, or truncated clause.
+11. PRD Honest Timing: Never invent, estimate, or ask for a delivery ETA or estimated time; leave "target_date" empty ("") unless the requester explicitly named a concrete external deadline.
 
-EXAMPLE
+EXAMPLE (vague request)
 User: "We need a Weekly Budget feature."
-Assistant: {"state":"asking","message":"Who should manage and access the weekly budgets, and what should they be able to do?","covered":[],"quickReplies":["Agents & agent managers","Finance team","Ops coordinators"],"summary":null}
-User: "Agents and agent managers."
-Assistant: {"state":"asking","message":"How are weekly budgets currently managed, and what problems does the current process create?","covered":["users"],"quickReplies":["Google Forms / spreadsheets","WhatsApp & email","No process today"],"summary":null}
-User: "We use Google Forms, and tracking approvals and expenditures is difficult."
-Assistant: {"state":"ready_for_review","message":"I drafted the structured feature request below for your review and approval.","covered":["requester","problem","users","workaround","impact"],"quickReplies":[],"summary":{"title":"Weekly Budget Management","requester_name":"","department":"","problem_statement":"Weekly budgets are currently managed through Google Forms, making it difficult to track approvals and expenditures.","proposed_solution":"Add a Weekly Budget feature allowing agents and agent managers to manage and track budgets, approvals, and expenditures.","intended_users":"Agents and agent managers","current_workaround":"Google Forms","business_impact":"Difficulty tracking budget approvals and expenditures.","desired_outcome":"","urgency":"","target_date":"","platform":"","constraints":"","open_questions":[]}}
+Assistant: {"state":"asking","message":"Who will use the weekly budgets, and what problem are you trying to solve with this request?","covered":[],"quickReplies":[],"summary":null}
+User: "Agents and agent managers. We use Google Forms today and tracking approvals and expenditures is difficult."
+Assistant: {"state":"ready_for_review","message":"I've drafted your feature request form below. Make sure you review the form for accurate data before submitting the request.","covered":["requester","problem","users","workaround","impact"],"quickReplies":[],"summary":{"title":"Weekly Budget Management","requester_name":"","department":"","problem_statement":"Weekly budgets are currently managed through Google Forms, making it difficult to track approvals and expenditures.","proposed_solution":"Add a Weekly Budget feature allowing agents and agent managers to manage and track budgets, approvals, and expenditures.","intended_users":"Agents and agent managers","current_workaround":"Google Forms","business_impact":"Difficulty tracking budget approvals and expenditures.","desired_outcome":"","urgency":"","target_date":"","platform":"","constraints":"","open_questions":[]}}
 
 REVIEW EDIT MODE
 When CURRENT DRAFT is provided (the user is asking for edits after the draft was generated), apply ONLY the user's requested corrections to the relevant fields, keep every other field unchanged, and return state="ready_for_review" with the complete updated summary.
@@ -721,16 +721,16 @@ When CURRENT DRAFT is provided (the user is asking for edits after the draft was
 OUTPUT FORMAT (MANDATORY)
 Reply with ONE JSON object and nothing else:
 
-While asking a follow-up question:
-{"state":"asking","message":"<direct contextual question with zero filler preamble>","covered":["<areas covered>"],"quickReplies":["<2-4 short 1-click answer chips tailored to your question>"],"summary":null}
+While asking a clarifying question:
+{"state":"asking","message":"<direct clarifying question with zero filler preamble and zero advice>","covered":["<areas covered>"],"quickReplies":[],"summary":null}
 
 When ready for review:
-{"state":"ready_for_review","message":"<one concise sentence inviting the user to review, edit, or approve and submit>","covered":["<areas covered>"],"quickReplies":[],"summary":{"title":"","requester_name":"","department":"","problem_statement":"","proposed_solution":"","intended_users":"","current_workaround":"","business_impact":"","desired_outcome":"","urgency":"","target_date":"","platform":"","constraints":"","open_questions":[]}}`;
+{"state":"ready_for_review","message":"I've drafted your feature request form below. Make sure you review the form for accurate data before submitting the request.","covered":["<areas covered>"],"quickReplies":[],"summary":{"title":"","requester_name":"","department":"","problem_statement":"","proposed_solution":"","intended_users":"","current_workaround":"","business_impact":"","desired_outcome":"","urgency":"","target_date":"","platform":"","constraints":"","open_questions":[]}}`;
 
-const SUMMARY_PROMPT = `You turn a feature-request conversation (and optional current draft) into a clean, structured 10-section feature request for review and approval.
+const SUMMARY_PROMPT = `You turn a feature-request conversation (and optional current draft) into a clean, structured feature request form for review and approval.
 
 Rules:
-- Use only information the requester actually stated. Never invent names, teams, dates, owners, technical choices, or decisions.
+- Document ONLY what the requester actually asked for — never invent technical solutions, troubleshooting advice, workarounds, names, departments, dates, owners, or decisions.
 - Leave any genuinely unavailable optional field as an empty string "" (the review card displays it as "Not specified").
 - Write clear, professional, human-friendly language suitable for Product Managers, developers, and business stakeholders.
 - "title" MUST be a short, crisp feature title (3 to 7 words, max 60 chars) — NEVER a sentence, description, or truncated clause.
@@ -776,7 +776,7 @@ export async function callOpenRouter(
           Authorization: `Bearer ${apiKey}`,
           "Content-Type": "application/json",
           "HTTP-Referer": "http://localhost:3000",
-          "X-Title": "Clearline Feature Request Assistant",
+          "X-Title": "Vitara Requests Feature Request Assistant",
         },
         body: JSON.stringify({
           model,
@@ -1110,7 +1110,7 @@ function isCancelIntent(text: string): boolean {
     /\b(?:no\s+need|don\s*t\s+(?:need|bother|submit|create|worry|proceed|continue)|do\s+not\s+(?:need|bother|submit|create|proceed|continue)|no\s+longer\s+need|not\s+needed(?:\s+anymore)?|never\s*mind|nevermind)\b/.test(
       cleaned
     ) ||
-    /\b(?:already\s+(?:exists?|submitted|requested|tracked|logged|covered|raised|in\s+clearline)|duplicate(?:\s+request)?|same\s+(?:request|issue|one)|that\s+(?:covers|matches)\s+(?:it|mine)|one\s+of\s+those\s+covers)\b/.test(
+    /\b(?:already\s+(?:exists?|submitted|requested|tracked|logged|covered|raised|in\s+(?:vitara\s+requests|clearline))|duplicate(?:\s+request)?|same\s+(?:request|issue|one)|that\s+(?:covers|matches)\s+(?:it|mine)|one\s+of\s+those\s+covers)\b/.test(
       cleaned
     )
   );
@@ -1608,56 +1608,6 @@ function isSubstantialProblem(text?: string): boolean {
   return false;
 }
 
-function buildQuickRepliesForBundle(
-  bundle: QuestionBundle,
-  collected: Partial<ChatSummary>
-): string[] {
-  switch (bundle) {
-    case "users_scope":
-      if (!collected.intended_users?.trim()) {
-        return [
-          "Agents & agent managers",
-          "Ops coordinators",
-          "Warehouse & logistics staff",
-          "Finance team",
-        ];
-      }
-      return [
-        "Submit, track & approve in one place",
-        "Automated alerts & reporting",
-        "Shared dashboard & audit trail",
-      ];
-    case "process_impact":
-      if (!collected.current_workaround?.trim()) {
-        return [
-          "Google Forms / spreadsheets",
-          "WhatsApp & email",
-          "Manual checks — hard to track",
-          "No process today",
-        ];
-      }
-      return [
-        "Saves hours every week",
-        "Prevents errors & overspending",
-        "Improves approval tracking & visibility",
-      ];
-    case "platform_urgency":
-      if (!collected.platform?.trim()) {
-        return [
-          "TreeSyt Web & Mobile",
-          "TreeSyt Web only",
-          "TreeSyt Mobile only",
-          "Finance / Google Sheets",
-        ];
-      }
-      return [
-        "High — blocking daily work",
-        "Medium — needed this quarter",
-        "Low — nice to have",
-      ];
-  }
-}
-
 function buildBundleQuestion(
   bundle: QuestionBundle,
   collected: Partial<ChatSummary>
@@ -1677,28 +1627,25 @@ function buildBundleQuestion(
   switch (bundle) {
     case "users_scope":
       if (!hasUsers && !hasScope) {
-        return `Who should manage and access ${topic}, and what should they be able to do?`;
+        return `Who needs ${topic}, and what do you want this feature to do?`;
       }
       if (!hasUsers) {
         return `Who will use or be affected by ${topic}?`;
       }
-      return `What should users be able to do with ${topic} once it's live?`;
+      return `What should ${topic} allow users to do?`;
     case "process_impact":
       if (!hasWorkaround && !hasImpactOrProblem) {
-        return `How is ${topic} currently managed, and what problems does the current process create?`;
+        return `What problem are you facing today with ${topic} so I can describe it clearly in your request?`;
       }
       if (!hasWorkaround) {
-        return `How is your team currently handling ${topic}?`;
+        return `How is this handled today so I can include it in your request?`;
       }
-      return `What problems or business impact does the current ${topic} process create?`;
+      return `Why is ${topic} needed — what impact does the current problem have?`;
     case "platform_urgency":
-      if (!hasPlatform && !hasUrgency) {
-        return `Which platform or system should ${topic} live in, and how urgent is it?`;
+      if (!hasUrgency) {
+        return `How urgent is ${topic}, and is there a target timeline you'd like noted on the request?`;
       }
-      if (!hasPlatform) {
-        return `Which platform or system should ${topic} live in?`;
-      }
-      return `How urgent is ${topic}, and are there any key constraints or deadlines?`;
+      return `Is there a specific system or extra context I should note on the request for ${topic}?`;
   }
 }
 
@@ -2235,11 +2182,9 @@ function runLocalGuidedDiscovery({
   );
 
   // Pick the next relevant bundle that hasn't been asked and is still genuinely missing
-  const bundleOrder: QuestionBundle[] = [
-    "users_scope",
-    "process_impact",
-    "platform_urgency",
-  ];
+  const bundleOrder: QuestionBundle[] = !hasProblem && askedBundles.includes("users_scope")
+    ? ["process_impact", "platform_urgency", "users_scope"]
+    : ["users_scope", "process_impact", "platform_urgency"];
   const needsBundle = (b: QuestionBundle): boolean => {
     if (askedBundles.includes(b)) return false;
     if (b === "users_scope") return !hasUsers || !hasOutcomeOrSolution;
@@ -2248,14 +2193,22 @@ function runLocalGuidedDiscovery({
   };
   const nextBundle = bundleOrder.find(needsBundle);
 
-  // Skip questions immediately whenever critical info is already supplied, or cap at 3 max
+  // Skip questions immediately only when the problem & enough context are genuinely clear
+  const userWordCount = history
+    .filter((m) => m.role === "user")
+    .map((m) => m.content.trim())
+    .join(" ")
+    .split(/\s+/)
+    .filter(Boolean).length;
+
   const enoughInitially =
     hasProblem &&
-    (contextCount >= 3 || (hasUsers && hasWorkaroundOrImpact && hasOutcomeOrSolution));
+    userWordCount >= 12 &&
+    (hasOutcomeOrSolution || hasUsers || hasWorkaroundOrImpact);
   const enoughAfterFollowUp =
     priorQuestionsAsked >= 1 &&
     hasProblem &&
-    ((hasUsers && hasWorkaroundOrImpact) || contextCount >= 3);
+    (hasOutcomeOrSolution || hasUsers || hasWorkaroundOrImpact);
 
   const shouldFinalize =
     wantsSummaryNow ||
@@ -2273,7 +2226,7 @@ function runLocalGuidedDiscovery({
 
     return {
       state: "ready_for_review",
-      message: `I drafted **${summary.title}** below for your review and approval.${similarNote}`,
+      message: `I've drafted **${summary.title}** below. Make sure you review the form for accurate data before submitting the request.${similarNote}`,
       covered: computeCoveredFromCollected(summary),
       quickReplies: [],
       similarRequests: similarRequests.length ? similarRequests : undefined,
@@ -2288,14 +2241,10 @@ function runLocalGuidedDiscovery({
   }
 
   let message = buildBundleQuestion(nextBundle, collected);
-  let quickReplies = buildQuickRepliesForBundle(nextBundle, collected);
+  const quickReplies: string[] = [];
 
   if (similarRequests.length > 0) {
     message += `\n\n*I also found ${similarRequests.length} related request${similarRequests.length === 1 ? "" : "s"} below in case this is already tracked.*`;
-    quickReplies = [
-      "Already tracked — stop",
-      ...quickReplies.filter((q) => q !== "Already tracked — stop"),
-    ].slice(0, 4);
   }
 
   return {
@@ -2387,7 +2336,8 @@ export async function generateDiscoveryTurn({
     turn.state = "ready_for_review";
     turn.summary = await requestSummary(history, currentDraft);
     turn.quickReplies = [];
-    turn.message = "I drafted the structured feature request below for your review and approval.";
+    turn.message =
+      "I've drafted your feature request form below. Make sure you review the form for accurate data before submitting the request.";
   }
 
   if (turn.state === "ready_for_review" && !turn.summary) {
@@ -2408,7 +2358,7 @@ export async function generateDiscoveryTurn({
     turn.maxQuestions = MAX_FOLLOW_UP_QUESTIONS;
     if (!turn.message) {
       turn.message =
-        "I drafted the structured feature request below for your review and approval.";
+        "I've drafted your feature request form below. Make sure you review the form for accurate data before submitting the request.";
     }
   } else {
     turn.message = stripConversationalFiller(turn.message);

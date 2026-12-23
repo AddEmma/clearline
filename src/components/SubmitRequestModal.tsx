@@ -35,12 +35,31 @@ import {
   type TeamName,
 } from "@/lib/types";
 
+export interface SubmitRequestTourState {
+  embedded?: boolean;
+  requestType?: RequestType;
+  exportStep?: 1 | 2 | 3;
+  title?: string;
+  problem?: string;
+  expectedOutcome?: string;
+  similarModel?: string;
+  consequences?: string;
+  requestedTimeline?: string;
+  purposes?: string[];
+  businessJustification?: string;
+  dataTypes?: string[];
+  preferredDueDate?: string;
+  ultimateDueDate?: string;
+  allAck?: boolean;
+}
+
 interface SubmitRequestModalProps {
   open: boolean;
   onClose: () => void;
   activePersona: Persona;
   onCreated: (created: RequestRecord) => void;
   onOpenAssistant?: () => void;
+  tourState?: SubmitRequestTourState;
 }
 
 const PRIORITY_SCALE_LABELS: Record<1 | 2 | 3 | 4 | 5, string> = {
@@ -80,6 +99,7 @@ export function SubmitRequestModal({
   activePersona,
   onCreated,
   onOpenAssistant,
+  tourState,
 }: SubmitRequestModalProps) {
   const defaultTeam: TeamName = TEAMS.includes(activePersona.team as TeamName)
     ? (activePersona.team as TeamName)
@@ -139,7 +159,7 @@ export function SubmitRequestModal({
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || tourState) return;
     setRequestType("feature");
     setExportStep(1);
     setTeam(
@@ -183,16 +203,42 @@ export function SubmitRequestModal({
       noExternalSharing: false,
     });
     setError(null);
-  }, [open, activePersona]);
+  }, [open, activePersona, tourState]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || !tourState) return;
+    if (tourState.requestType !== undefined) setRequestType(tourState.requestType);
+    if (tourState.exportStep !== undefined) setExportStep(tourState.exportStep);
+    if (tourState.title !== undefined) setTitle(tourState.title);
+    if (tourState.problem !== undefined) setProblem(tourState.problem);
+    if (tourState.expectedOutcome !== undefined) setExpectedOutcome(tourState.expectedOutcome);
+    if (tourState.similarModel !== undefined) setSimilarModel(tourState.similarModel);
+    if (tourState.consequences !== undefined) setConsequences(tourState.consequences);
+    if (tourState.requestedTimeline !== undefined) setRequestedTimeline(tourState.requestedTimeline);
+    if (tourState.purposes !== undefined) setPurposes(tourState.purposes);
+    if (tourState.businessJustification !== undefined) setBusinessJustification(tourState.businessJustification);
+    if (tourState.dataTypes !== undefined) setDataTypes(tourState.dataTypes);
+    if (tourState.preferredDueDate !== undefined) setPreferredDueDate(tourState.preferredDueDate);
+    if (tourState.ultimateDueDate !== undefined) setUltimateDueDate(tourState.ultimateDueDate);
+    if (tourState.allAck !== undefined) {
+      setAck({
+        storedSecurely: tourState.allAck,
+        deleteWhenDone: tourState.allAck,
+        noRepurposing: tourState.allAck,
+        noExternalSharing: tourState.allAck,
+      });
+    }
+    setError(null);
+  }, [open, tourState]);
+
+  useEffect(() => {
+    if (!open || tourState?.embedded) return;
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") onClose();
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onClose]);
+  }, [open, onClose, tourState?.embedded]);
 
   if (!open) return null;
 
@@ -578,7 +624,9 @@ export function SubmitRequestModal({
       aria-labelledby="submit-modal-title"
     >
       <div
-        className="animate-scale-in flex max-h-[calc(100dvh-2rem)] w-full max-w-[660px] flex-col overflow-hidden rounded-2xl border"
+        className={`animate-scale-in flex w-full max-w-[660px] flex-col overflow-hidden rounded-2xl border ${
+          tourState?.embedded ? "max-h-[90%]" : "max-h-[calc(100dvh-2rem)]"
+        }`}
         style={{
           backgroundColor: "var(--bg-surface-elevated)",
           borderColor: "var(--border-strong)",

@@ -111,7 +111,7 @@ export const PRIORITIES = [
 
 export type PriorityLevel = (typeof PRIORITIES)[number];
 
-export type PersonaRole = "requester" | "product" | "stakeholder";
+export type PersonaRole = "requester" | "product";
 
 export const SIGNUP_TEAMS = [
   "Ops",
@@ -183,15 +183,6 @@ export const DEMO_PERSONAS: readonly Persona[] = [
     roleLabel: "HR Requester",
     team: "HR",
     description: "Submit and track HR department requests only.",
-  },
-  {
-    id: "stakeholder-david",
-    name: "David Osei",
-    role: "stakeholder",
-    roleLabel: "Stakeholder / Lead",
-    team: "Ops",
-    description:
-      "Read-only view of Ops requests — planned vs. backlog or under review.",
   },
 ];
 

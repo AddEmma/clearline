@@ -14,7 +14,7 @@ export const dynamic = "force-dynamic";
 const ALLOWED_USER_TEAMS = [...TEAMS, "Product"] as const;
 
 const updateUserSchema = z.object({
-  role: z.enum(["requester", "product", "stakeholder"]).optional(),
+  role: z.enum(["requester", "product"]).optional(),
   team: z.enum(ALLOWED_USER_TEAMS).optional(),
   isActive: z.boolean().optional(),
 });

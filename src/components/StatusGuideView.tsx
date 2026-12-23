@@ -37,7 +37,7 @@ export function StatusGuideView() {
           className="mt-1.5 max-w-2xl text-sm leading-[22px]"
           style={{ color: "var(--text-secondary)" }}
         >
-          Clearline is designed so any requester can check progress without
+          Vitara Requests is designed so any requester can check progress without
           chasing the Product Team. Every open request either carries an honest
           timing label or explicitly states when it will next be reviewed.
         </p>
@@ -115,7 +115,7 @@ export function StatusGuideView() {
           className="mb-3 font-display text-sm font-semibold"
           style={{ color: "var(--text-primary)" }}
         >
-          How Clearline Communicates Timing
+          How Vitara Requests Communicates Timing
         </h3>
         <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
           {/* Committed */}

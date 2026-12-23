@@ -42,6 +42,9 @@ interface RequestBoardViewProps {
   onSelectRequest: (req: RequestRecord, openTriage?: boolean) => void;
   hasActiveFilters: boolean;
   onClearFilters: () => void;
+  tourScrollLeft?: number;
+  tourClosedStripOpen?: boolean;
+  tourCompactHeight?: boolean;
 }
 
 const PRODUCT_COLUMNS: Array<{
@@ -122,10 +125,14 @@ export function RequestBoardView({
   onSelectRequest,
   hasActiveFilters,
   onClearFilters,
+  tourScrollLeft,
+  tourClosedStripOpen,
+  tourCompactHeight = false,
 }: RequestBoardViewProps) {
   const isProduct = activePersona.role === "product";
   const [columnLimits, setColumnLimits] = useState<Record<string, number>>({});
   const [closedStripOpen, setClosedStripOpen] = useState(false);
+  const effectiveClosedStripOpen = tourClosedStripOpen ?? closedStripOpen;
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
@@ -262,6 +269,14 @@ export function RequestBoardView({
     };
   }, [isDragging]);
 
+  useEffect(() => {
+    if (tourScrollLeft === undefined) return;
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollLeft = tourScrollLeft;
+    updateScrollEdges();
+  }, [tourScrollLeft, updateScrollEdges]);
+
   const scrollBoardBy = (delta: number) => {
     scrollRef.current?.scrollBy({ left: delta, behavior: "smooth" });
   };
@@ -360,7 +375,11 @@ export function RequestBoardView({
             <section
               key={col.id}
               aria-label={`${col.label} column`}
-              className="flex h-[560px] max-h-[calc(100dvh-260px)] min-h-[420px] flex-col overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]"
+              className={`flex flex-col overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)] ${
+                tourCompactHeight
+                  ? "h-[430px] min-h-[380px]"
+                  : "h-[560px] max-h-[calc(100dvh-260px)] min-h-[420px]"
+              }`}
             >
               {/* Sticky Column Header */}
               <div className="flex shrink-0 items-start justify-between gap-2 border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3 py-2.5">
@@ -590,12 +609,12 @@ export function RequestBoardView({
           <div className="mt-4 overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
             <button
               type="button"
-              aria-expanded={closedStripOpen}
+              aria-expanded={effectiveClosedStripOpen}
               onClick={() => setClosedStripOpen((v) => !v)}
               className="flex w-full items-center justify-between gap-2 px-4 py-2.5 text-left transition-colors hover:bg-[var(--bg-subtle)]"
             >
               <span className="flex items-center gap-2 text-xs font-medium text-[var(--text-secondary)]">
-                {closedStripOpen ? (
+                {effectiveClosedStripOpen ? (
                   <ChevronDown className="h-4 w-4 text-[var(--text-muted)]" aria-hidden="true" />
                 ) : (
                   <ChevronRight className="h-4 w-4 text-[var(--text-muted)]" aria-hidden="true" />
@@ -606,11 +625,11 @@ export function RequestBoardView({
                 </span>
               </span>
               <span className="text-[11px] text-[var(--text-muted)]">
-                Retained for history — click to {closedStripOpen ? "hide" : "view"}
+                Retained for history — click to {effectiveClosedStripOpen ? "hide" : "view"}
               </span>
             </button>
 
-            {closedStripOpen && (
+            {effectiveClosedStripOpen && (
               <div className="grid grid-cols-1 gap-2.5 border-t border-[var(--border-hairline)] bg-[var(--bg-subtle)]/50 p-3 sm:grid-cols-2 lg:grid-cols-3">
                 {closedNonLive.map((req) => (
                   <button

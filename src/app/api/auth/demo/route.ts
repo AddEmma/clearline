@@ -4,7 +4,6 @@ import {
   attachSessionCookie,
   createSession,
   getAllowedEmailDomain,
-  isProductAdminEmail,
   mapUserRowToAuthUser,
   normalizeEmail,
   type RawUserRow,
@@ -21,7 +20,7 @@ const demoSchema = z.object({
     .max(60, "Name must be 60 characters or fewer."),
   email: z.string().trim().email("Please enter a valid email address.").optional(),
   team: z.enum(["Ops", "Logistics", "Finance", "BD", "HR", "Product"]),
-  role: z.enum(["requester", "stakeholder", "product"]).optional(),
+  role: z.enum(["requester", "product"]).optional(),
 });
 
 export async function POST(request: Request) {
@@ -40,27 +39,11 @@ export async function POST(request: Request) {
     }
 
     const { name, team } = parsed.data;
-    const role =
-      team === "Product"
-        ? "product"
-        : parsed.data.role === "stakeholder"
-          ? "stakeholder"
-          : "requester";
+    const role = team === "Product" ? "product" : "requester";
     let id: string;
     let email: string;
-    if (team === "Product") {
-      const normalizedPmEmail = parsed.data.email
-        ? normalizeEmail(parsed.data.email)
-        : "";
-      if (!normalizedPmEmail || !isProductAdminEmail(normalizedPmEmail)) {
-        return NextResponse.json(
-          {
-            error:
-              "Product Manager access is restricted to approved PM emails (benjamina@vitara.ag or emmanuel@vitara.ag).",
-          },
-          { status: 403 }
-        );
-      }
+    if (team === "Product" && parsed.data.email) {
+      const normalizedPmEmail = normalizeEmail(parsed.data.email);
       const localSlug =
         normalizedPmEmail
           .split("@")[0]
@@ -77,14 +60,8 @@ export async function POST(request: Request) {
           .replace(/^-+|-+$/g, "")
           .slice(0, 24) || "user";
       const teamSlug = team.toLowerCase();
-      id =
-        role === "stakeholder"
-          ? `demo-${slug}-${teamSlug}-stakeholder`
-          : `demo-${slug}-${teamSlug}`;
-      email =
-        role === "stakeholder"
-          ? `demo.${slug}.${teamSlug}.stakeholder@${getAllowedEmailDomain()}`
-          : `demo.${slug}.${teamSlug}@${getAllowedEmailDomain()}`;
+      id = `demo-${slug}-${teamSlug}`;
+      email = `demo.${slug}.${teamSlug}@${getAllowedEmailDomain()}`;
     }
     const nowIso = new Date().toISOString();
 

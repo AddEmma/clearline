@@ -9,6 +9,8 @@ interface WithdrawModalProps {
   activePersona: Persona;
   onClose: () => void;
   onWithdrawn: (updated: RequestRecord) => void;
+  tourEmbedded?: boolean;
+  tourReason?: string;
 }
 
 export function WithdrawModal({
@@ -16,6 +18,8 @@ export function WithdrawModal({
   activePersona,
   onClose,
   onWithdrawn,
+  tourEmbedded = false,
+  tourReason,
 }: WithdrawModalProps) {
   const [reason, setReason] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -23,19 +27,19 @@ export function WithdrawModal({
 
   useEffect(() => {
     if (request) {
-      setReason("");
+      setReason(tourReason ?? "");
       setError(null);
     }
-  }, [request]);
+  }, [request, tourReason]);
 
   useEffect(() => {
-    if (!request) return;
+    if (!request || tourEmbedded) return;
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") onClose();
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [request, onClose]);
+  }, [request, onClose, tourEmbedded]);
 
   if (!request) return null;
 
@@ -85,7 +89,9 @@ export function WithdrawModal({
       aria-labelledby="withdraw-request-title"
     >
       <div
-        className="animate-scale-in flex max-h-[calc(100vh-2rem)] w-full max-w-[460px] flex-col overflow-hidden rounded-2xl border"
+        className={`animate-scale-in flex w-full max-w-[460px] flex-col overflow-hidden rounded-2xl border ${
+          tourEmbedded ? "max-h-[90%]" : "max-h-[calc(100vh-2rem)]"
+        }`}
         style={{
           backgroundColor: "var(--bg-surface-elevated)",
           borderColor: "var(--border-strong)",

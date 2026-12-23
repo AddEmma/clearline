@@ -1,4 +1,4 @@
-# Clearline — Request Tracker
+# Vitara Requests — Request Tracker
 
 A clean, full-stack **Request Tracking** web application built with **Next.js (App Router)**, **TypeScript**, **Tailwind CSS**, and **SQLite** (`node:sqlite` — zero native addon setup).
 

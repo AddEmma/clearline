@@ -86,26 +86,19 @@ export function hashSessionToken(token: string): string {
 
 export function roleLabelFor(role: PersonaRole, team: string): string {
   if (role === "product") return "Product Team";
-  if (role === "stakeholder") return "Stakeholder / Lead";
-  const labelTeam = !team || team === "Not stated" ? "Team" : team;
+  const labelTeam = !team || team === "Not stated" ? "Department" : team;
   return `${labelTeam} Requester`;
 }
 
 export function roleDescriptionFor(role: PersonaRole, team: string): string {
   if (role === "product") {
-    return "Full cross-team backlog visibility. Review requests, manage dev stages, and manage users.";
-  }
-  if (role === "stakeholder") {
-    return `Read-only view of ${team} requests — planned vs. backlog or in review.`;
+    return "Full cross-department backlog visibility. Review requests, manage dev stages, and manage users.";
   }
   return `Submit and track ${team} requests, and withdraw your own open requests.`;
 }
 
 export function mapUserRowToAuthUser(row: RawUserRow): AuthUser {
-  const role: PersonaRole =
-    row.role === "product" || row.role === "stakeholder"
-      ? row.role
-      : "requester";
+  const role: PersonaRole = row.role === "product" ? "product" : "requester";
   const displayEmail =
     row.id.startsWith("demo-") && row.email.startsWith("demo+")
       ? row.email.slice("demo+".length)

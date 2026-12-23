@@ -46,6 +46,8 @@ interface SidebarProps {
   collapsed: boolean;
   mobileOpen: boolean;
   onCloseMobile: () => void;
+  tourAccountOpen?: boolean;
+  forceDesktop?: boolean;
 }
 
 const TEAM_DOT_COLORS: Record<TeamName, string> = {
@@ -71,11 +73,13 @@ function SidebarContent({
   onResetDemo,
   collapsed,
   onCloseMobile,
-}: Omit<SidebarProps, "mobileOpen">) {
+  tourAccountOpen,
+}: Omit<SidebarProps, "mobileOpen" | "forceDesktop">) {
   const [accountOpen, setAccountOpen] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
   const [resetting, setResetting] = useState(false);
   const accountRef = useRef<HTMLDivElement>(null);
+  const effectiveAccountOpen = tourAccountOpen ?? accountOpen;
 
   useEffect(() => {
     function handleOutside(e: MouseEvent) {
@@ -188,16 +192,16 @@ function SidebarContent({
       >
         <div
           className={`flex items-center ${collapsed ? "justify-center" : "gap-2.5"}`}
-          title={collapsed ? "Clearline — Product Ops" : undefined}
+          title={collapsed ? "Vitara Requests — Request Tracker" : undefined}
         >
           <BrandLogo size={32} className="shadow-sm" />
           {!collapsed && (
             <div className="min-w-0 leading-tight">
               <div className="truncate font-display text-sm font-semibold tracking-tight text-[var(--text-primary)]">
-                Clearline
+                Vitara Requests
               </div>
               <div className="truncate text-[11px] font-medium text-[var(--text-muted)]">
-                Product Ops
+                Request Tracker
               </div>
             </div>
           )}
@@ -480,7 +484,7 @@ function SidebarContent({
           )}
         </button>
 
-        {accountOpen && (
+        {effectiveAccountOpen && (
           <div
             className={`animate-scale-in absolute z-50 overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] p-1.5 ${
               collapsed
@@ -580,15 +584,15 @@ function SidebarContent({
 }
 
 export function Sidebar(props: SidebarProps) {
-  const { collapsed, mobileOpen, onCloseMobile, ...contentProps } = props;
+  const { collapsed, mobileOpen, onCloseMobile, forceDesktop, ...contentProps } = props;
 
   return (
     <>
       {/* Desktop Sidebar (Expanded w-64 <-> Mini Icon Rail w-16) */}
       <aside
-        className={`relative z-40 hidden h-full shrink-0 overflow-visible transition-[width] duration-200 ease-out lg:block ${
-          collapsed ? "w-16" : "w-64"
-        }`}
+        className={`relative z-40 h-full shrink-0 overflow-visible transition-[width] duration-200 ease-out ${
+          forceDesktop ? "block" : "hidden lg:block"
+        } ${collapsed ? "w-16" : "w-64"}`}
       >
         <SidebarContent
           {...contentProps}

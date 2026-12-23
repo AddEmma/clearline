@@ -66,10 +66,9 @@ export async function PATCH(request: Request) {
         "UPDATE users SET role = 'product', team = 'Product', updated_at = ? WHERE id = ?"
       ).run(new Date().toISOString(), user.id);
     } else {
-      const nextRole = user.role === "stakeholder" ? "stakeholder" : "requester";
       db.prepare(
-        "UPDATE users SET role = ?, team = ?, updated_at = ? WHERE id = ?"
-      ).run(nextRole, parsed.data.team, new Date().toISOString(), user.id);
+        "UPDATE users SET role = 'requester', team = ?, updated_at = ? WHERE id = ?"
+      ).run(parsed.data.team, new Date().toISOString(), user.id);
     }
 
     const row = db

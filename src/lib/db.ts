@@ -395,13 +395,6 @@ function initSchema(
           "product",
           "Product",
         ],
-        [
-          "stakeholder-david",
-          `david@${allowedDomain}`,
-          "David Osei",
-          "stakeholder",
-          "Ops",
-        ],
       ];
       for (const [id, email, name, role, team] of seedUsers) {
         insertUser.run(

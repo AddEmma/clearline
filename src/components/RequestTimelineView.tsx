@@ -37,6 +37,7 @@ interface RequestTimelineViewProps {
   today: string;
   activePersona: Persona;
   onSelectRequest: (req: RequestRecord, openTriage?: boolean) => void;
+  tourZoom?: ZoomMode;
 }
 
 const MONTH_MAP: Record<string, number> = {
@@ -254,8 +255,10 @@ export function RequestTimelineView({
   today,
   activePersona,
   onSelectRequest,
+  tourZoom,
 }: RequestTimelineViewProps) {
   const [zoom, setZoom] = useState<ZoomMode>("all");
+  const effectiveZoom = tourZoom ?? zoom;
   const [visibleLimit, setVisibleLimit] = useState(20);
   const [closedOpen, setClosedOpen] = useState(false);
   const isProduct = activePersona.role === "product";
@@ -314,9 +317,9 @@ export function RequestTimelineView({
     const upcomingEntries = allEntries.filter((e) => e.kind !== "overdue");
     const overdueEntries = allEntries.filter((e) => e.kind === "overdue");
     const filtered =
-      zoom === "upcoming"
+      effectiveZoom === "upcoming"
         ? upcomingEntries
-        : zoom === "overdue"
+        : effectiveZoom === "overdue"
           ? overdueEntries
           : allEntries;
 
@@ -326,11 +329,11 @@ export function RequestTimelineView({
     let maxDate: Date;
     let stepDays: number;
 
-    if (zoom === "upcoming") {
+    if (effectiveZoom === "upcoming") {
       minDate = new Date(todayDate.getTime() - 6 * 86400000);
       maxDate = new Date(todayDate.getTime() + 48 * 86400000);
       stepDays = 7;
-    } else if (zoom === "overdue") {
+    } else if (effectiveZoom === "overdue") {
       const earliest = overdueEntries.reduce<Date | null>((acc, e) => {
         const d = parseIsoUtc(e.startDate);
         if (!d) return acc;
@@ -382,7 +385,7 @@ export function RequestTimelineView({
 
     // Generate clean ticks
     const tickList: AxisTick[] = [];
-    if (zoom === "all") {
+    if (effectiveZoom === "all") {
       // First and 15th of each month for crisp calendar rhythm
       const cur = new Date(
         Date.UTC(minDate.getUTCFullYear(), minDate.getUTCMonth(), 1)
@@ -440,7 +443,7 @@ export function RequestTimelineView({
       todayInRange: isTodayVisible,
       dateToPct: computePct,
     };
-  }, [requests, today, zoom]);
+  }, [requests, today, effectiveZoom]);
 
   const todayLabel = formatWeekdayDayMonth(today);
 
@@ -460,7 +463,7 @@ export function RequestTimelineView({
               { id: "overdue", label: `Overdue (${overdueCount})` },
             ] as const
           ).map((item) => {
-            const active = zoom === item.id;
+            const active = effectiveZoom === item.id;
             return (
               <button
                 key={item.id}
@@ -574,7 +577,7 @@ export function RequestTimelineView({
 
                     // Compute clean card left position clamped so card never clips on the right
                     const anchorPct = dateToPct(entry.startDate);
-                    const CARD_WIDTH_PCT = zoom === "upcoming" ? 44 : 42;
+                    const CARD_WIDTH_PCT = effectiveZoom === "upcoming" ? 44 : 42;
                     const clampedLeft = Math.max(
                       1.5,
                       Math.min(anchorPct, 98.5 - CARD_WIDTH_PCT)
@@ -751,7 +754,7 @@ export function RequestTimelineView({
           const style = KIND_STYLES[kind];
           const prev = visibleEntries[idx - 1];
           const showTodayDivider =
-            zoom === "all" &&
+            effectiveZoom === "all" &&
             kind !== "overdue" &&
             (!prev || prev.kind === "overdue");
 

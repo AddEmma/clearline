@@ -9,6 +9,8 @@ interface UsersManagementModalProps {
   open: boolean;
   onClose: () => void;
   currentUserId: string;
+  tourUsers?: AuthUser[];
+  tourEmbedded?: boolean;
 }
 
 const USER_TEAM_OPTIONS = [...TEAMS, "Product"] as const;
@@ -17,6 +19,8 @@ export function UsersManagementModal({
   open,
   onClose,
   currentUserId,
+  tourUsers,
+  tourEmbedded = false,
 }: UsersManagementModalProps) {
   const [users, setUsers] = useState<AuthUser[]>([]);
   const [loading, setLoading] = useState(false);
@@ -43,17 +47,23 @@ export function UsersManagementModal({
 
   useEffect(() => {
     if (!open) return;
+    if (tourUsers) {
+      setUsers(tourUsers);
+      setLoading(false);
+      setError(null);
+      return;
+    }
     void loadUsers();
-  }, [open, loadUsers]);
+  }, [open, loadUsers, tourUsers]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || tourEmbedded) return;
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") onClose();
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onClose]);
+  }, [open, onClose, tourEmbedded]);
 
   async function updateUser(
     id: string,
@@ -92,7 +102,9 @@ export function UsersManagementModal({
       aria-labelledby="users-modal-title"
     >
       <div
-        className="animate-scale-in flex max-h-[calc(100vh-2rem)] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)]"
+        className={`animate-scale-in flex w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] ${
+          tourEmbedded ? "max-h-[88%]" : "max-h-[calc(100vh-2rem)]"
+        }`}
         style={{ boxShadow: "var(--shadow-popover)" }}
         onClick={(e) => e.stopPropagation()}
       >
@@ -188,7 +200,6 @@ export function UsersManagementModal({
                         className="h-8 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2 text-xs font-medium text-[var(--text-primary)] outline-none focus:border-[var(--accent)] disabled:opacity-60"
                       >
                         <option value="requester">Requester</option>
-                        <option value="stakeholder">Stakeholder / Lead</option>
                         <option value="product">Product Team</option>
                       </select>
 

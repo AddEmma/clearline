@@ -89,7 +89,7 @@ const SECTION_HEADINGS: Record<
   assistant: {
     title: "AI Feature Request Assistant",
     subtitle:
-      "Describe your idea, answer up to 3 targeted follow-up questions if needed, and review & approve the structured request before submitting.",
+      "Describe the feature you need and the assistant will draft your request form — asking only if something needs clarification. Make sure you review the form before submitting.",
   },
   guide: {
     title: "Status Guide",
@@ -136,7 +136,7 @@ export function RequestTrackerApp({
   const [submitOpen, setSubmitOpen] = useState(false);
   const [tourOpen, setTourOpen] = useState(false);
   const [switchingDemoRole, setSwitchingDemoRole] = useState<
-    "product-benjamina" | "product-emmanuel" | "ops" | "stakeholder" | null
+    "product-benjamina" | "product-emmanuel" | "ops" | null
   >(null);
 
   const [activeRequestId, setActiveRequestId] = useState<string | null>(null);
@@ -589,9 +589,7 @@ export function RequestTrackerApp({
   }, []);
 
   const handleSwitchDemoRole = useCallback(
-    async (
-      target: "product-benjamina" | "product-emmanuel" | "ops" | "stakeholder"
-    ) => {
+    async (target: "product-benjamina" | "product-emmanuel" | "ops") => {
       setSwitchingDemoRole(target);
       try {
         const payload =
@@ -609,9 +607,7 @@ export function RequestTrackerApp({
                   team: "Product",
                   role: "product",
                 }
-              : target === "stakeholder"
-                ? { name: "David Osei", team: "Ops", role: "stakeholder" }
-                : { name: "Rashida", team: "Ops", role: "requester" };
+              : { name: "Rashida", team: "Ops", role: "requester" };
         const res = await fetch("/api/auth/demo", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -924,7 +920,7 @@ export function RequestTrackerApp({
                 Select your department
               </h2>
               <p className="mt-1 text-xs leading-[18px] text-[var(--text-secondary)]">
-                Clearline will show requests belonging to your department.
+                Vitara Requests will show requests belonging to your department.
               </p>
             </div>
 

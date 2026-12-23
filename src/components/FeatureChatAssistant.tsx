@@ -16,7 +16,6 @@ import {
   CheckCircle2,
   ClipboardList,
   ExternalLink,
-  Lock,
   MessageSquarePlus,
   Pencil,
   RotateCcw,
@@ -25,6 +24,7 @@ import {
   User,
   Zap,
 } from "lucide-react";
+import { formatShortDate } from "@/lib/rules";
 import {
   PRIORITIES,
   type Persona,
@@ -56,10 +56,31 @@ function resolvePriority(urgency: string): PriorityLevel {
   return "Not yet assigned";
 }
 
+export interface TourChatSnapshot {
+  embedded?: boolean;
+  phase: "chatting" | "review" | "submitted";
+  messages: Array<{
+    role: "user" | "assistant";
+    text: string;
+    similarRequests?: Array<{
+      id: string;
+      title: string;
+      stage: string;
+      status: string;
+    }>;
+  }>;
+  questionsAsked?: number;
+  draft?: Partial<DraftFields>;
+  isEditingReview?: boolean;
+  submittedId?: string;
+  scrollTop?: number;
+}
+
 interface FeatureChatAssistantProps {
   activePersona: Persona;
   onSubmitted: (created: RequestRecord) => void;
   onOpenRequest: (requestId: string) => void;
+  tourSnapshot?: TourChatSnapshot;
 }
 
 const NOT_SPECIFIED = "Not specified";
@@ -132,7 +153,7 @@ const FORM_FIELDS: readonly FieldDef[] = [
   },
   {
     key: "department",
-    label: "Team / Department",
+    label: "Department",
     max: 200,
     long: false,
     required: true,
@@ -194,6 +215,13 @@ const FORM_FIELDS: readonly FieldDef[] = [
     required: false,
   },
   {
+    key: "target_date",
+    label: "Requested Timeline (target date)",
+    max: 40,
+    long: false,
+    required: false,
+  },
+  {
     key: "constraints",
     label: "Constraints or Additional Notes",
     max: 8000,
@@ -217,7 +245,8 @@ const REVIEW_SECTIONS: ReadonlyArray<{
   { num: 7, key: "desired_outcome", label: "Expected Outcome", fullWidth: true },
   { num: 8, key: "platform", label: "Platform / System Affected", fullWidth: false },
   { num: 9, key: "urgency", label: "Priority / Urgency", fullWidth: false },
-  { num: 10, key: "constraints", label: "Constraints or Additional Notes", fullWidth: true },
+  { num: 10, key: "target_date", label: "Requested Timeline", fullWidth: false },
+  { num: 11, key: "constraints", label: "Constraints or Additional Notes", fullWidth: true },
 ];
 
 const REQUIRED_KEYS: ReadonlyArray<keyof DraftFields> = FORM_FIELDS.filter(
@@ -379,6 +408,7 @@ export function FeatureChatAssistant({
   activePersona,
   onSubmitted,
   onOpenRequest,
+  tourSnapshot,
 }: FeatureChatAssistantProps) {
   const [conversationId, setConversationId] = useState("");
   const [submissionToken, setSubmissionToken] = useState("");
@@ -400,18 +430,18 @@ export function FeatureChatAssistant({
   const [aiModel, setAiModel] = useState("Smart Local Assistant");
 
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
+  const chatScrollRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const busyRef = useRef(false);
   const personaRef = useRef(activePersona);
   personaRef.current = activePersona;
 
-  const isStakeholder = activePersona.role === "stakeholder";
-
   const scrollToBottom = useCallback(() => {
+    if (tourSnapshot) return;
     requestAnimationFrame(() => {
       scrollEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
     });
-  }, []);
+  }, [tourSnapshot]);
 
   useEffect(() => {
     scrollToBottom();
@@ -492,11 +522,6 @@ export function FeatureChatAssistant({
 
   const boot = useCallback(
     async (persona: Persona) => {
-      if (persona.role === "stakeholder") {
-        setPhase("chatting");
-        return;
-      }
-
       const saved = readStored(persona.id);
       if (saved && saved.conversationId) {
         setPhase("loading");
@@ -627,8 +652,33 @@ export function FeatureChatAssistant({
   );
 
   useEffect(() => {
+    if (tourSnapshot) return;
     void boot(activePersona);
-  }, [activePersona.id, activePersona.role]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [activePersona.id, activePersona.role, tourSnapshot]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!tourSnapshot) return;
+    setMessages(tourSnapshot.messages);
+    setPhase(tourSnapshot.phase);
+    setQuestionsAsked(tourSnapshot.questionsAsked ?? 0);
+    setReviewOpen(tourSnapshot.phase === "review");
+    setIsEditingReview(Boolean(tourSnapshot.isEditingReview));
+    setDraft(
+      tourSnapshot.draft
+        ? mergePersonaDefaults(tourSnapshot.draft, activePersona)
+        : null
+    );
+    setSubmittedId(tourSnapshot.submittedId ?? "");
+    setChatError(null);
+    setFormError(null);
+    if (tourSnapshot.scrollTop !== undefined) {
+      requestAnimationFrame(() => {
+        if (chatScrollRef.current) {
+          chatScrollRef.current.scrollTop = tourSnapshot.scrollTop ?? 0;
+        }
+      });
+    }
+  }, [tourSnapshot, activePersona]);
 
   const deliverMessage = useCallback(
     async (
@@ -905,26 +955,11 @@ export function FeatureChatAssistant({
           : 1;
   const composerOpen = phase === "chatting" || phase === "review";
 
-  if (isStakeholder) {
-    return (
-      <div className="flex flex-col items-center justify-center rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-6 py-14 text-center">
-        <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-muted)]">
-          <Lock className="h-5 w-5" aria-hidden="true" />
-        </div>
-        <h2 className="mt-4 font-display text-base font-semibold text-[var(--text-primary)]">
-          Read-only persona active
-        </h2>
-        <p className="mt-1.5 max-w-md text-xs leading-[19px] text-[var(--text-secondary)]">
-          Switch to a Requester or Product Team persona in the bottom-left
-          switcher to start a guided AI discovery session and submit requests.
-        </p>
-      </div>
-    );
-  }
-
   return (
     <div
-      className="flex h-[calc(100dvh-165px)] min-h-[520px] flex-col overflow-hidden rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]"
+      className={`flex flex-col overflow-hidden rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] ${
+        tourSnapshot?.embedded ? "h-[545px]" : "h-[calc(100dvh-165px)] min-h-[520px]"
+      }`}
       style={{ boxShadow: "var(--shadow-card)" }}
     >
       {/* Assistant Header & 4-Step Workflow */}
@@ -1046,6 +1081,7 @@ export function FeatureChatAssistant({
 
       {/* Chat Stream */}
       <div
+        ref={chatScrollRef}
         className="flex-1 space-y-4 overflow-y-auto overscroll-contain bg-[var(--bg-canvas)] px-4 py-5 sm:px-6"
         aria-live="polite"
       >
@@ -1086,7 +1122,7 @@ export function FeatureChatAssistant({
                   <div className="pl-9">
                     <div className="max-w-xl overflow-hidden rounded-xl border border-[var(--accent-border)] bg-[var(--accent-soft)]/50">
                       <div className="flex items-center justify-between border-b border-[var(--accent-border)]/60 px-3.5 py-2 text-[11px] font-semibold text-[var(--accent-text)]">
-                        <span>Related requests already in Clearline</span>
+                        <span>Related requests already in Vitara Requests</span>
                         <span className="font-mono text-[10px] opacity-80">
                           {msg.similarRequests.length} match
                           {msg.similarRequests.length === 1 ? "" : "es"}
@@ -1139,35 +1175,18 @@ export function FeatureChatAssistant({
                   </div>
                 )}
 
-              {/* 1-Click Quick-Reply Chips on the latest active assistant question */}
+              {/* Only allow restarting if the assistant explicitly paused on a cancel */}
               {isLatestAssistant &&
                 msg.quickReplies &&
-                msg.quickReplies.length > 0 && (
+                msg.quickReplies.includes("Start a new request") && (
                   <div className="flex flex-wrap gap-1.5 pl-9">
-                    {msg.quickReplies.map((chip) => (
-                      <button
-                        key={chip}
-                        type="button"
-                        onClick={() => {
-                          if (chip === "Start a new request") {
-                            void startNewConversation(activePersona);
-                          } else if (
-                            chip === "Generate draft now" ||
-                            chip === "Generate summary now"
-                          ) {
-                            sendTextDirect(
-                              "Generate the feature request now with what I've shared so far.",
-                              true
-                            );
-                          } else {
-                            sendTextDirect(chip, false);
-                          }
-                        }}
-                        className="inline-flex h-8 items-center rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--text-primary)] shadow-xs transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent-text)]"
-                      >
-                        {chip}
-                      </button>
-                    ))}
+                    <button
+                      type="button"
+                      onClick={() => void startNewConversation(activePersona)}
+                      className="inline-flex h-8 cursor-pointer items-center rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--text-primary)] shadow-xs transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent-text)]"
+                    >
+                      Start a new request
+                    </button>
                   </div>
                 )}
             </div>
@@ -1203,7 +1222,7 @@ export function FeatureChatAssistant({
               </p>
               {!chatError.retryable && (
                 <p className="mt-1.5 text-[11px] text-[var(--text-secondary)]">
-                  Your conversation is saved. Contact your Clearline admin if
+                  Your conversation is saved. Contact your Vitara Requests admin if
                   this keeps happening.
                 </p>
               )}
@@ -1232,7 +1251,7 @@ export function FeatureChatAssistant({
             <form
               onSubmit={handleSubmitReview}
               noValidate
-              className="w-full max-w-3xl rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-4 sm:p-5"
+              className="w-full max-w-4xl rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-4 sm:p-5"
               style={{ boxShadow: "var(--shadow-card)" }}
             >
               <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[var(--border-hairline)] pb-3.5">
@@ -1244,8 +1263,8 @@ export function FeatureChatAssistant({
                   </h3>
                   <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
                     {isEditingReview
-                      ? "Update any section below. Leave optional fields blank if unavailable."
-                      : "This request has not been submitted yet. Review the details, edit if needed, then approve to submit."}
+                      ? "Update any section below, then make sure you review the form for accurate data before submitting the request."
+                      : "This request has not been submitted yet. Make sure you review the form for accurate data before submitting the request."}
                   </p>
                   <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--text-secondary)]">
                     <span className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2 py-0.5 font-medium">
@@ -1255,7 +1274,7 @@ export function FeatureChatAssistant({
                       </span>
                     </span>
                     <span className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2 py-0.5 font-medium">
-                      Team:{" "}
+                      Department:{" "}
                       <span className="text-[var(--text-primary)]">
                         {activePersona.role !== "product" &&
                         activePersona.team !== "Product"
@@ -1271,63 +1290,102 @@ export function FeatureChatAssistant({
               </div>
 
               {!isEditingReview ? (
-                <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  {REVIEW_SECTIONS.map((section) => {
-                    const rawVal = draft[section.key]?.trim() ?? "";
-                    const isUrgency = section.key === "urgency";
-                    const resolvedPriority = isUrgency
-                      ? resolvePriority(rawVal)
-                      : "Not yet assigned";
-                    const hasVal = isUrgency
-                      ? resolvedPriority !== "Not yet assigned" || rawVal.length > 0
-                      : rawVal.length > 0;
-                    const urgencyNote =
-                      isUrgency &&
-                      rawVal &&
-                      rawVal.toLowerCase() !== resolvedPriority.toLowerCase()
-                        ? rawVal
-                        : "";
-                    return (
-                      <div
-                        key={section.key}
-                        className={`rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/60 p-3 ${
-                          section.fullWidth ? "sm:col-span-2" : ""
-                        }`}
-                      >
-                        <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--text-muted)]">
-                          <span className="font-mono text-[10px] opacity-80">
-                            {section.num}.
-                          </span>
-                          <span>{section.label}</span>
-                        </div>
-                        <div
-                          className={`mt-1 whitespace-pre-line break-words text-xs leading-[19px] ${
-                            section.key === "title" && hasVal
-                              ? "font-display text-sm font-semibold text-[var(--text-primary)]"
-                              : hasVal
-                                ? "text-[var(--text-primary)]"
-                                : "italic text-[var(--text-muted)]"
-                          }`}
-                        >
-                          {isUrgency
-                            ? resolvedPriority !== "Not yet assigned"
-                              ? resolvedPriority
-                              : rawVal || NOT_SPECIFIED
-                            : hasVal
-                              ? rawVal
-                              : NOT_SPECIFIED}
-                        </div>
-                        {urgencyNote && (
-                          <p className="mt-1 text-[11px] leading-[16px] text-[var(--text-secondary)]">
-                            {urgencyNote}
-                          </p>
-                        )}
-                      </div>
-                    );
-                  })}
+                <div className="mt-4 space-y-3">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    {(() => {
+                      const visibleSections = REVIEW_SECTIONS.filter((section) => {
+                        if (
+                          section.key === "title" ||
+                          section.key === "problem_statement"
+                        ) {
+                          return true;
+                        }
+                        const rawVal = draft[section.key]?.trim() ?? "";
+                        if (section.key === "urgency") {
+                          return (
+                            resolvePriority(rawVal) !== "Not yet assigned" ||
+                            rawVal.length > 0
+                          );
+                        }
+                        return rawVal.length > 0;
+                      });
+                      const hiddenCount =
+                        REVIEW_SECTIONS.length - visibleSections.length;
+
+                      return (
+                        <>
+                          {visibleSections.map((section, idx) => {
+                            const rawVal = draft[section.key]?.trim() ?? "";
+                            const isUrgency = section.key === "urgency";
+                            const isTargetDate = section.key === "target_date";
+                            const resolvedPriority = isUrgency
+                              ? resolvePriority(rawVal)
+                              : "Not yet assigned";
+                            const displayVal = isUrgency
+                              ? resolvedPriority !== "Not yet assigned"
+                                ? resolvedPriority
+                                : rawVal || NOT_SPECIFIED
+                              : isTargetDate &&
+                                  /^\d{4}-\d{2}-\d{2}$/.test(rawVal)
+                                ? formatShortDate(rawVal)
+                                : rawVal || NOT_SPECIFIED;
+                            const hasVal = rawVal.length > 0 || (isUrgency && resolvedPriority !== "Not yet assigned");
+                            const urgencyNote =
+                              isUrgency &&
+                              rawVal &&
+                              rawVal.toLowerCase() !==
+                                resolvedPriority.toLowerCase()
+                                ? rawVal
+                                : "";
+                            return (
+                              <div
+                                key={section.key}
+                                className={`rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/60 p-3 ${
+                                  section.fullWidth ? "sm:col-span-2" : ""
+                                }`}
+                              >
+                                <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--text-muted)]">
+                                  <span className="font-mono text-[10px] opacity-80">
+                                    {idx + 1}.
+                                  </span>
+                                  <span>{section.label}</span>
+                                </div>
+                                <div
+                                  className={`mt-1 whitespace-pre-line break-words text-xs leading-[19px] ${
+                                    section.key === "title" && hasVal
+                                      ? "font-display text-sm font-semibold text-[var(--text-primary)]"
+                                      : hasVal
+                                        ? "text-[var(--text-primary)]"
+                                        : "italic text-[var(--text-muted)]"
+                                  }`}
+                                >
+                                  {displayVal}
+                                </div>
+                                {urgencyNote && (
+                                  <p className="mt-1 text-[11px] leading-[16px] text-[var(--text-secondary)]">
+                                    {urgencyNote}
+                                  </p>
+                                )}
+                              </div>
+                            );
+                          })}
+                          {hiddenCount > 0 && (
+                            <p className="text-[11px] text-[var(--text-muted)] sm:col-span-2">
+                              {hiddenCount} optional field
+                              {hiddenCount === 1 ? "" : "s"} left blank (priority, target timeline, platform, notes, etc.) — click{" "}
+                              <strong className="font-semibold text-[var(--text-secondary)]">
+                                Edit Request
+                              </strong>{" "}
+                              below to fill any in.
+                            </p>
+                          )}
+                        </>
+                      );
+                    })()}
+                  </div>
 
                   {draft.open_questions?.trim() && (
-                    <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/40 p-3 sm:col-span-2">
+                    <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/40 p-3">
                       <div className="text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--text-muted)]">
                         Open Questions
                       </div>
@@ -1429,7 +1487,7 @@ export function FeatureChatAssistant({
                         ) : (
                           <input
                             id={`chat-rv-${field.key}`}
-                            type="text"
+                            type={field.key === "target_date" ? "date" : "text"}
                             maxLength={field.max}
                             placeholder={field.required ? "" : NOT_SPECIFIED}
                             value={isLockedTeam ? activePersona.team : draft[field.key]}
@@ -1443,7 +1501,7 @@ export function FeatureChatAssistant({
                         )}
                         {isLockedTeam && (
                           <p className="mt-1 text-[11px] text-[var(--text-muted)]">
-                            Scoped to your team
+                            Scoped to your department
                           </p>
                         )}
                         {field.hint && (
@@ -1466,6 +1524,20 @@ export function FeatureChatAssistant({
                   <span>{formError}</span>
                 </div>
               )}
+
+              <div
+                className="mt-4 flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium"
+                style={{
+                  backgroundColor: "var(--amber-bg)",
+                  borderColor: "var(--amber-border)",
+                  color: "var(--amber-text)",
+                }}
+              >
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>
+                  Make sure you review the form for accurate data before submitting the request.
+                </span>
+              </div>
 
               <div className="mt-4 flex flex-wrap items-center gap-2.5 border-t border-[var(--border-hairline)] pt-4">
                 <button
@@ -1583,7 +1655,9 @@ export function FeatureChatAssistant({
                     ? "Ask the AI to adjust any section, or approve above..."
                     : phase === "loading"
                       ? "Loading..."
-                      : "Describe the problem or feature idea..."
+                      : messages.some((m) => m.role === "user")
+                        ? "Explain in your own words — include who needs it, the problem today, and expected outcome..."
+                        : "Describe what you need, who it's for, and what problem it solves..."
             }
             aria-label="Your message to the Feature Request Assistant"
             className="min-h-[40px] flex-1 resize-none rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3.5 py-2.5 text-sm leading-[20px] text-[var(--text-primary)] outline-none transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)] focus:bg-[var(--bg-surface)] disabled:opacity-60"

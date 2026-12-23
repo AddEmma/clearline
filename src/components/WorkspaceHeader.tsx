@@ -38,14 +38,14 @@ interface WorkspaceHeaderProps {
   onOpenMobileMenu: () => void;
   onStartTour?: () => void;
   onSwitchDemoRole?: (
-    target: "product-benjamina" | "product-emmanuel" | "ops" | "stakeholder"
+    target: "product-benjamina" | "product-emmanuel" | "ops"
   ) => void;
   switchingDemoRole?:
     | "product-benjamina"
     | "product-emmanuel"
     | "ops"
-    | "stakeholder"
     | null;
+  tourNotifOpen?: boolean;
 }
 
 const BREADCRUMB_MAP: Record<NavSection, { section: string; page: string }> = {
@@ -75,11 +75,13 @@ export function WorkspaceHeader({
   onStartTour,
   onSwitchDemoRole,
   switchingDemoRole = null,
+  tourNotifOpen,
 }: WorkspaceHeaderProps) {
   const [notifOpen, setNotifOpen] = useState(false);
   const [demoMenuOpen, setDemoMenuOpen] = useState(false);
   const notifRef = useRef<HTMLDivElement>(null);
   const demoMenuRef = useRef<HTMLDivElement>(null);
+  const effectiveNotifOpen = tourNotifOpen ?? notifOpen;
 
   useEffect(() => {
     function handleOutside(e: MouseEvent) {
@@ -194,7 +196,7 @@ export function WorkspaceHeader({
                       {
                         id: "product-benjamina" as const,
                         label: "Benjamina (PM)",
-                        sub: "benjamina@vitara.ag · All departments",
+                        sub: "Product Manager · All departments",
                         active:
                           activePersona.role === "product" &&
                           (activePersona.email || "").toLowerCase() ===
@@ -203,7 +205,7 @@ export function WorkspaceHeader({
                       {
                         id: "product-emmanuel" as const,
                         label: "Emmanuel (PM)",
-                        sub: "emmanuel@vitara.ag · All departments",
+                        sub: "Product Manager · All departments",
                         active:
                           activePersona.role === "product" &&
                           (activePersona.email || "").toLowerCase() ===
@@ -216,12 +218,6 @@ export function WorkspaceHeader({
                         active:
                           activePersona.role === "requester" &&
                           activePersona.team === "Ops",
-                      },
-                      {
-                        id: "stakeholder" as const,
-                        label: "Stakeholder / Lead",
-                        sub: "David Osei · Read-only Ops view",
-                        active: activePersona.role === "stakeholder",
                       },
                     ] as const
                   ).map((opt) => (
@@ -320,7 +316,7 @@ export function WorkspaceHeader({
             )}
           </button>
 
-          {notifOpen && (
+          {effectiveNotifOpen && (
             <div
               className="animate-scale-in absolute right-0 z-50 mt-2 w-80 overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] sm:w-96"
               style={{ boxShadow: "var(--shadow-popover)" }}

@@ -140,13 +140,6 @@ export async function POST(request: Request) {
         { status: 401 }
       );
     }
-    if (user.role === "stakeholder") {
-      return NextResponse.json(
-        { error: "Stakeholder accounts have read-only access." },
-        { status: 403 }
-      );
-    }
-
     const body = await request.json().catch(() => null);
     if (!body || typeof body !== "object") {
       return NextResponse.json(

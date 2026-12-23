@@ -696,7 +696,7 @@ export function AvatarInitials({
   size = "sm",
 }: {
   name: string;
-  role?: "requester" | "product" | "stakeholder" | string;
+  role?: "requester" | "product" | string;
   size?: "xs" | "sm" | "md";
 }) {
   const parts = name
@@ -711,9 +711,7 @@ export function AvatarInitials({
   const palette =
     role === "product" || role === "Product Team"
       ? { bg: "var(--accent-soft)", fg: "var(--accent-text)", border: "var(--accent-border)" }
-      : role === "stakeholder" || role === "Stakeholder / Lead"
-        ? { bg: "var(--committed-bg)", fg: "var(--committed-text)", border: "var(--committed-border)" }
-        : { bg: "var(--neutral-bg)", fg: "var(--text-secondary)", border: "var(--border-hairline)" };
+      : { bg: "var(--neutral-bg)", fg: "var(--text-secondary)", border: "var(--border-hairline)" };
 
   const sizeClass =
     size === "xs"
