@@ -1400,92 +1400,116 @@ export function RequestTrackerApp({
               {/* Compact Filter & Sort Toolbar */}
               <div className="flex flex-wrap items-center justify-between gap-2.5">
                 <div className="flex flex-wrap items-center gap-2">
-                  <select
-                    value={statusFilter}
-                    onChange={(e) => {
-                      setStatusFilter(e.target.value as StatusFilter);
-                    }}
-                    aria-label="Filter by status"
-                    className="h-9 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-0 text-xs font-medium text-[var(--text-primary)] outline-none transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] focus:border-[var(--accent)]"
-                  >
-                    <option value="All">Status: All</option>
-                    <option value="Open">Status: Open only</option>
-                    <option value="NeedsAttention">
-                      Needs attention ({scopedCounts.needsUpdate})
-                    </option>
-                    <option value="Compliance">
-                      Compliance check ({scopedCounts.compliance})
-                    </option>
-                    <option value="Unscheduled">
-                      Status: Not scheduled yet
-                    </option>
-                    {canSeeAllTeams ? (
-                      <>
-                        {REQUEST_STATUSES.map((s) => (
-                          <option key={s} value={s}>
-                            {s} ({scopedCounts.byStatus[s] ?? 0})
+                  <div className="relative inline-flex items-center">
+                    <select
+                      value={statusFilter}
+                      onChange={(e) => {
+                        setStatusFilter(e.target.value as StatusFilter);
+                      }}
+                      aria-label="Filter by status"
+                      className="h-9 cursor-pointer appearance-none rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] py-0 pl-3 pr-8 text-xs font-medium text-[var(--text-primary)] outline-none transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] focus:border-[var(--accent)]"
+                    >
+                      <option value="All">Status: All</option>
+                      <option value="Open">Status: Open only</option>
+                      <option value="NeedsAttention">
+                        Needs attention ({scopedCounts.needsUpdate})
+                      </option>
+                      <option value="Compliance">
+                        Compliance check ({scopedCounts.compliance})
+                      </option>
+                      <option value="Unscheduled">
+                        Status: Not scheduled yet
+                      </option>
+                      {canSeeAllTeams ? (
+                        <>
+                          {REQUEST_STATUSES.map((s) => (
+                            <option key={s} value={s}>
+                              {s} ({scopedCounts.byStatus[s] ?? 0})
+                            </option>
+                          ))}
+                        </>
+                      ) : (
+                        <>
+                          {REQUESTER_STAGES.map((s) => (
+                            <option key={s} value={s}>
+                              {s} ({businessStageCounts[s] ?? 0})
+                            </option>
+                          ))}
+                          <option value="Declined">
+                            Declined ({businessStageCounts.Declined ?? 0})
                           </option>
-                        ))}
-                      </>
-                    ) : (
-                      <>
-                        {REQUESTER_STAGES.map((s) => (
-                          <option key={s} value={s}>
-                            {s} ({businessStageCounts[s] ?? 0})
+                          <option value="Withdrawn">
+                            Withdrawn ({businessStageCounts.Withdrawn ?? 0})
                           </option>
-                        ))}
-                        <option value="Declined">
-                          Declined ({businessStageCounts.Declined ?? 0})
-                        </option>
-                        <option value="Withdrawn">
-                          Withdrawn ({businessStageCounts.Withdrawn ?? 0})
-                        </option>
-                      </>
-                    )}
-                  </select>
+                        </>
+                      )}
+                    </select>
+                    <ChevronDown
+                      className="pointer-events-none absolute right-2.5 h-3.5 w-3.5 text-[var(--text-muted)]"
+                      aria-hidden="true"
+                    />
+                  </div>
 
                   {canSeeAllTeams && (
-                    <select
-                      value={selectedTeam}
-                      onChange={(e) =>
-                        setSelectedTeam(e.target.value as "All" | TeamName)
-                      }
-                      aria-label="Filter by department"
-                      className="h-9 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-0 text-xs font-medium text-[var(--text-primary)] outline-none transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] focus:border-[var(--accent)]"
-                    >
-                      <option value="All">Department: All</option>
-                      {TEAMS.map((t) => (
-                        <option key={t} value={t}>
-                          {t} ({teamCounts[t] ?? 0})
-                        </option>
-                      ))}
-                    </select>
+                    <div className="relative inline-flex items-center">
+                      <select
+                        value={selectedTeam}
+                        onChange={(e) =>
+                          setSelectedTeam(e.target.value as "All" | TeamName)
+                        }
+                        aria-label="Filter by department"
+                        className="h-9 cursor-pointer appearance-none rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] py-0 pl-3 pr-8 text-xs font-medium text-[var(--text-primary)] outline-none transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] focus:border-[var(--accent)]"
+                      >
+                        <option value="All">Department: All</option>
+                        {TEAMS.map((t) => (
+                          <option key={t} value={t}>
+                            {t} ({teamCounts[t] ?? 0})
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown
+                        className="pointer-events-none absolute right-2.5 h-3.5 w-3.5 text-[var(--text-muted)]"
+                        aria-hidden="true"
+                      />
+                    </div>
                   )}
 
-                  <select
-                    value={typeFilter}
-                    onChange={(e) =>
-                      setTypeFilter(e.target.value as "All" | RequestType)
-                    }
-                    aria-label="Filter by request type"
-                    className="h-9 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-0 text-xs font-medium text-[var(--text-primary)] outline-none transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] focus:border-[var(--accent)]"
-                  >
-                    <option value="All">Type: All</option>
-                    <option value="feature">Feature</option>
-                    <option value="data_export">Data Export</option>
-                  </select>
+                  <div className="relative inline-flex items-center">
+                    <select
+                      value={typeFilter}
+                      onChange={(e) =>
+                        setTypeFilter(e.target.value as "All" | RequestType)
+                      }
+                      aria-label="Filter by request type"
+                      className="h-9 cursor-pointer appearance-none rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] py-0 pl-3 pr-8 text-xs font-medium text-[var(--text-primary)] outline-none transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] focus:border-[var(--accent)]"
+                    >
+                      <option value="All">Type: All</option>
+                      <option value="feature">Feature</option>
+                      <option value="data_export">Data Export</option>
+                    </select>
+                    <ChevronDown
+                      className="pointer-events-none absolute right-2.5 h-3.5 w-3.5 text-[var(--text-muted)]"
+                      aria-hidden="true"
+                    />
+                  </div>
 
-                  <select
-                    value={sortBy}
-                    onChange={(e) => setSortBy(e.target.value as SortOption)}
-                    aria-label="Sort requests"
-                    className="h-9 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-0 text-xs font-medium text-[var(--text-secondary)] outline-none transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] focus:border-[var(--accent)]"
-                  >
-                    <option value="active">Sort: Active first</option>
-                    <option value="updated">Sort: Recently updated</option>
-                    <option value="newest">Sort: Newest submitted</option>
-                    <option value="id">Sort: Request ID</option>
-                  </select>
+                  <div className="relative inline-flex items-center">
+                    <select
+                      value={sortBy}
+                      onChange={(e) => setSortBy(e.target.value as SortOption)}
+                      aria-label="Sort requests"
+                      className="h-9 cursor-pointer appearance-none rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] py-0 pl-3 pr-8 text-xs font-medium text-[var(--text-secondary)] outline-none transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] focus:border-[var(--accent)]"
+                    >
+                      <option value="active">Sort: Active first</option>
+                      <option value="updated">Sort: Recently updated</option>
+                      <option value="newest">Sort: Newest submitted</option>
+                      <option value="id">Sort: Request ID</option>
+                    </select>
+                    <ChevronDown
+                      className="pointer-events-none absolute right-2.5 h-3.5 w-3.5 text-[var(--text-muted)]"
+                      aria-hidden="true"
+                    />
+                  </div>
 
                   {hasActiveFilters && (
                     <button
