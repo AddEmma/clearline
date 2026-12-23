@@ -8,6 +8,7 @@ import {
   getAppBaseUrl,
   isAllowedOrgEmail,
   isGoogleOAuthConfigured,
+  isProductAdminEmail,
   normalizeEmail,
   type RawUserRow,
 } from "@/lib/auth";
@@ -95,6 +96,8 @@ export async function GET(request: Request) {
 
     const db = getDb();
     const nowIso = new Date().toISOString();
+    const isAdminEmail = isProductAdminEmail(email);
+    const showPickerForAdmin = email === "emmanuel@vitara.ag";
     let userRow = db
       .prepare("SELECT * FROM users WHERE email = ? LIMIT 1")
       .get(email) as unknown as RawUserRow | undefined;
@@ -111,11 +114,29 @@ export async function GET(request: Request) {
           .prepare("SELECT * FROM users WHERE id = ? LIMIT 1")
           .get(userRow.id) as unknown as RawUserRow;
       }
+      if (showPickerForAdmin) {
+        db.prepare(
+          "UPDATE users SET role = 'requester', team = 'Not stated', updated_at = ? WHERE id = ?"
+        ).run(nowIso, userRow.id);
+        userRow = db
+          .prepare("SELECT * FROM users WHERE id = ? LIMIT 1")
+          .get(userRow.id) as unknown as RawUserRow;
+      } else if (
+        isAdminEmail &&
+        (userRow.role !== "product" || userRow.team !== "Product")
+      ) {
+        db.prepare(
+          "UPDATE users SET role = 'product', team = 'Product', updated_at = ? WHERE id = ?"
+        ).run(nowIso, userRow.id);
+        userRow = db
+          .prepare("SELECT * FROM users WHERE id = ? LIMIT 1")
+          .get(userRow.id) as unknown as RawUserRow;
+      }
     } else {
       const id = `g-${crypto.randomUUID().slice(0, 12)}`;
       const displayName = profile.name?.trim() || email.split("@")[0];
-      const initialRole = "requester";
-      const initialTeam = "Not stated";
+      const initialRole = isAdminEmail && !showPickerForAdmin ? "product" : "requester";
+      const initialTeam = isAdminEmail && !showPickerForAdmin ? "Product" : "Not stated";
       db.prepare(
         `INSERT INTO users (
           id, email, name, password_hash, role, team, google_sub, is_active, created_at, updated_at
