@@ -13,7 +13,7 @@ const globalForDb = globalThis as unknown as {
   __requestTrackerDemoSchemaVersion?: number;
 };
 
-const SCHEMA_VERSION = 14;
+const SCHEMA_VERSION = 15;
 
 const DEMO_SEED_ID_MAP: Record<string, string> = {
   "ops-rashida": "demo-rashida-ops",
@@ -303,6 +303,146 @@ function initSchema(
       db.prepare(
         "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('sync_product_admins_v1', '1')"
       ).run();
+    }
+  }
+
+  // Opt-in one-time seed for the live O1 lead review request (Benjamin & Zoumana)
+  if (!isDemo && process.env.SEED_LEAD_REVIEW_REQUEST === "true") {
+    const seededO1 = db
+      .prepare("SELECT value FROM app_meta WHERE key = 'seed_lead_review_o1_v1'")
+      .get() as { value: string } | undefined;
+
+    if (!seededO1) {
+      const existingO1 = db
+        .prepare("SELECT id FROM requests WHERE id = 'O1' LIMIT 1")
+        .get() as { id: string } | undefined;
+
+      if (!existingO1) {
+        const releaseNote =
+          "Vitara Request Tracker is now live for review! Includes the 6-column Board, List & Timeline views, AI Feature Request Assistant, structured Feature & Data Export forms, Compliance Screening, Insights Dashboard, Quick Tour, and requester-only email notifications.";
+        const featureDetails = JSON.stringify({
+          kind: "feature",
+          expectedOutcome:
+            "Every department has a single portal to submit requests, track honest status and delivery dates, and receive email updates when Product moves their request forward.",
+          similarModel: "Linear-style Board + Timeline with audit history",
+          consequencesIfNotImplemented:
+            "Requests stay scattered across chat and email, creating repeated manual follow-ups and unclear delivery expectations.",
+          requestedTimeline: "2026-12-23",
+        });
+
+        db.exec("BEGIN TRANSACTION;");
+        try {
+          db.prepare(
+            `INSERT INTO requests (
+              id, title, problem, team, requester_name, requester_id, source,
+              status, priority, roadmap_link, timing_type, timing_label, timing_end_date,
+              next_review_label, next_review_date, compliance_status, compliance_note,
+              compliance_screened_by, compliance_screened_at, latest_update_summary,
+              latest_update_at, submitted_at, updated_at, conversation_id, submission_token,
+              discovery_details_json, dev_stage, released_at, release_note, displaced_by_id,
+              request_type, request_details_json
+            ) VALUES (
+              ?, ?, ?, ?, ?, ?, ?,
+              ?, ?, ?, ?, ?, ?,
+              NULL, NULL, ?, ?,
+              ?, ?, ?,
+              ?, ?, ?, NULL, NULL,
+              NULL, ?, ?, ?, NULL,
+              'feature', ?
+            )`
+          ).run(
+            "O1",
+            "Internal Request Tracking & Timing Portal",
+            "Departments submit feature and data export requests across scattered messages, making it hard to see real status, distinguish rough estimates from committed delivery dates, or track why priorities shift.",
+            "Ops",
+            "Benjamin & Zoumana",
+            "lead-review-requester",
+            "Leadership feature request",
+            "Done",
+            "High",
+            "Q4 Product Ops Launch",
+            "delivered",
+            "23 Dec 2026",
+            "2026-12-23",
+            "cleared",
+            "Google Workspace @vitara.ag domain lock, role-scoped visibility, and audit logging verified.",
+            "Product Team",
+            "2026-12-20",
+            releaseNote,
+            "2026-12-23",
+            "2026-12-10",
+            "2026-12-23",
+            "live",
+            "2026-12-23",
+            releaseNote,
+            featureDetails
+          );
+
+          const insertUpdate = db.prepare(
+            `INSERT INTO request_updates (
+              request_id, editor_name, editor_role, action_type, changes_json, reason, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)`
+          );
+          insertUpdate.run(
+            "O1",
+            "Benjamin & Zoumana",
+            "Leadership",
+            "submitted",
+            JSON.stringify([
+              { field: "Status", from: "—", to: "Submitted" },
+              { field: "Priority", from: "—", to: "High" },
+            ]),
+            "Initial request to build a centralized internal request tracking and honest timing portal for all departments.",
+            "2026-12-10"
+          );
+          insertUpdate.run(
+            "O1",
+            "Emmanuel",
+            "Product Team",
+            "updated",
+            JSON.stringify([
+              { field: "Status", from: "Submitted", to: "Planned" },
+              {
+                field: "Timing",
+                from: "Not estimated",
+                to: "Committed: 23 Dec 2026",
+              },
+              { field: "Compliance", from: "Not started", to: "Cleared" },
+            ]),
+            "Scoped against PRD requirements, cleared @vitara.ag security review, and committed to Q4 launch.",
+            "2026-12-16"
+          );
+          insertUpdate.run(
+            "O1",
+            "Emmanuel",
+            "Product Team",
+            "updated",
+            JSON.stringify([
+              { field: "Status", from: "Planned", to: "Done" },
+              { field: "Dev stage", from: "None", to: "Live in Production" },
+              {
+                field: "Timing",
+                from: "Committed: 23 Dec 2026",
+                to: "Delivered",
+              },
+            ]),
+            releaseNote,
+            "2026-12-23"
+          );
+
+          db.prepare(
+            "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('seed_lead_review_o1_v1', '1')"
+          ).run();
+          db.exec("COMMIT;");
+        } catch (err) {
+          db.exec("ROLLBACK;");
+          throw err;
+        }
+      } else {
+        db.prepare(
+          "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('seed_lead_review_o1_v1', '1')"
+        ).run();
+      }
     }
   }
 
