@@ -1,15 +1,109 @@
-# Vitara Requests — Request Tracker
+# Vitara — Request Tracker
 
-A full-stack **Request Tracking** web application built with **Next.js (App Router)**, **TypeScript**, **Tailwind CSS**, and **SQLite** (`node:sqlite` — zero native addon setup).
+A full-stack internal **Request Tracking & Honest Timing** web application branded with the **Treesyt** theme (`#1AB373`) and built with **Next.js 15 (App Router)**, **React 19**, **TypeScript**, **Tailwind CSS 4**, and built-in **SQLite** (`node:sqlite` — zero native addon setup).
 
-Every requester can answer three questions without asking the product team:
+Every department requester can answer three questions without chasing the Product Team:
 1. **Was my request logged?**
 2. **What is happening with it?**
 3. **When should I expect it — or the next decision about it?**
 
 ---
 
-## Quick Start
+## How It Works
+
+### 1. Sign-In, Onboarding & Deep-Links
+- **Production Auth:** Google Workspace SSO strictly locked to `@vitara.ag` (configurable via `ALLOWED_EMAIL_DOMAIN`).
+  - First-time department users pick their department once (`Ops`, `Logistics`, `Finance`, `BD`, or `HR`); returning users keep their saved department and role across logins.
+  - `PRODUCT_ADMIN_EMAILS` (`benjamina@vitara.ag`, `emmanuel@vitara.ag`) unlock **Product Manager** access. (`emmanuel@vitara.ag` gets the department picker on Google Sign-In to switch between PM and requester testing; other PM admins route straight to the Product Team workspace.)
+- **Deep-Link Preservation:** Clicking **`View request <ID>`** from an email (`/?request=O1`) while signed out preserves the target path through Google OAuth (`cl_oauth_next` `httpOnly` cookie, validated against open redirects) and opens the request detail modal automatically after sign-in. Matching is case-insensitive and surfaces clear not-found / out-of-scope feedback.
+- **Isolated Demo Sandbox:** Click **Demo** on `/login` to enter a separate SQLite database (`data/request-tracker-demo.db`) pre-seeded with sample requests. Demo sessions cannot mutate production users, reset production data, trigger external webhooks, or send real emails.
+
+### 2. Request Lifecycle & Triage
+1. **Submit (Department Requesters only):** Submit via the guided **New Request** modal (minimal-friction **Feature Request** or 3-step **Data Export Request** with confidentiality acknowledgements and optional file attachments) or the conversational **AI Feature Request Assistant**. Product Managers and Stakeholders cannot submit requests on someone else's behalf.
+2. **Triage & Update (Product Team):** Open any request to set lifecycle status (`Submitted`, `Under review`, `Backlog`, `Planned`, `In progress`, `Done`, `Declined`, `Withdrawn`), priority, developer/release stage, compliance screening, **honest timing**, and a **mandatory audit reason** for every change.
+3. **Track & Audit (All Roles):** Opens on the **Board** view by default, with quick switching to **List**, **Timeline**, and **Dashboard**. Requesters can withdraw their own open requests with a required reason; all history is retained.
+
+### 3. Notifications (In-App + Requester-Only Email + Optional Webhook)
+- **In-App Bell Alerts:** Real-time alerts (refreshing on focus, visibility change, and every 45s) for **Product Team** (new submissions & withdrawals) and **Requesters** (material status, timing, dev stage, decline, and Live updates).
+- **Resend Email Notifications (Requesters Only):** Powered directly by the Resend HTTPS API (`POST https://api.resend.com/emails`, zero extra npm packages).
+  - Sent **strictly to department requesters** (`role = 'requester'`) on `updated`, `declined`, and `live` events — Product Team and Stakeholders are never emailed (`submitted` and `withdrawn` stay in-app).
+  - Includes the stacked **Vitara / Request Tracker** header, status pill, Department / Status / Timing / Latest update summary table, and a Treesyt green **`View request <ID>`** button.
+  - Per-user **Email notifications** On/Off toggle (ON by default, persisted in SQLite `users.email_notifications_enabled`) and a 1-click **`Send test email`** button inside the bell menu for real requester accounts.
+  - Completely disabled in **Demo Mode**.
+- **Optional External Webhook:** Setting `NOTIFICATION_WEBHOOK_URL` sends non-blocking JSON alerts (Slack, Teams, or generic incoming webhook) on submissions, updates, declines, withdrawals, and Live releases (disabled in Demo Mode).
+
+---
+
+## Roles & Visibility
+
+| Role | Scope | Capabilities |
+| --- | --- | --- |
+| **Department Requester** | Own department only (`Ops`, `Logistics`, `Finance`, `BD`, `HR`) | Submit Feature & Data Export requests, use the AI Assistant, attach files, track progress across 7 clear stages, manage email notification preference / test email, and withdraw own open requests. |
+| **Stakeholder / Lead** | All departments (**read-only**) | Inspect all 8 statuses, distinguish `Under review` vs. `Planned`, view Dashboard & Weekly Digest, and audit timing changes without write, admin, or email-notification controls. |
+| **Product Team** | All departments | Full triage & prioritization, edit status/dev stage/timing, set mandatory **Next review** dates when `Not estimated`, screen compliance, manage users & roles, edit PRD §8 targets, preview the AI Assistant (**Preview Mode** with dismissible banner & **Copy draft brief**), and share Weekly Digests. |
+
+---
+
+## Key Features
+
+- **Default Board View (+ List & Timeline):** Opens straight to the **Board** (`Board` / `List` / `Timeline` tabs; explicit switches persist in `localStorage` under `vi-view-mode-v2`). Requesters see 6 chronological columns (`Review & Planned` displays explicit `Under review` / `Planned` pills on every card).
+- **Honest Timing:**
+  - **Not estimated** — requires an explicit **Next review** cycle or date when saving an open request.
+  - **Estimate** — dashed-border provisional date window that can shift when priorities change.
+  - **Committed** — solid green pill with shield icon, enforced server-side for **Planned** or **In progress** requests only.
+  - **Delivered** — calm completed label for **Done / Live** requests.
+- **Automatic `Needs update` Flagging:** Open requests missing a review date, or whose review/estimate/committed date has passed, automatically surface an amber badge and filter.
+- **Prominent Latest Update & Audit History:** Request detail modal surfaces the latest update (plus Decline/Withdrawal reason) and default-open immutable history recording date, editor, role, before → after changes, and explanation.
+- **AI Feature Request Assistant:** Uses OpenRouter (`OPENROUTER_API_KEY`) or a built-in local fallback. Handles casual greetings (`Hi`, `Hello`, `Test`) without burning follow-ups, checks similar existing requests, and drafts structured briefs. Product Managers see a clear **PM Preview** mode (`1 Test intake → 2 Clarify → 3 Preview & Copy Brief`) with a dismissible info banner.
+- **Analytics Dashboard, PRD §8 Targets & Weekly Digest:** Tracks timing coverage, reason coverage, schedule shifts, upcoming reviews, persisted **Launch Baselines & Success Targets** (`GET`/`PATCH /api/analytics/targets`), and one-click **Weekly Update Digest** (copy, Markdown download, optional `DIGEST_WEBHOOK_URL`).
+- **Interactive Quick Tour:** Built-in role-specific walkthrough showcasing Dashboard, submission, AI Assistant, Board, Timeline, Request Details, and **In-App & Email Notifications** (with animated toggle preview).
+- **Treesyt Branding:** Uses `/treesyt-logo.png`, `src/app/icon.png` favicon, **Vitara / Request Tracker** lockup, and light/dark Treesyt green palettes (`#159962` light / `#1ab373` dark).
+
+---
+
+## Architecture & Data Model
+
+### Dual SQLite Databases (`node:sqlite`, Schema v15)
+- **Production:** `${DATA_DIR}/request-tracker.db` (defaults to `./data/request-tracker.db`; mount `/data` volume on Railway).
+- **Demo Sandbox:** `${DATA_DIR}/request-tracker-demo.db` (auto-seeded with realistic requests).
+- **Attachments:** `${DATA_DIR}/uploads/` (production) and `${DATA_DIR}/uploads-demo/` (demo).
+- **Key Tables:** `requests`, `request_updates`, `notifications`, `users` (includes `email_notifications_enabled`), `sessions`, `conversation_messages`, `request_attachments`, `app_meta`.
+
+### API Routes (`src/app/api/`)
+- **Auth:** `google`, `google/callback`, `demo`, `me`, `logout` *(plus server-only `login` & `register` domain-locked endpoints)*
+- **Requests:** `GET`/`POST /api/requests`, `PATCH /api/requests/[id]`, `POST /api/requests/[id]/withdraw`, `POST /api/requests/[id]/attachments`, `GET`/`DELETE /api/requests/[id]/attachments/[attachmentId]`
+- **AI Assistant:** `POST /api/chat/start`, `POST /api/chat/send`, `POST /api/chat/submit`, `GET /api/chat/[conversationId]`
+- **Notifications:** `GET`/`PATCH`/`POST /api/notifications` *(fetch alerts, mark read, toggle requester email preference, send requester test email)*
+- **Analytics & Digest:** `GET`/`PATCH /api/analytics/targets`, `GET`/`POST /api/digest`
+- **Admin & Sandbox:** `GET /api/users`, `PATCH /api/users/[id]`, `POST /api/reset` *(demo-only; blocked in production)*
+
+---
+
+## Environment Variables
+
+Copy `.env.example` to `.env.local` for local development (or configure in **Railway → Variables**):
+
+| Variable | Required | Description |
+| --- | --- | --- |
+| `ALLOWED_EMAIL_DOMAIN` | Yes | Organization domain lock for Google SSO (default: `vitara.ag`). |
+| `NEXT_PUBLIC_APP_URL` | Yes | Canonical app URL used for Google OAuth callbacks and email **`View request`** links. |
+| `GOOGLE_CLIENT_ID` | Yes (prod) | Google OAuth 2.0 Web Client ID. |
+| `GOOGLE_CLIENT_SECRET` | Yes (prod) | Google OAuth 2.0 Web Client Secret. |
+| `PRODUCT_ADMIN_EMAILS` | Optional | Comma-separated `@vitara.ag` emails granted Product Team access. |
+| `RESEND_API_KEY` | Optional | Resend API key (`re_...`) to enable requester email notifications & test emails. |
+| `EMAIL_FROM` | Optional | Verified sender address (e.g. `Vitara Request Tracker <requests@updates.vitara.ag>`; defaults to `onboarding@resend.dev` for testing). |
+| `OPENROUTER_API_KEY` | Optional | Enables LLM-powered AI Assistant (falls back to built-in local assistant when omitted). |
+| `OPENROUTER_MODEL` | Optional | OpenRouter model ID (default: `openrouter/auto`). |
+| `NOTIFICATION_WEBHOOK_URL` | Optional | Incoming webhook URL for non-blocking per-event Slack/Teams alerts (disabled in Demo Mode). |
+| `DIGEST_WEBHOOK_URL` | Optional | Incoming webhook URL for 1-click Weekly Update Digest posting (simulated in Demo Mode). |
+| `DATA_DIR` | Optional | Persistent directory for SQLite DBs and uploads (e.g. `/data` on Railway; defaults to `./data`). |
+| `SEED_LEAD_REVIEW_REQUEST` | Optional | Opt-in one-time seed (`"true"`) to create the live `O1` lead review request if absent. |
+
+---
+
+## Quick Start & Verification
+
+> **Runtime:** Node.js `22.13+` (built-in `node:sqlite`).
 
 ```bash
 npm install
@@ -19,46 +113,22 @@ npm run dev
 
 Open [http://localhost:3000](http://localhost:3000).
 
-> **Runtime:** Requires Node.js 22.13+ (uses built-in `node:sqlite`).
-
-### Authentication & Demo Sandbox
-
-- **Production:** Google Workspace SSO restricted to `@vitara.ag` (configurable via `ALLOWED_EMAIL_DOMAIN`). Returning users keep their assigned department and role across sign-ins.
-- **Demo Mode:** Click **Demo** on the login page to launch an isolated SQLite sandbox (`data/request-tracker-demo.db`) pre-seeded with realistic requests. Demo sessions cannot mutate production users or reset production data.
-
----
-
-## Roles & Visibility
-
-| Role | Scope | Capabilities |
-| --- | --- | --- |
-| **Department Requester** | Own department only (`Ops`, `Logistics`, `Finance`, `BD`, `HR`) | Submit Feature & Data Export requests, use the AI Assistant, attach files, track progress across 7 clear stages, and withdraw their own open requests. |
-| **Stakeholder / Lead** | All departments (**read-only**) | Inspect all 8 PRD statuses, distinguish `Under review` vs. `Planned`, view Dashboard & Weekly Digest, and track timing changes without write/admin permissions. |
-| **Product Team** | All departments | Full triage & prioritization, edit status/dev stage/timing, set or update **Next review** dates when `Not estimated`, screen compliance, manage users & roles, and send Weekly Digests. |
-
----
-
-## Key Features & PRD Alignment
-
-- **Honest Timing (Visually Distinct):**
-  - **Not estimated** — neutral pill paired with an editable **Next review** cycle/date (never forces an invented delivery date).
-  - **Estimate** — dashed-border pill signalling a provisional window that can shift when priorities change.
-  - **Committed** — solid green pill with shield icon, enforced by the API to only be allowed for **Planned** or **In progress** requests.
-  - **Delivered** — calm label for **Done** requests.
-- **Automatic `Needs update` Flagging:** Open requests missing a review date, or whose review/estimate/committed date has passed, automatically surface an amber badge and filter.
-- **Prominent Latest Update & Audit History:** The request detail modal prominently shows the latest update (and Decline/Withdrawal reason) alongside an immutable change history recording date, editor, role, before → after changes, and explanation.
-- **Minimal-Friction Intake + Optional Details:** Feature requests require only a title and problem description (with optional outcome, reference model, consequences, requested timeline, and attachments). Data Export requests guide users through a 3-step scope & confidentiality acknowledgement flow.
-- **AI Discovery Assistant:** Conversational intake assistant (OpenRouter or built-in local fallback) that checks for duplicate/related requests and drafts structured briefs for review. Product Managers see a clear **Preview Mode** banner explaining that other departments use this tool to submit requests (PMs can test & copy briefs, not submit).
-- **Notifications & Per-Event Webhook (Optional):** In-app bell alerts (with focus & 45s refresh) plus an optional `NOTIFICATION_WEBHOOK_URL` for non-blocking Slack/Teams/generic webhook delivery on submissions, material updates, declines, withdrawals, and Live releases.
-- **Launch Baselines & Success Targets:** Configurable pre-launch weekly follow-up baselines and target thresholds on the Dashboard (`GET`/`PATCH /api/analytics/targets`).
-- **Multiple Views & Weekly Digest:** List (paginated), Board (6 PRD status columns for Product/Stakeholder; 6 chronological stage columns for Requesters with explicit `Under review` vs. `Planned` badges), Timeline, and Analytics Dashboard with one-click **Weekly Update Digest** (copy, Markdown download, and optional Slack/Teams webhook).
-
----
-
-## Verification
-
 ```bash
-npm run typecheck   # TypeScript strict check
-npm test            # Automated unit & DB isolation tests
+npm run typecheck   # TypeScript strict check (tsc --noEmit)
+npm test            # 23 unit, auth/DB isolation, & HTTP API integration tests
 npm run build       # Production Next.js build
 ```
+
+> **Note:** Stop `npm run dev` before running `npm run build` locally so `.next` isn't overwritten while the dev server is active.
+
+---
+
+## Deployment (Railway)
+
+- **Builder:** Railpack (`RAILPACK_NODE_VERSION=22`), `npm run build`, `npm run start`.
+- **Storage:** Mount a persistent Railway volume at `/data` and set `DATA_DIR=/data`.
+- **Email delivery:** Verify `updates.vitara.ag` (or `vitara.ag`) under **Resend → Domains**, set `RESEND_API_KEY`, `EMAIL_FROM`, and `NEXT_PUBLIC_APP_URL` in **Railway → Variables**.
+- **Deploy:**
+  ```bash
+  railway up --ci -m "Release summary"
+  ```
