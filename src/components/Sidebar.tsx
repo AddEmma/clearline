@@ -53,6 +53,7 @@ const TEAM_DOT_COLORS: Record<TeamName, string> = {
   Logistics: "#0284c7",
   Finance: "#059669",
   BD: "#d97706",
+  HR: "#db2777",
   "Not stated": "#64748b",
 };
 

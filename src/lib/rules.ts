@@ -37,6 +37,8 @@ export function getTeamPrefix(team: TeamName): string {
       return "F";
     case "BD":
       return "B";
+    case "HR":
+      return "H";
     case "Not stated":
     default:
       return "R";

@@ -8,6 +8,7 @@ import {
   AvatarInitials,
   ComplianceBadge,
   DevStageBadge,
+  RequestTypeBadge,
   RequesterStagePill,
   StatusPill,
   TeamTag,
@@ -184,7 +185,10 @@ export function RequestListView({
                   <div className="line-clamp-2 text-sm font-medium leading-[19px] text-[var(--text-primary)] transition-colors group-hover:text-[var(--accent-text)]">
                     {req.title}
                   </div>
-                  <div className="mt-1 flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
+                    {req.requestType === "data_export" && (
+                      <RequestTypeBadge type="data_export" compact />
+                    )}
                     <AvatarInitials name={req.requesterName} size="xs" />
                     <span className="truncate">{req.requesterName}</span>
                     <span>·</span>

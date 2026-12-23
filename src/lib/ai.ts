@@ -306,6 +306,14 @@ export function mapDepartmentToTeam(
     return "Finance";
   }
   if (
+    norm === "hr" ||
+    norm.includes("human resource") ||
+    norm.includes("people") ||
+    norm.includes("payroll")
+  ) {
+    return "HR";
+  }
+  if (
     norm === "bd" ||
     norm.includes("business dev") ||
     norm === "business" ||

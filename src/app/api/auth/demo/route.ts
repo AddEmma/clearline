@@ -20,7 +20,7 @@ const demoSchema = z.object({
     .min(2, "Please enter a name (at least 2 characters).")
     .max(60, "Name must be 60 characters or fewer."),
   email: z.string().trim().email("Please enter a valid email address.").optional(),
-  team: z.enum(["Ops", "Logistics", "Finance", "BD", "Product"]),
+  team: z.enum(["Ops", "Logistics", "Finance", "BD", "HR", "Product"]),
   role: z.enum(["requester", "stakeholder", "product"]).optional(),
 });
 

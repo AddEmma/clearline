@@ -36,6 +36,7 @@ import type {
   ComplianceStatus,
   DevStage,
   RequestStatus,
+  RequestType,
   RequesterStage,
   TeamName,
   TimingType,
@@ -631,8 +632,43 @@ const TEAM_COLORS: Record<TeamName, string> = {
   Logistics: "#0284c7",
   Finance: "#059669",
   BD: "#d97706",
+  HR: "#db2777",
   "Not stated": "#64748b",
 };
+
+export function RequestTypeBadge({
+  type,
+  compact = false,
+}: {
+  type: RequestType;
+  compact?: boolean;
+}) {
+  if (type === "data_export") {
+    return (
+      <span
+        className={`inline-flex w-fit items-center gap-1 whitespace-nowrap rounded-md border font-semibold leading-[15px] ${
+          compact ? "px-1.5 py-0.5 text-[10px]" : "px-2 py-0.5 text-[11px]"
+        }`}
+        style={{
+          backgroundColor: "var(--committed-bg)",
+          borderColor: "var(--committed-border)",
+          color: "var(--committed-text)",
+        }}
+      >
+        <span>Data Export</span>
+      </span>
+    );
+  }
+  return (
+    <span
+      className={`inline-flex w-fit items-center gap-1 whitespace-nowrap rounded-md border font-medium leading-[15px] ${
+        compact ? "px-1.5 py-0.5 text-[10px]" : "px-2 py-0.5 text-[11px]"
+      } border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-secondary)]`}
+    >
+      <span>Feature</span>
+    </span>
+  );
+}
 
 export function TeamTag({ team }: { team: TeamName }) {
   return (

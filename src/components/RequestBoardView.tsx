@@ -26,6 +26,7 @@ import {
   AvatarInitials,
   ComplianceBadge,
   DevStageBadge,
+  RequestTypeBadge,
   StatusDescriptionPopup,
   StatusPill,
   TeamTag,
@@ -460,6 +461,9 @@ export function RequestBoardView({
                               {req.id}
                             </span>
                             <TeamTag team={req.team} />
+                            {req.requestType === "data_export" && (
+                              <RequestTypeBadge type="data_export" compact />
+                            )}
                           </div>
                           {isProduct && (
                             <button

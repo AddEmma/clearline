@@ -47,6 +47,7 @@ import {
   AvatarInitials,
   DevStageBadge,
   LifecycleStepper,
+  RequestTypeBadge,
   RequesterStagePill,
   StatusDescriptionPopup,
   StatusPill,
@@ -503,6 +504,7 @@ export function RequestDetailDrawer({
               ·
             </span>
             <TeamTag team={request.team} />
+            <RequestTypeBadge type={request.requestType} />
           </div>
 
           <div className="flex items-center gap-2">
@@ -1693,6 +1695,166 @@ export function RequestDetailDrawer({
                 );
               })()}
             </div>
+
+            {/* Structured Feature / Data Export Intake Details */}
+            {request.requestDetails?.kind === "feature" && (
+              <div className="space-y-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)] p-4">
+                <div className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-muted)]">
+                  Feature Request Details
+                </div>
+                <div className="space-y-2.5 text-xs leading-[18px]">
+                  <div>
+                    <div className="font-semibold text-[var(--text-primary)]">
+                      Expected outcome
+                    </div>
+                    <p className="mt-0.5 text-[var(--text-secondary)]">
+                      {request.requestDetails.expectedOutcome}
+                    </p>
+                  </div>
+                  <div>
+                    <div className="font-semibold text-[var(--text-primary)]">
+                      Similar features / reference model
+                    </div>
+                    <p className="mt-0.5 text-[var(--text-secondary)]">
+                      {request.requestDetails.similarModel}
+                    </p>
+                  </div>
+                  <div>
+                    <div className="font-semibold text-[var(--text-primary)]">
+                      Consequences if not implemented
+                    </div>
+                    <p className="mt-0.5 text-[var(--text-secondary)]">
+                      {request.requestDetails.consequencesIfNotImplemented}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {request.requestDetails?.kind === "data_export" && (() => {
+              const ex = request.requestDetails;
+              const allPurposes = [
+                ...ex.purposes,
+                ...(ex.purposeOther ? [`Other: ${ex.purposeOther}`] : []),
+              ];
+              const allTypes = [
+                ...ex.dataTypes,
+                ...(ex.dataTypeOther ? [`Other: ${ex.dataTypeOther}`] : []),
+              ];
+              const fmt =
+                ex.dataFormat === "Other" && ex.dataFormatOther
+                  ? `Other: ${ex.dataFormatOther}`
+                  : ex.dataFormat;
+              return (
+                <div
+                  className="space-y-3 rounded-xl border p-4"
+                  style={{
+                    backgroundColor: "var(--committed-bg)",
+                    borderColor: "var(--committed-border)",
+                  }}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span
+                      className="text-[11px] font-semibold uppercase tracking-[0.06em]"
+                      style={{ color: "var(--committed-text)" }}
+                    >
+                      Data Export Specifications
+                    </span>
+                    <span
+                      className="rounded-md border bg-[var(--bg-surface)] px-2 py-0.5 font-mono text-[10.5px] font-semibold"
+                      style={{
+                        borderColor: "var(--committed-border)",
+                        color: "var(--committed-text)",
+                      }}
+                    >
+                      Format: {fmt} · Priority {ex.priorityScale}/5
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
+                    <div>
+                      <div className="font-semibold text-[var(--text-primary)]">
+                        Preferred due date
+                      </div>
+                      <div className="mt-0.5 text-[var(--text-secondary)]">
+                        {formatShortDate(ex.preferredDueDate)}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="font-semibold text-[var(--text-primary)]">
+                        Ultimate due date
+                      </div>
+                      <div className="mt-0.5 text-[var(--text-secondary)]">
+                        {formatShortDate(ex.ultimateDueDate)}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="text-xs">
+                    <div className="font-semibold text-[var(--text-primary)]">
+                      Type of data required
+                    </div>
+                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                      {allTypes.map((dt) => (
+                        <span
+                          key={dt}
+                          className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-secondary)]"
+                        >
+                          {dt}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="text-xs">
+                    <div className="font-semibold text-[var(--text-primary)]">
+                      Purpose
+                    </div>
+                    <div className="mt-1 flex flex-wrap gap-1.5">
+                      {allPurposes.map((p) => (
+                        <span
+                          key={p}
+                          className="rounded-md border bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-secondary)]"
+                          style={{ borderColor: "var(--committed-border)" }}
+                        >
+                          {p}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+
+                  {ex.moreDetails && (
+                    <div className="text-xs">
+                      <div className="font-semibold text-[var(--text-primary)]">
+                        More details
+                      </div>
+                      <p className="mt-0.5 leading-[18px] text-[var(--text-secondary)]">
+                        {ex.moreDetails}
+                      </p>
+                    </div>
+                  )}
+
+                  <div
+                    className="rounded-lg border px-3 py-2 text-[11px]"
+                    style={{
+                      backgroundColor: "var(--bg-surface)",
+                      borderColor: "var(--committed-border)",
+                      color: "var(--committed-text)",
+                    }}
+                  >
+                    <div className="font-semibold">
+                      Confidentiality Acknowledgements Verified (4 / 4)
+                    </div>
+                    <ul className="mt-1 space-y-0.5 text-[10.5px] opacity-90">
+                      <li>✓ Stored securely &amp; treated as confidential</li>
+                      <li>✓ Deleted when no longer needed</li>
+                      <li>✓ Will not manipulate or repurpose sensitive datasets</li>
+                      <li>✓ No external sharing without prior management approval</li>
+                    </ul>
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* Collapsible Discovery Brief (AI Assistant submissions only) */}
             {request.discoveryDetails && (() => {

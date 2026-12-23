@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import { BrandLogo } from "./BrandLogo";
 
-type DemoTeamOption = "Ops" | "Logistics" | "Finance" | "BD" | "Product";
+type DemoTeamOption = "Ops" | "Logistics" | "Finance" | "BD" | "HR" | "Product";
 
 const DEMO_PM_ACCOUNTS = [
   { name: "Benjamina", email: "benjamina@vitara.ag" },
@@ -30,6 +30,7 @@ const QUICK_DEMO_NAMES: Array<{
   { name: "Michael Kyei", team: "Logistics" },
   { name: "Senyo Dordzi", team: "Finance" },
   { name: "Ama Mensah", team: "BD" },
+  { name: "Maame Yaa", team: "HR" },
   { name: "Benjamina", email: "benjamina@vitara.ag", team: "Product", role: "product" },
   { name: "Emmanuel", email: "emmanuel@vitara.ag", team: "Product", role: "product" },
 ];
@@ -44,6 +45,7 @@ const DEMO_TEAMS: Array<{
   { value: "Logistics", label: "Logistics", description: "Logistics requester" },
   { value: "Finance", label: "Finance", description: "Finance requester" },
   { value: "BD", label: "BD", description: "Business Development" },
+  { value: "HR", label: "HR", description: "People, payroll & HR ops" },
   {
     value: "Product",
     label: "Product Team",
@@ -316,7 +318,7 @@ export function LoginView({
               <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--accent-soft)] font-mono text-[10px] font-semibold text-[var(--accent-text)]">
                 3
               </span>
-              <span>Select your department (Ops, Logistics, Finance, or BD)</span>
+              <span>Select your department (Ops, Logistics, Finance, BD, or HR)</span>
             </li>
           </ol>
 

@@ -10,8 +10,10 @@ import {
   type FieldChange,
   type NotificationRecord,
   type RequestCounts,
+  type RequestIntakeDetails,
   type RequestRecord,
   type RequestStatus,
+  type RequestType,
   type RequestUpdateRecord,
   type TeamName,
   type TimingType,
@@ -48,6 +50,8 @@ interface RawRequestRow {
   released_at: string | null;
   release_note: string | null;
   displaced_by_id: string | null;
+  request_type?: string | null;
+  request_details_json?: string | null;
 }
 
 interface RawUpdateRow {
@@ -135,6 +139,24 @@ export function parseDiscoveryDetails(
   }
 }
 
+function parseRequestDetails(
+  raw: string | null | undefined
+): RequestIntakeDetails | null {
+  if (!raw || !raw.trim()) return null;
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return null;
+    }
+    if (parsed.kind === "feature" || parsed.kind === "data_export") {
+      return parsed as unknown as RequestIntakeDetails;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 function mapRequestRow(
   row: RawRequestRow,
   updates: RequestUpdateRecord[],
@@ -160,6 +182,10 @@ function mapRequestRow(
     id: row.id,
     title: row.title,
     problem: row.problem,
+    requestType: (row.request_type === "data_export"
+      ? "data_export"
+      : "feature") as RequestType,
+    requestDetails: parseRequestDetails(row.request_details_json),
     team: row.team as TeamName,
     requesterName: row.requester_name,
     requesterId: row.requester_id,

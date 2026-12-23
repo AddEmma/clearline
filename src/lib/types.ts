@@ -52,10 +52,35 @@ export const TEAMS = [
   "Logistics",
   "Finance",
   "BD",
+  "HR",
   "Not stated",
 ] as const;
 
 export type TeamName = (typeof TEAMS)[number];
+
+export const REQUEST_TYPES = ["feature", "data_export"] as const;
+export type RequestType = (typeof REQUEST_TYPES)[number];
+
+export const DATA_EXPORT_PURPOSES = [
+  "Operational Reporting",
+  "Strategic analysis",
+  "Internal Data Audit",
+  "External Reporting (partners/clients/investors)",
+] as const;
+
+export const DATA_EXPORT_TYPES = [
+  "Farmer profiles",
+  "Commodity transactions",
+  "Field agent activity",
+  "Supply chain logistics",
+  "Tree/Seedling data",
+  "Financial metrics",
+  "HR/Employee data",
+  "Shape files of mapped fields",
+] as const;
+
+export const DATA_EXPORT_FORMATS = ["Excel", "PDF", "CSV", "Other"] as const;
+export type DataExportFormat = (typeof DATA_EXPORT_FORMATS)[number];
 
 export const TIMING_TYPES = [
   "not_estimated",
@@ -88,7 +113,13 @@ export type PriorityLevel = (typeof PRIORITIES)[number];
 
 export type PersonaRole = "requester" | "product" | "stakeholder";
 
-export const SIGNUP_TEAMS = ["Ops", "Logistics", "Finance", "BD"] as const;
+export const SIGNUP_TEAMS = [
+  "Ops",
+  "Logistics",
+  "Finance",
+  "BD",
+  "HR",
+] as const;
 export type SignupTeamName = (typeof SIGNUP_TEAMS)[number];
 
 export const ONBOARDING_DEPARTMENTS = [...SIGNUP_TEAMS, "Product"] as const;
@@ -146,6 +177,14 @@ export const DEMO_PERSONAS: readonly Persona[] = [
       "Full cross-team backlog visibility. Review requests, update status/timing, and log decisions.",
   },
   {
+    id: "hr-maame-yaa",
+    name: "Maame Yaa",
+    role: "requester",
+    roleLabel: "HR Requester",
+    team: "HR",
+    description: "Submit and track HR department requests only.",
+  },
+  {
     id: "stakeholder-david",
     name: "David Osei",
     role: "stakeholder",
@@ -186,10 +225,44 @@ export interface DiscoveryDetails {
   open_questions?: string;
 }
 
+export interface FeatureRequestDetails {
+  kind: "feature";
+  expectedOutcome: string;
+  similarModel: string;
+  consequencesIfNotImplemented: string;
+}
+
+export interface DataExportRequestDetails {
+  kind: "data_export";
+  purposes: string[];
+  purposeOther?: string;
+  businessJustification: string;
+  dataTypes: string[];
+  dataTypeOther?: string;
+  priorityScale: 1 | 2 | 3 | 4 | 5;
+  preferredDueDate: string;
+  ultimateDueDate: string;
+  moreDetails?: string;
+  dataFormat: DataExportFormat;
+  dataFormatOther?: string;
+  confidentialityAcknowledgements: {
+    storedSecurely: boolean;
+    deleteWhenDone: boolean;
+    noRepurposing: boolean;
+    noExternalSharing: boolean;
+  };
+}
+
+export type RequestIntakeDetails =
+  | FeatureRequestDetails
+  | DataExportRequestDetails;
+
 export interface RequestRecord {
   id: string;
   title: string;
   problem: string;
+  requestType: RequestType;
+  requestDetails: RequestIntakeDetails | null;
   team: TeamName;
   requesterName: string;
   requesterId: string;

@@ -13,13 +13,14 @@ const globalForDb = globalThis as unknown as {
   __requestTrackerDemoSchemaVersion?: number;
 };
 
-const SCHEMA_VERSION = 10;
+const SCHEMA_VERSION = 11;
 
 const DEMO_SEED_ID_MAP: Record<string, string> = {
   "ops-rashida": "demo-rashida-ops",
   "logistics-michael": "demo-michael-kyei-logistics",
   "finance-senyo": "demo-senyo-dordzi-finance",
   "bd-ama": "demo-ama-mensah-bd",
+  "hr-maame-yaa": "demo-maame-yaa-hr",
   "product-sarah": "demo-sarah-chen-product",
 };
 
@@ -35,6 +36,7 @@ const SEEDED_MOCK_USER_IDS = [
   "ops-rashida",
   "logistics-michael",
   "finance-senyo",
+  "hr-maame-yaa",
   "product-sarah",
   "stakeholder-david",
 ];
@@ -93,7 +95,9 @@ function initSchema(
       dev_stage TEXT NOT NULL DEFAULT 'none',
       released_at TEXT,
       release_note TEXT,
-      displaced_by_id TEXT
+      displaced_by_id TEXT,
+      request_type TEXT NOT NULL DEFAULT 'feature',
+      request_details_json TEXT
     );
 
     CREATE TABLE IF NOT EXISTS request_updates (
@@ -160,6 +164,8 @@ function initSchema(
     ["displaced_by_id", "TEXT"],
     ["compliance_screened_by", "TEXT"],
     ["compliance_screened_at", "TEXT"],
+    ["request_type", "TEXT NOT NULL DEFAULT 'feature'"],
+    ["request_details_json", "TEXT"],
   ];
 
   for (const [colName, colType] of newCols) {
@@ -348,6 +354,13 @@ function initSchema(
           "Senyo Dordzi",
           "requester",
           "Finance",
+        ],
+        [
+          "hr-maame-yaa",
+          `maame.yaa@${allowedDomain}`,
+          "Maame Yaa",
+          "requester",
+          "HR",
         ],
         [
           "product-benjamina",

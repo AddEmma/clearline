@@ -6,25 +6,78 @@ import { buildCounts, getAllRequestsData, getRequestById } from "@/lib/queries";
 import { getTodayIso, isRequestVisibleToPersona } from "@/lib/rules";
 import { mirrorMutationToSheets } from "@/lib/sheetsSync";
 import {
+  DATA_EXPORT_FORMATS,
   PRIORITIES,
+  REQUEST_TYPES,
   TEAMS,
+  type DataExportRequestDetails,
+  type FeatureRequestDetails,
   type FieldChange,
+  type RequestIntakeDetails,
+  type RequestType,
   type TeamName,
 } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
+const featureDetailsSchema = z.object({
+  expectedOutcome: z
+    .string()
+    .trim()
+    .min(3, "Please describe the expected outcome.")
+    .max(2000),
+  similarModel: z
+    .string()
+    .trim()
+    .min(2, "Please mention any similar feature or write 'None'.")
+    .max(1500),
+  consequencesIfNotImplemented: z
+    .string()
+    .trim()
+    .min(3, "Please describe the consequences if this is not implemented.")
+    .max(2000),
+});
+
+const dataExportDetailsSchema = z.object({
+  purposes: z.array(z.string().trim().min(1).max(160)).default([]),
+  purposeOther: z.string().trim().max(500).optional(),
+  businessJustification: z
+    .string()
+    .trim()
+    .min(5, "Please provide a business justification (at least 5 characters).")
+    .max(2000),
+  dataTypes: z.array(z.string().trim().min(1).max(160)).default([]),
+  dataTypeOther: z.string().trim().max(500).optional(),
+  priorityScale: z.union([
+    z.literal(1),
+    z.literal(2),
+    z.literal(3),
+    z.literal(4),
+    z.literal(5),
+  ]),
+  preferredDueDate: z
+    .string()
+    .trim()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "Please pick a valid preferred due date."),
+  ultimateDueDate: z
+    .string()
+    .trim()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "Please pick a valid ultimate due date."),
+  moreDetails: z.string().trim().max(2000).optional(),
+  dataFormat: z.enum(DATA_EXPORT_FORMATS),
+  dataFormatOther: z.string().trim().max(200).optional(),
+  confidentialityAcknowledgements: z.object({
+    storedSecurely: z.boolean(),
+    deleteWhenDone: z.boolean(),
+    noRepurposing: z.boolean(),
+    noExternalSharing: z.boolean(),
+  }),
+});
+
 const createRequestSchema = z.object({
-  title: z
-    .string()
-    .trim()
-    .min(4, "Title must be at least 4 characters.")
-    .max(180, "Title must be 180 characters or fewer."),
-  problem: z
-    .string()
-    .trim()
-    .min(10, "Please describe the problem or need in at least 10 characters.")
-    .max(2000, "Problem description must be 2000 characters or fewer."),
+  requestType: z.enum(REQUEST_TYPES).optional(),
+  title: z.string().trim().max(180, "Title must be 180 characters or fewer.").optional(),
+  problem: z.string().trim().max(2000, "Problem description must be 2000 characters or fewer.").optional(),
   team: z.enum(TEAMS),
   requesterName: z
     .string()
@@ -38,6 +91,8 @@ const createRequestSchema = z.object({
   flagCompliance: z.boolean().optional(),
   complianceNote: z.string().trim().max(600).optional(),
   complianceScreened: z.boolean().optional(),
+  featureDetails: featureDetailsSchema.optional(),
+  dataExportDetails: dataExportDetailsSchema.optional(),
 });
 
 export async function GET() {
@@ -108,9 +163,153 @@ export async function POST(request: Request) {
     }
 
     const input = parsed.data;
+    const requestType: RequestType = input.requestType ?? "feature";
+    let effectiveTitle = (input.title ?? "").trim();
+    let effectiveProblem = (input.problem ?? "").trim();
+    let requestDetails: RequestIntakeDetails | null = null;
+    let derivedPriority = input.priority ?? "Not yet assigned";
+    let forceComplianceReview = Boolean(input.flagCompliance);
+    let defaultComplianceNote =
+      input.complianceNote?.trim() ||
+      "Flagged by requester for compliance screening during intake.";
+    let source =
+      input.source?.trim() ||
+      (requestType === "data_export"
+        ? "Data export request form"
+        : "Feature request form");
+
+    if (requestType === "data_export") {
+      const exportData = input.dataExportDetails;
+      if (!exportData) {
+        return NextResponse.json(
+          { error: "Data export request details are required." },
+          { status: 400 }
+        );
+      }
+      const purposeOther = (exportData.purposeOther ?? "").trim();
+      if (exportData.purposes.length === 0 && !purposeOther) {
+        return NextResponse.json(
+          { error: "Please select at least one purpose for this data export." },
+          { status: 400 }
+        );
+      }
+      const dataTypeOther = (exportData.dataTypeOther ?? "").trim();
+      if (exportData.dataTypes.length === 0 && !dataTypeOther) {
+        return NextResponse.json(
+          { error: "Please select at least one type of data required." },
+          { status: 400 }
+        );
+      }
+      if (exportData.ultimateDueDate < exportData.preferredDueDate) {
+        return NextResponse.json(
+          {
+            error:
+              "Ultimate due date cannot be earlier than the preferred due date.",
+          },
+          { status: 400 }
+        );
+      }
+      const dataFormatOther = (exportData.dataFormatOther ?? "").trim();
+      if (exportData.dataFormat === "Other" && !dataFormatOther) {
+        return NextResponse.json(
+          { error: "Please specify the required data format." },
+          { status: 400 }
+        );
+      }
+      const ack = exportData.confidentialityAcknowledgements;
+      if (
+        !ack.storedSecurely ||
+        !ack.deleteWhenDone ||
+        !ack.noRepurposing ||
+        !ack.noExternalSharing
+      ) {
+        return NextResponse.json(
+          {
+            error:
+              "All four confidentiality acknowledgements must be checked before submitting a data export request.",
+          },
+          { status: 400 }
+        );
+      }
+
+      const fmtLabel =
+        exportData.dataFormat === "Other"
+          ? dataFormatOther
+          : exportData.dataFormat;
+      const scopePreview = [
+        ...exportData.dataTypes.slice(0, 2),
+        ...(exportData.dataTypes.length === 0 && dataTypeOther
+          ? [dataTypeOther]
+          : []),
+      ].join(", ");
+      if (!effectiveTitle) {
+        effectiveTitle = `Data Export: ${scopePreview || "Requested data"} (${fmtLabel})`.slice(
+          0,
+          180
+        );
+      }
+      effectiveProblem = exportData.businessJustification;
+      derivedPriority =
+        exportData.priorityScale === 1
+          ? "Critical"
+          : exportData.priorityScale === 2
+            ? "High"
+            : exportData.priorityScale === 3
+              ? "Normal"
+              : "Low";
+      forceComplianceReview = true;
+      defaultComplianceNote =
+        input.complianceNote?.trim() ||
+        "Data export request — requires PM data-sensitivity & approval check.";
+      const details: DataExportRequestDetails = {
+        kind: "data_export",
+        purposes: exportData.purposes,
+        ...(purposeOther ? { purposeOther } : {}),
+        businessJustification: exportData.businessJustification,
+        dataTypes: exportData.dataTypes,
+        ...(dataTypeOther ? { dataTypeOther } : {}),
+        priorityScale: exportData.priorityScale,
+        preferredDueDate: exportData.preferredDueDate,
+        ultimateDueDate: exportData.ultimateDueDate,
+        ...(exportData.moreDetails?.trim()
+          ? { moreDetails: exportData.moreDetails.trim() }
+          : {}),
+        dataFormat: exportData.dataFormat,
+        ...(dataFormatOther ? { dataFormatOther } : {}),
+        confidentialityAcknowledgements: ack,
+      };
+      requestDetails = details;
+    } else {
+      if (effectiveTitle.length < 4) {
+        return NextResponse.json(
+          { error: "Title must be at least 4 characters." },
+          { status: 400 }
+        );
+      }
+      if (effectiveProblem.length < 10) {
+        return NextResponse.json(
+          {
+            error:
+              "Please describe the problem or need in at least 10 characters.",
+          },
+          { status: 400 }
+        );
+      }
+      if (input.featureDetails) {
+        const details: FeatureRequestDetails = {
+          kind: "feature",
+          expectedOutcome: input.featureDetails.expectedOutcome,
+          similarModel: input.featureDetails.similarModel,
+          consequencesIfNotImplemented:
+            input.featureDetails.consequencesIfNotImplemented,
+        };
+        requestDetails = details;
+      }
+    }
+
     if (
       user.role === "product" &&
-      !input.flagCompliance &&
+      !forceComplianceReview &&
       !input.complianceScreened
     ) {
       return NextResponse.json(
@@ -133,23 +332,26 @@ export async function POST(request: Request) {
     const db = getDbForUser(user);
     const today = getTodayIso();
     const id = generateNextId(db, team);
-    const priority = input.priority ?? "Not yet assigned";
-    const source = input.source?.trim() || "Team request form";
-    const complianceStatus = input.flagCompliance ? "review" : "none";
-    const complianceNote = input.flagCompliance
-      ? input.complianceNote?.trim() ||
-        "Flagged by requester for compliance screening during intake."
-      : null;
+    const priority = derivedPriority;
+    const complianceStatus = forceComplianceReview ? "review" : "none";
+    const complianceNote = forceComplianceReview ? defaultComplianceNote : null;
     const isPmScreened =
       user.role === "product" &&
-      Boolean(input.complianceScreened || input.flagCompliance);
+      Boolean(input.complianceScreened || forceComplianceReview);
     const complianceScreenedBy = isPmScreened ? user.name : null;
     const complianceScreenedAt = isPmScreened ? today : null;
     const nextReviewLabel = "Next weekly product intake";
     const latestSummary =
-      "Received; queued for the next weekly intake review.";
+      requestType === "data_export"
+        ? "Data export request received; queued for PM compliance & extraction review."
+        : "Received; queued for the next weekly intake review.";
 
     const changes: FieldChange[] = [
+      {
+        field: "Type",
+        from: "—",
+        to: requestType === "data_export" ? "Data Export" : "Feature Request",
+      },
       { field: "Status", from: "—", to: "Submitted" },
       { field: "Next review", from: "—", to: nextReviewLabel },
     ];
@@ -178,18 +380,20 @@ export async function POST(request: Request) {
           status, priority, roadmap_link, timing_type, timing_label, timing_end_date,
           next_review_label, next_review_date, compliance_status, compliance_note,
           compliance_screened_by, compliance_screened_at,
-          latest_update_summary, latest_update_at, submitted_at, updated_at
+          latest_update_summary, latest_update_at, submitted_at, updated_at,
+          request_type, request_details_json
         ) VALUES (
           ?, ?, ?, ?, ?, ?, ?,
           'Submitted', ?, NULL, 'not_estimated', NULL, NULL,
           ?, NULL, ?, ?,
           ?, ?,
-          ?, ?, ?, ?
+          ?, ?, ?, ?,
+          ?, ?
         )`
       ).run(
         id,
-        input.title,
-        input.problem,
+        effectiveTitle,
+        effectiveProblem,
         team,
         effectiveRequesterName,
         effectiveRequesterId,
@@ -203,7 +407,9 @@ export async function POST(request: Request) {
         latestSummary,
         today,
         today,
-        today
+        today,
+        requestType,
+        requestDetails ? JSON.stringify(requestDetails) : null
       );
 
       db.prepare(
@@ -215,7 +421,9 @@ export async function POST(request: Request) {
         effectiveRequesterName,
         effectiveRequesterRole,
         JSON.stringify(changes),
-        "New request submitted via Request Tracker.",
+        requestType === "data_export"
+          ? "New data export request submitted via Request Tracker."
+          : "New feature request submitted via Request Tracker.",
         today
       );
 

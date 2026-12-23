@@ -30,6 +30,7 @@ import {
   type RequestCounts,
   type RequestRecord,
   type RequestStatus,
+  type RequestType,
   type RequesterDisplayStatus,
   type TeamName,
 } from "@/lib/types";
@@ -126,6 +127,7 @@ export function RequestTrackerApp({
   const [viewMode, setViewMode] = useState<ViewMode>("list");
   const [selectedTeam, setSelectedTeam] = useState<"All" | TeamName>("All");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("All");
+  const [typeFilter, setTypeFilter] = useState<"All" | RequestType>("All");
   const [sortBy, setSortBy] = useState<SortOption>("active");
   const [searchQuery, setSearchQuery] = useState("");
 
@@ -492,6 +494,7 @@ export function RequestTrackerApp({
 
   const clearFilters = useCallback(() => {
     setStatusFilter("All");
+    setTypeFilter("All");
     setSelectedTeam("All");
     setSearchQuery("");
   }, []);
@@ -737,6 +740,9 @@ export function RequestTrackerApp({
       if (canSeeAllTeams && selectedTeam !== "All" && r.team !== selectedTeam) {
         return false;
       }
+      if (typeFilter !== "All" && r.requestType !== typeFilter) {
+        return false;
+      }
       if (statusFilter === "Open" && !isOpenStatus(r.status)) {
         return false;
       }
@@ -791,6 +797,7 @@ export function RequestTrackerApp({
     scopedRequests,
     canSeeAllTeams,
     selectedTeam,
+    typeFilter,
     statusFilter,
     searchQuery,
     sortBy,
@@ -842,6 +849,7 @@ export function RequestTrackerApp({
 
   const hasActiveFilters =
     statusFilter !== "All" ||
+    typeFilter !== "All" ||
     selectedTeam !== "All" ||
     searchQuery.trim().length > 0;
 
@@ -877,6 +885,11 @@ export function RequestTrackerApp({
         label: "BD",
         desc: "Buyers, pricing & growth",
         color: "#d97706",
+      },
+      HR: {
+        label: "HR",
+        desc: "People, payroll & HR operations",
+        color: "#db2777",
       },
     };
     const availableOptions: OnboardingDepartmentName[] =
@@ -1320,6 +1333,19 @@ export function RequestTrackerApp({
                       ))}
                     </select>
                   )}
+
+                  <select
+                    value={typeFilter}
+                    onChange={(e) =>
+                      setTypeFilter(e.target.value as "All" | RequestType)
+                    }
+                    aria-label="Filter by request type"
+                    className="h-9 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-0 text-xs font-medium text-[var(--text-primary)] outline-none transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] focus:border-[var(--accent)]"
+                  >
+                    <option value="All">Type: All</option>
+                    <option value="feature">Feature</option>
+                    <option value="data_export">Data Export</option>
+                  </select>
 
                   <select
                     value={sortBy}

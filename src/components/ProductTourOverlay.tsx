@@ -386,6 +386,7 @@ function MiniSidebar({
               { name: "Logistics", color: "#0284c7", count: 5, key: "log-dept" },
               { name: "Finance", color: "#059669", count: 3, key: "fin-dept" },
               { name: "BD", color: "#d97706", count: 2, key: "bd-dept" },
+              { name: "HR", color: "#db2777", count: 1, key: "hr-dept" },
             ].map((d) => {
               const active = activeKey === d.key;
               return (
@@ -934,6 +935,7 @@ function ProductManagerScene({
                 { name: "Logistics", pct: 62, color: "#0284c7", n: 5 },
                 { name: "Finance", pct: 40, color: "#059669", n: 3 },
                 { name: "BD", pct: 28, color: "#d97706", n: 2 },
+                { name: "HR", pct: 18, color: "#db2777", n: 1 },
               ].map((b) => (
                 <div key={b.name} className="flex items-center gap-2 text-[8.5px]">
                   <span className="w-12 text-[var(--text-secondary)]">{b.name}</span>
