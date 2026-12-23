@@ -25,7 +25,7 @@ Every department requester can answer three questions without chasing the Produc
 
 ### 3. Notifications (In-App + Requester-Only Email + Optional Webhook)
 - **In-App Bell Alerts:** Real-time alerts (refreshing on focus, visibility change, and every 45s) for **Product Team** (new submissions & withdrawals) and **Requesters** (material status, timing, dev stage, decline, and Live updates).
-- **Resend Email Notifications (Requesters Only):** Powered directly by the Resend HTTPS API (`POST https://api.resend.com/emails`, zero extra npm packages).
+- **Email Notifications (Requesters Only):** Powered primarily by **Gmail / Google Workspace SMTP** (`nodemailer`, `SMTP_USER` + `SMTP_PASS` App Password, defaulting to `smtp.gmail.com:465`), with **Resend HTTPS API** (`RESEND_API_KEY`) retained as an automatic fallback when SMTP is unset.
   - Sent **strictly to department requesters** (`role = 'requester'`) on `updated`, `declined`, and `live` events — Product Team and Stakeholders are never emailed (`submitted` and `withdrawn` stay in-app).
   - Includes the stacked **Vitara / Request Tracker** header, status pill, Department / Status / Timing / Latest update summary table, and a Treesyt green **`View request <ID>`** button.
   - Per-user **Email notifications** On/Off toggle (ON by default, persisted in SQLite `users.email_notifications_enabled`) and a 1-click **`Send test email`** button inside the bell menu for real requester accounts.
@@ -90,8 +90,12 @@ Copy `.env.example` to `.env.local` for local development (or configure in **Rai
 | `GOOGLE_CLIENT_ID` | Yes (prod) | Google OAuth 2.0 Web Client ID. |
 | `GOOGLE_CLIENT_SECRET` | Yes (prod) | Google OAuth 2.0 Web Client Secret. |
 | `PRODUCT_ADMIN_EMAILS` | Optional | Comma-separated `@vitara.ag` emails granted Product Team access. |
-| `RESEND_API_KEY` | Optional | Resend API key (`re_...`) to enable requester email notifications & test emails. |
-| `EMAIL_FROM` | Optional | Verified sender address (e.g. `Vitara Request Tracker <requests@updates.vitara.ag>`; defaults to `onboarding@resend.dev` for testing). |
+| `SMTP_USER` | Optional | Gmail / Google Workspace email address for primary SMTP email delivery (e.g. `emmanuel@vitara.ag`). |
+| `SMTP_PASS` | Optional | 16-character Google App Password for `SMTP_USER` (spaces are stripped automatically). |
+| `SMTP_HOST` | Optional | SMTP host override (default: `smtp.gmail.com`). |
+| `SMTP_PORT` | Optional | SMTP port override (default: `465`, SSL/TLS; auto-uses STARTTLS if non-465 unless `SMTP_SECURE` is set). |
+| `RESEND_API_KEY` | Optional | Resend API key (`re_...`) fallback when SMTP credentials are not configured (requires a verified domain). |
+| `EMAIL_FROM` | Optional | Sender display address (e.g. `Vitara Request Tracker <emmanuel@vitara.ag>`). Ignores `onboarding@resend.dev` when SMTP is active. |
 | `OPENROUTER_API_KEY` | Optional | Enables LLM-powered AI Assistant (falls back to built-in local assistant when omitted). |
 | `OPENROUTER_MODEL` | Optional | OpenRouter model ID (default: `openrouter/auto`). |
 | `NOTIFICATION_WEBHOOK_URL` | Optional | Incoming webhook URL for non-blocking per-event Slack/Teams alerts (disabled in Demo Mode). |
@@ -127,7 +131,7 @@ npm run build       # Production Next.js build
 
 - **Builder:** Railpack (`RAILPACK_NODE_VERSION=22`), `npm run build`, `npm run start`.
 - **Storage:** Mount a persistent Railway volume at `/data` and set `DATA_DIR=/data`.
-- **Email delivery:** Verify `updates.vitara.ag` (or `vitara.ag`) under **Resend → Domains**, set `RESEND_API_KEY`, `EMAIL_FROM`, and `NEXT_PUBLIC_APP_URL` in **Railway → Variables**.
+- **Email delivery:** Set `SMTP_USER`, `SMTP_PASS` (Google App Password), `EMAIL_FROM`, and `NEXT_PUBLIC_APP_URL` in **Railway → Variables** (or verify a domain in **Resend → Domains** and set `RESEND_API_KEY` as fallback).
 - **Deploy:**
   ```bash
   railway up --ci -m "Release summary"

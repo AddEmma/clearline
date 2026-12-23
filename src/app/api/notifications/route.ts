@@ -151,7 +151,7 @@ export async function POST() {
 
     if (!isEmailNotificationConfigured()) {
       return NextResponse.json(
-        { error: "RESEND_API_KEY is not configured on the server." },
+        { error: "Email notifications are not configured on the server." },
         { status: 400 }
       );
     }

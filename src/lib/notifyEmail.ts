@@ -1,3 +1,4 @@
+import nodemailer from "nodemailer";
 import { getDb } from "./db";
 import type { NotificationEventType } from "./notifyWebhook";
 import { formatTimingSummary, getRequesterStage } from "./rules";
@@ -41,15 +42,133 @@ function escapeHtml(value: string): string {
     .replace(/'/g, "&#39;");
 }
 
-export function isEmailNotificationConfigured(): boolean {
+export function isSmtpConfigured(): boolean {
+  return Boolean(
+    process.env.SMTP_USER?.trim() && process.env.SMTP_PASS?.trim()
+  );
+}
+
+export function isResendConfigured(): boolean {
   return Boolean(process.env.RESEND_API_KEY?.trim());
 }
 
+export function isEmailNotificationConfigured(): boolean {
+  return isSmtpConfigured() || isResendConfigured();
+}
+
 export function getEmailFromAddress(): string {
-  return (
-    process.env.EMAIL_FROM?.trim() ||
-    "Vitara Request Tracker <onboarding@resend.dev>"
-  );
+  const configured = process.env.EMAIL_FROM?.trim();
+  if (isSmtpConfigured()) {
+    if (
+      configured &&
+      !configured.toLowerCase().includes("onboarding@resend.dev")
+    ) {
+      return configured;
+    }
+    return `Vitara Request Tracker <${process.env.SMTP_USER!.trim()}>`;
+  }
+  return configured || "Vitara Request Tracker <onboarding@resend.dev>";
+}
+
+export async function sendEmailMessage(params: {
+  to: string;
+  subject: string;
+  html: string;
+  text: string;
+}): Promise<{
+  ok: boolean;
+  id?: string;
+  provider?: "smtp" | "resend";
+  error?: string;
+}> {
+  const from = getEmailFromAddress();
+
+  if (isSmtpConfigured()) {
+    const host = process.env.SMTP_HOST?.trim() || "smtp.gmail.com";
+    const port = Number(process.env.SMTP_PORT || 465);
+    const secure = process.env.SMTP_SECURE
+      ? process.env.SMTP_SECURE === "true"
+      : port === 465;
+    const user = process.env.SMTP_USER!.trim();
+    const pass = process.env.SMTP_PASS!.replace(/\s+/g, "");
+
+    try {
+      const transporter = nodemailer.createTransport({
+        host,
+        port,
+        secure,
+        auth: { user, pass },
+        connectionTimeout: 10000,
+        greetingTimeout: 10000,
+        socketTimeout: 15000,
+      });
+      const info = await transporter.sendMail({
+        from,
+        to: params.to,
+        subject: params.subject,
+        html: params.html,
+        text: params.text,
+      });
+      return { ok: true, id: info.messageId, provider: "smtp" };
+    } catch (err) {
+      return {
+        ok: false,
+        provider: "smtp",
+        error: err instanceof Error ? err.message : "SMTP delivery failed.",
+      };
+    }
+  }
+
+  if (isResendConfigured()) {
+    const apiKey = process.env.RESEND_API_KEY!.trim();
+    try {
+      const res = await fetch(RESEND_API_URL, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          from,
+          to: [params.to],
+          subject: params.subject,
+          html: params.html,
+          text: params.text,
+        }),
+        signal: AbortSignal.timeout(8000),
+      });
+
+      const data = (await res.json().catch(() => null)) as {
+        id?: string;
+        message?: string;
+      } | null;
+
+      if (!res.ok) {
+        return {
+          ok: false,
+          provider: "resend",
+          error: data?.message || `Resend returned HTTP ${res.status}`,
+        };
+      }
+
+      return { ok: true, id: data?.id, provider: "resend" };
+    } catch (err) {
+      return {
+        ok: false,
+        provider: "resend",
+        error:
+          err instanceof Error
+            ? err.message
+            : "Network error while contacting Resend.",
+      };
+    }
+  }
+
+  return {
+    ok: false,
+    error:
+      "Email notifications are not configured on the server (set SMTP_USER/SMTP_PASS or RESEND_API_KEY).",
+  };
 }
 
 export function buildNotificationEmail(params: {
@@ -174,11 +293,10 @@ export async function sendTestEmail(params: {
   recipientName: string;
   appBaseUrl?: string;
 }): Promise<{ ok: boolean; id?: string; error?: string }> {
-  const apiKey = process.env.RESEND_API_KEY?.trim();
-  if (!apiKey) {
+  if (!isEmailNotificationConfigured()) {
     return {
       ok: false,
-      error: "RESEND_API_KEY is not configured on the server.",
+      error: "Email notifications are not configured on the server.",
     };
   }
 
@@ -190,13 +308,12 @@ export async function sendTestEmail(params: {
   const appUrl = origin ? origin.replace(/\/+$/, "") : null;
   const firstName = params.recipientName?.trim().split(/\s+/)[0] || "";
   const greeting = firstName ? `Hi ${firstName},` : "Hi,";
-  const from = getEmailFromAddress();
   const subject = "[Vitara — Request Tracker] Test email notification";
 
   const textLines = [
     greeting,
     "",
-    "This is a test email from Vitara — Request Tracker confirming that Resend email notifications are working for your account.",
+    "This is a test email from Vitara — Request Tracker confirming that email notifications are working for your account.",
     `Recipient: ${params.toEmail}`,
   ];
   if (appUrl) {
@@ -232,59 +349,35 @@ export async function sendTestEmail(params: {
         <td style="padding:20px 24px;font-size:14px;line-height:22px;color:#1e293b;">
           <p style="margin:0 0 12px 0;">${escapeHtml(greeting)}</p>
           <p style="margin:0 0 12px 0;">
-            This is a test email from <strong>Vitara — Request Tracker</strong> confirming that Resend email notifications are working for <strong>${escapeHtml(params.toEmail)}</strong>.
+            This is a test email from <strong>Vitara — Request Tracker</strong> confirming that email notifications are working for <strong>${escapeHtml(params.toEmail)}</strong>.
           </p>
           ${ctaHtml}
         </td>
       </tr>
       <tr>
         <td style="padding:14px 24px;border-top:1px solid #e2e8f0;background:#f8fafc;font-size:11px;line-height:17px;color:#64748b;">
-          Sent via Resend test action from the notification bell in Vitara Request Tracker.
+          Sent via test action from the notification bell in Vitara Request Tracker.
         </td>
       </tr>
     </table>
   </body>
 </html>`;
 
-  try {
-    const res = await fetch(RESEND_API_URL, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        from,
-        to: [params.toEmail],
-        subject,
-        html,
-        text: textLines.join("\n"),
-      }),
-      signal: AbortSignal.timeout(8000),
-    });
+  const result = await sendEmailMessage({
+    to: params.toEmail,
+    subject,
+    html,
+    text: textLines.join("\n"),
+  });
 
-    const data = (await res.json().catch(() => null)) as {
-      id?: string;
-      message?: string;
-    } | null;
-
-    if (!res.ok) {
-      return {
-        ok: false,
-        error: data?.message || `Resend returned HTTP ${res.status}`,
-      };
-    }
-
-    return { ok: true, id: data?.id };
-  } catch (err) {
+  if (!result.ok) {
     return {
       ok: false,
-      error:
-        err instanceof Error
-          ? err.message
-          : "Network error while contacting Resend.",
+      error: result.error || "Failed to send test email.",
     };
   }
+
+  return { ok: true, id: result.id };
 }
 
 export interface EmailRecipient {
@@ -334,8 +427,7 @@ export async function dispatchEventEmailNotifications(params: {
   isDemo: boolean;
 }): Promise<void> {
   if (params.isDemo) return;
-  const apiKey = process.env.RESEND_API_KEY?.trim();
-  if (!apiKey) return;
+  if (!isEmailNotificationConfigured()) return;
 
   let recipients: EmailRecipient[] = [];
   try {
@@ -354,7 +446,6 @@ export async function dispatchEventEmailNotifications(params: {
 
   if (recipients.length === 0) return;
 
-  const from = getEmailFromAddress();
   await Promise.allSettled(
     recipients.map(async (recipient) => {
       try {
@@ -365,25 +456,15 @@ export async function dispatchEventEmailNotifications(params: {
           summary: params.summary,
           recipientName: recipient.name,
         });
-        const res = await fetch(RESEND_API_URL, {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${apiKey}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            from,
-            to: [recipient.email],
-            subject: emailContent.subject,
-            html: emailContent.html,
-            text: emailContent.text,
-          }),
-          signal: AbortSignal.timeout(8000),
+        const result = await sendEmailMessage({
+          to: recipient.email,
+          subject: emailContent.subject,
+          html: emailContent.html,
+          text: emailContent.text,
         });
-        if (!res.ok) {
-          const errText = await res.text().catch(() => "");
+        if (!result.ok) {
           console.warn(
-            `Email notification (${params.eventType} -> ${recipient.email}) returned HTTP ${res.status}: ${errText.slice(0, 200)}`
+            `Email notification (${params.eventType} -> ${recipient.email}) failed via ${result.provider ?? "email"}: ${result.error ?? "unknown error"}`
           );
         }
       } catch (err) {

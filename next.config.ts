@@ -2,7 +2,7 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   devIndicators: false,
-  serverExternalPackages: ["node:sqlite"],
+  serverExternalPackages: ["node:sqlite", "nodemailer"],
   webpack: (config, { isServer }) => {
     if (isServer) {
       const externals = Array.isArray(config.externals)
@@ -10,7 +10,7 @@ const nextConfig: NextConfig = {
         : config.externals
           ? [config.externals]
           : [];
-      config.externals = [...externals, "node:sqlite"];
+      config.externals = [...externals, "node:sqlite", "nodemailer"];
     }
     return config;
   },

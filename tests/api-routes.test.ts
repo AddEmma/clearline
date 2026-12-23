@@ -11,6 +11,8 @@ process.env.ALLOWED_EMAIL_DOMAIN = "vitara.ag";
 delete process.env.SEED_DEMO_DATA;
 delete process.env.NOTIFICATION_WEBHOOK_URL;
 delete process.env.RESEND_API_KEY;
+delete process.env.SMTP_USER;
+delete process.env.SMTP_PASS;
 
 const { SESSION_COOKIE_NAME, createSession } = await import(
   "../src/lib/auth.ts"
