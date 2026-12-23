@@ -4,7 +4,7 @@ import {
   mapUserRowToAuthUser,
   type RawUserRow,
 } from "@/lib/auth";
-import { getDb } from "@/lib/db";
+import { getDb, isDemoUser } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
@@ -26,9 +26,15 @@ export async function GET() {
   const db = getDb();
   const rows = db
     .prepare(
-      `SELECT * FROM users
-       ORDER BY CASE role WHEN 'product' THEN 0 WHEN 'stakeholder' THEN 1 ELSE 2 END,
-                name COLLATE NOCASE ASC`
+      isDemoUser(session)
+        ? `SELECT * FROM users
+           WHERE id LIKE 'demo-%'
+           ORDER BY CASE role WHEN 'product' THEN 0 WHEN 'stakeholder' THEN 1 ELSE 2 END,
+                    name COLLATE NOCASE ASC`
+        : `SELECT * FROM users
+           WHERE id NOT LIKE 'demo-%'
+           ORDER BY CASE role WHEN 'product' THEN 0 WHEN 'stakeholder' THEN 1 ELSE 2 END,
+                    name COLLATE NOCASE ASC`
     )
     .all() as unknown as RawUserRow[];
 

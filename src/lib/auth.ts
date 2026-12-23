@@ -38,12 +38,21 @@ export function isAllowedOrgEmail(email: string): boolean {
   return parts[1] === getAllowedEmailDomain();
 }
 
-export function isProductAdminEmail(email: string): boolean {
-  const list = (process.env.PRODUCT_ADMIN_EMAILS || "")
+export const DEFAULT_PRODUCT_ADMIN_EMAILS: readonly string[] = [
+  "benjamina@vitara.ag",
+  "emmanuel@vitara.ag",
+];
+
+export function getProductAdminEmails(): string[] {
+  const envList = (process.env.PRODUCT_ADMIN_EMAILS || "")
     .split(",")
     .map((item) => item.trim().toLowerCase())
     .filter(Boolean);
-  return list.includes(normalizeEmail(email));
+  return Array.from(new Set([...DEFAULT_PRODUCT_ADMIN_EMAILS, ...envList]));
+}
+
+export function isProductAdminEmail(email: string): boolean {
+  return getProductAdminEmails().includes(normalizeEmail(email));
 }
 
 export function hashPassword(password: string): string {
@@ -97,16 +106,20 @@ export function mapUserRowToAuthUser(row: RawUserRow): AuthUser {
     row.role === "product" || row.role === "stakeholder"
       ? row.role
       : "requester";
+  const displayEmail =
+    row.id.startsWith("demo-") && row.email.startsWith("demo+")
+      ? row.email.slice("demo+".length)
+      : row.email;
   return {
     id: row.id,
-    email: row.email,
+    email: displayEmail,
     name: row.name,
     role,
     roleLabel: roleLabelFor(role, row.team),
     team: row.team,
     description: roleDescriptionFor(role, row.team),
     isActive: row.is_active === 1,
-    canSelectProductManager: isProductAdminEmail(row.email),
+    canSelectProductManager: isProductAdminEmail(displayEmail),
   };
 }
 

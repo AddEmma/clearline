@@ -161,7 +161,7 @@ export function RequestTrackerApp({
     useState<SubmitRequestDemoDraft | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const [switchingDemoRole, setSwitchingDemoRole] = useState<
-    "product" | "ops" | "stakeholder" | null
+    "product-benjamina" | "product-emmanuel" | "ops" | "stakeholder" | null
   >(null);
 
   const [activeRequestId, setActiveRequestId] = useState<string | null>(null);
@@ -636,15 +636,29 @@ export function RequestTrackerApp({
   }, []);
 
   const handleSwitchDemoRole = useCallback(
-    async (target: "product" | "ops" | "stakeholder") => {
+    async (
+      target: "product-benjamina" | "product-emmanuel" | "ops" | "stakeholder"
+    ) => {
       setSwitchingDemoRole(target);
       try {
         const payload =
-          target === "product"
-            ? { name: "Sarah Chen", team: "Product", role: "product" }
-            : target === "stakeholder"
-              ? { name: "David Osei", team: "Ops", role: "stakeholder" }
-              : { name: "Rashida", team: "Ops", role: "requester" };
+          target === "product-benjamina"
+            ? {
+                name: "Benjamina",
+                email: "benjamina@vitara.ag",
+                team: "Product",
+                role: "product",
+              }
+            : target === "product-emmanuel"
+              ? {
+                  name: "Emmanuel",
+                  email: "emmanuel@vitara.ag",
+                  team: "Product",
+                  role: "product",
+                }
+              : target === "stakeholder"
+                ? { name: "David Osei", team: "Ops", role: "stakeholder" }
+                : { name: "Rashida", team: "Ops", role: "requester" };
         const res = await fetch("/api/auth/demo", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -1618,7 +1632,11 @@ export function RequestTrackerApp({
             setTourDemoDraft(null);
             setSubmitOpen(true);
           }}
-          onSwitchDemoRole={handleSwitchDemoRole}
+          onSwitchDemoRole={(target) =>
+            handleSwitchDemoRole(
+              target === "product" ? "product-benjamina" : target
+            )
+          }
         />
       )}
     </div>

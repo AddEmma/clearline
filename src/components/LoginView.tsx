@@ -14,8 +14,14 @@ import { BrandLogo } from "./BrandLogo";
 
 type DemoTeamOption = "Ops" | "Logistics" | "Finance" | "BD" | "Product";
 
+const DEMO_PM_ACCOUNTS = [
+  { name: "Benjamina", email: "benjamina@vitara.ag" },
+  { name: "Emmanuel", email: "emmanuel@vitara.ag" },
+] as const;
+
 const QUICK_DEMO_NAMES: Array<{
   name: string;
+  email?: string;
   team: DemoTeamOption;
   role?: "requester" | "stakeholder" | "product";
 }> = [
@@ -24,7 +30,8 @@ const QUICK_DEMO_NAMES: Array<{
   { name: "Michael Kyei", team: "Logistics" },
   { name: "Senyo Dordzi", team: "Finance" },
   { name: "Ama Mensah", team: "BD" },
-  { name: "Sarah Chen", team: "Product", role: "product" },
+  { name: "Benjamina", email: "benjamina@vitara.ag", team: "Product", role: "product" },
+  { name: "Emmanuel", email: "emmanuel@vitara.ag", team: "Product", role: "product" },
 ];
 
 const DEMO_TEAMS: Array<{
@@ -72,6 +79,7 @@ export function LoginView({
   const [theme, setTheme] = useState<"light" | "dark">("light");
   const [demoOpen, setDemoOpen] = useState(false);
   const [demoName, setDemoName] = useState("");
+  const [demoEmail, setDemoEmail] = useState("");
   const [demoTeam, setDemoTeam] = useState<DemoTeamOption>("Ops");
   const [demoRole, setDemoRole] = useState<"requester" | "stakeholder">("requester");
   const [demoTeamTouched, setDemoTeamTouched] = useState(false);
@@ -104,6 +112,13 @@ export function LoginView({
       setDemoError("Please enter a name (at least 2 characters).");
       return;
     }
+    const trimmedEmail = demoEmail.trim();
+    if (demoTeam === "Product" && !trimmedEmail) {
+      setDemoError(
+        "Please enter an approved PM email (benjamina@vitara.ag or emmanuel@vitara.ag)."
+      );
+      return;
+    }
     setDemoError(null);
     setDemoLoading(true);
     try {
@@ -112,6 +127,7 @@ export function LoginView({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name: trimmed,
+          ...(demoTeam === "Product" ? { email: trimmedEmail } : {}),
           team: demoTeam,
           role: demoTeam === "Product" ? "product" : demoRole,
         }),
@@ -421,14 +437,20 @@ export function LoginView({
                           type="button"
                           onClick={() => {
                             setDemoName(preset.name);
-                            if (!demoTeamTouched) {
-                              setDemoTeam(preset.team);
+                            if (preset.team === "Product") {
+                              setDemoTeam("Product");
+                              setDemoTeamTouched(true);
+                              setDemoEmail(preset.email ?? "");
+                            } else {
+                              if (!demoTeamTouched) {
+                                setDemoTeam(preset.team);
+                              }
+                              setDemoRole(
+                                preset.role === "stakeholder"
+                                  ? "stakeholder"
+                                  : "requester"
+                              );
                             }
-                            setDemoRole(
-                              preset.role === "stakeholder"
-                                ? "stakeholder"
-                                : "requester"
-                            );
                             if (demoError) setDemoError(null);
                           }}
                           className={`cursor-pointer rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
@@ -492,6 +514,60 @@ export function LoginView({
                     })}
                   </div>
                 </div>
+
+                {demoTeam === "Product" && (
+                  <div>
+                    <label
+                      htmlFor="demo-pm-email"
+                      className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]"
+                    >
+                      PM Email
+                    </label>
+                    <input
+                      id="demo-pm-email"
+                      type="email"
+                      value={demoEmail}
+                      onChange={(e) => {
+                        setDemoEmail(e.target.value);
+                        if (demoError) setDemoError(null);
+                      }}
+                      placeholder="benjamina@vitara.ag or emmanuel@vitara.ag"
+                      className="h-10 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3 text-sm text-[var(--text-primary)] outline-none transition focus:border-[var(--accent)]"
+                    />
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {DEMO_PM_ACCOUNTS.map((pm) => {
+                        const active =
+                          demoEmail.trim().toLowerCase() === pm.email;
+                        return (
+                          <button
+                            key={pm.email}
+                            type="button"
+                            onClick={() => {
+                              setDemoEmail(pm.email);
+                              const trimmedName = demoName.trim();
+                              if (
+                                !trimmedName ||
+                                DEMO_PM_ACCOUNTS.some(
+                                  (other) => other.name === trimmedName
+                                )
+                              ) {
+                                setDemoName(pm.name);
+                              }
+                              if (demoError) setDemoError(null);
+                            }}
+                            className={`cursor-pointer rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                              active
+                                ? "border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-text)]"
+                                : "border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                            }`}
+                          >
+                            {pm.email}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
 
                 {demoTeam !== "Product" && (
                   <div>

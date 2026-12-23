@@ -37,8 +37,15 @@ interface WorkspaceHeaderProps {
   onToggleSidebar: () => void;
   onOpenMobileMenu: () => void;
   onStartTour?: () => void;
-  onSwitchDemoRole?: (target: "product" | "ops" | "stakeholder") => void;
-  switchingDemoRole?: "product" | "ops" | "stakeholder" | null;
+  onSwitchDemoRole?: (
+    target: "product-benjamina" | "product-emmanuel" | "ops" | "stakeholder"
+  ) => void;
+  switchingDemoRole?:
+    | "product-benjamina"
+    | "product-emmanuel"
+    | "ops"
+    | "stakeholder"
+    | null;
 }
 
 const BREADCRUMB_MAP: Record<NavSection, { section: string; page: string }> = {
@@ -185,15 +192,27 @@ export function WorkspaceHeader({
                   {(
                     [
                       {
-                        id: "product" as const,
-                        label: "Product Team",
-                        sub: "Sarah Chen · All teams & reviews",
-                        active: activePersona.role === "product",
+                        id: "product-benjamina" as const,
+                        label: "Benjamina (PM)",
+                        sub: "benjamina@vitara.ag · All departments",
+                        active:
+                          activePersona.role === "product" &&
+                          (activePersona.email || "").toLowerCase() ===
+                            "benjamina@vitara.ag",
+                      },
+                      {
+                        id: "product-emmanuel" as const,
+                        label: "Emmanuel (PM)",
+                        sub: "emmanuel@vitara.ag · All departments",
+                        active:
+                          activePersona.role === "product" &&
+                          (activePersona.email || "").toLowerCase() ===
+                            "emmanuel@vitara.ag",
                       },
                       {
                         id: "ops" as const,
                         label: "Ops Requester",
-                        sub: "Rashida · Ops team view",
+                        sub: "Rashida · Ops department view",
                         active:
                           activePersona.role === "requester" &&
                           activePersona.team === "Ops",
