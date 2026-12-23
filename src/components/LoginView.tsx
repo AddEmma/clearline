@@ -80,6 +80,7 @@ interface LoginViewProps {
   googleOAuthEnabled: boolean;
   allowedDomain: string;
   initialError?: string;
+  nextPath?: string;
 }
 
 const ERROR_MESSAGES: Record<string, string> = {
@@ -99,7 +100,12 @@ export function LoginView({
   googleOAuthEnabled,
   allowedDomain,
   initialError,
+  nextPath,
 }: LoginViewProps) {
+  const googleAuthHref =
+    nextPath && nextPath !== "/"
+      ? `/api/auth/google?next=${encodeURIComponent(nextPath)}`
+      : "/api/auth/google";
   const [theme, setTheme] = useState<"light" | "dark">("light");
   const [demoOpen, setDemoOpen] = useState(false);
   const [demoName, setDemoName] = useState("");
@@ -270,7 +276,7 @@ export function LoginView({
           <div className="mt-5">
             {googleOAuthEnabled ? (
               <a
-                href="/api/auth/google"
+                href={googleAuthHref}
                 className="flex h-11 w-full items-center justify-center gap-2.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] text-sm font-semibold text-[var(--text-primary)] shadow-xs transition-all hover:border-[var(--accent)] hover:bg-[var(--accent-soft)]"
               >
                 <svg className="h-4.5 w-4.5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">

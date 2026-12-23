@@ -4,6 +4,7 @@ import {
   getAllowedEmailDomain,
   getCurrentSession,
   isGoogleOAuthConfigured,
+  sanitizeRelativeNextPath,
 } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
@@ -11,19 +12,21 @@ export const dynamic = "force-dynamic";
 export default async function LoginPage({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string }>;
+  searchParams: Promise<{ error?: string; next?: string }>;
 }) {
+  const params = await searchParams;
+  const safeNext = sanitizeRelativeNextPath(params.next);
   const session = await getCurrentSession();
   if (session) {
-    redirect("/");
+    redirect(safeNext);
   }
 
-  const params = await searchParams;
   return (
     <LoginView
       googleOAuthEnabled={isGoogleOAuthConfigured()}
       allowedDomain={getAllowedEmailDomain()}
       initialError={params.error}
+      nextPath={safeNext}
     />
   );
 }

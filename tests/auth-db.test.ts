@@ -13,6 +13,7 @@ const {
   hashPassword,
   isAllowedOrgEmail,
   mapUserRowToAuthUser,
+  sanitizeRelativeNextPath,
   verifyPassword,
 } = await import("../src/lib/auth.ts");
 const { generateNextId, getDb, getDemoDb, isDemoUser } = await import(
@@ -106,5 +107,16 @@ describe("Auth helpers & DB sandbox isolation", () => {
     // Sequential ID generation works cleanly per team prefix
     assert.equal(generateNextId(prodDb, "Ops"), "O1");
     assert.equal(generateNextId(prodDb, "Finance"), "F1");
+  });
+
+  it("sanitizes OAuth next redirects and blocks open redirects", () => {
+    assert.equal(sanitizeRelativeNextPath("/?request=O1"), "/?request=O1");
+    assert.equal(sanitizeRelativeNextPath("/?nav=insights"), "/?nav=insights");
+    assert.equal(sanitizeRelativeNextPath("https://evil.com"), "/");
+    assert.equal(sanitizeRelativeNextPath("//evil.com"), "/");
+    assert.equal(sanitizeRelativeNextPath("/\\evil.com"), "/");
+    assert.equal(sanitizeRelativeNextPath("/?a=1\r\nSet-Cookie:x"), "/");
+    assert.equal(sanitizeRelativeNextPath(""), "/");
+    assert.equal(sanitizeRelativeNextPath(null), "/");
   });
 });

@@ -1,10 +1,12 @@
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import {
+  OAUTH_NEXT_COOKIE_NAME,
   OAUTH_STATE_COOKIE_NAME,
   getAllowedEmailDomain,
   getAppBaseUrl,
   isGoogleOAuthConfigured,
+  sanitizeRelativeNextPath,
 } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
@@ -16,6 +18,9 @@ export async function GET(request: Request) {
   }
 
   const state = crypto.randomBytes(16).toString("hex");
+  const safeNext = sanitizeRelativeNextPath(
+    new URL(request.url).searchParams.get("next")
+  );
   const allowedDomain = getAllowedEmailDomain();
   const redirectUri = `${baseUrl}/api/auth/google/callback`;
 
@@ -35,6 +40,13 @@ export async function GET(request: Request) {
     secure: process.env.NODE_ENV === "production",
     path: "/",
     maxAge: 600,
+  });
+  response.cookies.set(OAUTH_NEXT_COOKIE_NAME, safeNext !== "/" ? safeNext : "", {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    maxAge: safeNext !== "/" ? 600 : 0,
   });
   return response;
 }

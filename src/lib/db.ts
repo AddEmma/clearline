@@ -13,7 +13,7 @@ const globalForDb = globalThis as unknown as {
   __requestTrackerDemoSchemaVersion?: number;
 };
 
-const SCHEMA_VERSION = 13;
+const SCHEMA_VERSION = 14;
 
 const DEMO_SEED_ID_MAP: Record<string, string> = {
   "ops-rashida": "demo-rashida-ops",
@@ -277,6 +277,33 @@ function initSchema(
     db.exec(
       "ALTER TABLE users ADD COLUMN email_notifications_enabled INTEGER NOT NULL DEFAULT 1;"
     );
+  }
+
+  // One-time sync ensuring PRODUCT_ADMIN_EMAILS accounts have Product Team (PM) access (v14)
+  if (!isDemo) {
+    const syncedAdmins = db
+      .prepare("SELECT value FROM app_meta WHERE key = 'sync_product_admins_v1'")
+      .get() as { value: string } | undefined;
+
+    if (!syncedAdmins) {
+      const envAdmins = (process.env.PRODUCT_ADMIN_EMAILS || "")
+        .split(",")
+        .map((item) => item.trim().toLowerCase())
+        .filter(Boolean);
+      const adminEmails = Array.from(
+        new Set(["benjamina@vitara.ag", "emmanuel@vitara.ag", ...envAdmins])
+      );
+      const nowIso = new Date().toISOString();
+      const promoteStmt = db.prepare(
+        "UPDATE users SET role = 'product', team = 'Product', updated_at = ? WHERE lower(email) = ? AND id NOT LIKE 'demo-%'"
+      );
+      for (const adminEmail of adminEmails) {
+        promoteStmt.run(nowIso, adminEmail);
+      }
+      db.prepare(
+        "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('sync_product_admins_v1', '1')"
+      ).run();
+    }
   }
 
   // One-time refresh of demo sandbox requests to plain-English sample data (preserves users & sessions)

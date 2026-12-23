@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import {
+  OAUTH_NEXT_COOKIE_NAME,
   OAUTH_STATE_COOKIE_NAME,
   attachSessionCookie,
   createSession,
@@ -10,6 +11,7 @@ import {
   isGoogleOAuthConfigured,
   isProductAdminEmail,
   normalizeEmail,
+  sanitizeRelativeNextPath,
   type RawUserRow,
 } from "@/lib/auth";
 import { getDb } from "@/lib/db";
@@ -157,8 +159,18 @@ export async function GET(request: Request) {
     }
 
     const { token } = createSession(userRow.id);
-    const response = NextResponse.redirect(`${baseUrl}/`);
+    const safeNext = sanitizeRelativeNextPath(
+      cookieStore.get(OAUTH_NEXT_COOKIE_NAME)?.value
+    );
+    const response = NextResponse.redirect(`${baseUrl}${safeNext}`);
     response.cookies.set(OAUTH_STATE_COOKIE_NAME, "", {
+      httpOnly: true,
+      sameSite: "lax",
+      secure: process.env.NODE_ENV === "production",
+      path: "/",
+      maxAge: 0,
+    });
+    response.cookies.set(OAUTH_NEXT_COOKIE_NAME, "", {
       httpOnly: true,
       sameSite: "lax",
       secure: process.env.NODE_ENV === "production",

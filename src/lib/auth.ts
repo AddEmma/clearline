@@ -6,7 +6,25 @@ import type { AuthUser, PersonaRole } from "./types";
 
 export const SESSION_COOKIE_NAME = "cl_session";
 export const OAUTH_STATE_COOKIE_NAME = "cl_oauth_state";
+export const OAUTH_NEXT_COOKIE_NAME = "cl_oauth_next";
 export const SESSION_TTL_SECONDS = 60 * 60 * 24 * 14; // 14 days
+
+export function sanitizeRelativeNextPath(
+  raw: string | null | undefined
+): string {
+  const value = String(raw ?? "").trim();
+  if (
+    !value ||
+    value.length > 200 ||
+    !value.startsWith("/") ||
+    value.startsWith("//") ||
+    value.includes("\\") ||
+    /[\r\n]/.test(value)
+  ) {
+    return "/";
+  }
+  return value;
+}
 
 export interface RawUserRow {
   id: string;
