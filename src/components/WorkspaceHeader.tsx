@@ -255,19 +255,19 @@ export function WorkspaceHeader({
                 </div>
               )}
             </div>
-
-            {onStartTour && (
-              <button
-                type="button"
-                onClick={onStartTour}
-                title="Watch a 28-second cinematic product tour"
-                className="inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2.5 text-[11px] font-semibold text-[var(--accent-text)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--accent-fg)]"
-              >
-                <Play className="h-2.5 w-2.5 fill-current" aria-hidden="true" />
-                <span>Quick Tour</span>
-              </button>
-            )}
           </div>
+        )}
+
+        {onStartTour && (
+          <button
+            type="button"
+            onClick={onStartTour}
+            title="Watch step-by-step video tour"
+            className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2.5 text-[11px] font-semibold text-[var(--accent-text)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--accent-fg)]"
+          >
+            <Play className="h-2.5 w-2.5 fill-current" aria-hidden="true" />
+            <span>Quick Tour</span>
+          </button>
         )}
       </div>
 

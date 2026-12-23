@@ -36,22 +36,14 @@ import {
 import { BrandLogo } from "./BrandLogo";
 import { FeatureChatAssistant } from "./FeatureChatAssistant";
 import { InsightsDashboardView } from "./InsightsDashboardView";
-import {
-  ProductTourOverlay,
-  TourStageCursor,
-  type TourCameraState,
-  type TourCursorState,
-} from "./ProductTourOverlay";
+import { ProductTourOverlay } from "./ProductTourOverlay";
 import { RequestBoardView } from "./RequestBoardView";
 import { RequestDetailDrawer } from "./RequestDetailDrawer";
 import { RequestListView } from "./RequestListView";
 import { RequestTimelineView } from "./RequestTimelineView";
 import { Sidebar, type NavSection } from "./Sidebar";
 import { StatusGuideView } from "./StatusGuideView";
-import {
-  SubmitRequestModal,
-  type SubmitRequestDemoDraft,
-} from "./SubmitRequestModal";
+import { SubmitRequestModal } from "./SubmitRequestModal";
 import { UsersManagementModal } from "./UsersManagementModal";
 import { WithdrawModal } from "./WithdrawModal";
 import { WorkspaceHeader } from "./WorkspaceHeader";
@@ -141,25 +133,6 @@ export function RequestTrackerApp({
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [submitOpen, setSubmitOpen] = useState(false);
   const [tourOpen, setTourOpen] = useState(false);
-  const [tourRecordMode, setTourRecordMode] = useState(false);
-  const [tourCamera, setTourCamera] = useState<TourCameraState>({
-    x: 0,
-    y: 0,
-    scale: 1,
-    durationMs: 750,
-  });
-  const [tourCursor, setTourCursor] = useState<TourCursorState>({
-    x: 640,
-    y: 360,
-    visible: false,
-    pressing: false,
-    clickSeq: 0,
-    clickX: 0,
-    clickY: 0,
-  });
-  const [tourDemoDraft, setTourDemoDraft] =
-    useState<SubmitRequestDemoDraft | null>(null);
-  const stageRef = useRef<HTMLDivElement | null>(null);
   const [switchingDemoRole, setSwitchingDemoRole] = useState<
     "product-benjamina" | "product-emmanuel" | "ops" | "stakeholder" | null
   >(null);
@@ -174,10 +147,6 @@ export function RequestTrackerApp({
   const [notifications, setNotifications] = useState<NotificationRecord[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
-  const [sheetsConfigured, setSheetsConfigured] = useState(false);
-  const [sheetsSyncing, setSheetsSyncing] = useState<"push" | "pull" | null>(
-    null
-  );
   const [hydrated, setHydrated] = useState(false);
   const [loadedScopeKey, setLoadedScopeKey] = useState<string | null>(null);
   const requestFetchSeqRef = useRef(0);
@@ -326,12 +295,7 @@ export function RequestTrackerApp({
       setTheme(themeParam);
     }
 
-    const tourParam = params.get("tour");
-    if (
-      currentUser.id.startsWith("demo-") &&
-      (tourParam === "video" || tourParam === "record")
-    ) {
-      setTourRecordMode(tourParam === "record");
+    if (params.get("tour") === "1") {
       setTourOpen(true);
     }
 
@@ -510,20 +474,6 @@ export function RequestTrackerApp({
       setSelectedTeam("All");
     }
   }, [activePersona.role, activeNav, selectedTeam]);
-
-  useEffect(() => {
-    if (!hydrated) return;
-    fetch("/api/sync/sheets", { cache: "no-store" })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (data && typeof data.configured === "boolean") {
-          setSheetsConfigured(data.configured);
-        }
-      })
-      .catch(() => {
-        // ignore status check error
-      });
-  }, [hydrated]);
 
   const openRequest = useCallback(
     (req: RequestRecord, openTriage = false) => {
@@ -713,46 +663,13 @@ export function RequestTrackerApp({
     }
   }, [onboardingTeam, refreshRequests, showToast]);
 
-  const handleSheetsSync = useCallback(
-    async (action: "push" | "pull") => {
-      if (sheetsSyncing) return;
-      setSheetsSyncing(action);
-      try {
-        const res = await fetch("/api/sync/sheets", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            action,
-            actorRole: activePersona.role,
-          }),
-        });
-        const data = await res.json();
-        if (!res.ok || !data?.ok) {
-          showToast(
-            data?.error ||
-              "Google Sheets sync failed. Check .env.local configuration."
-          );
-          return;
-        }
-        setSheetsConfigured(true);
-        if (action === "push") {
-          showToast(
-            `Pushed ${data.pushedRequests} requests, ${data.pushedUpdates} history entries, and ${data.pushedNotifications} notifications to Google Sheets.`
-          );
-        } else {
-          await refreshRequests();
-          showToast(
-            `Pulled ${data.imported} new request${data.imported === 1 ? "" : "s"} from Google Sheets (${data.skipped} already synced or skipped).`
-          );
-        }
-      } catch {
-        showToast("Network error while syncing with Google Sheets.");
-      } finally {
-        setSheetsSyncing(null);
-      }
-    },
-    [activePersona.role, refreshRequests, sheetsSyncing, showToast]
-  );
+  const handleCloseTour = useCallback(() => {
+    setTourOpen(false);
+  }, []);
+
+  const handleTourOpenRealSubmit = useCallback(() => {
+    setSubmitOpen(true);
+  }, []);
 
   const handleChatSubmitted = useCallback(
     async (created: RequestRecord) => {
@@ -1127,20 +1044,7 @@ export function RequestTrackerApp({
 
   return (
     <div className="relative h-dvh w-screen overflow-hidden bg-[var(--bg-canvas)]">
-      <div
-        ref={stageRef}
-        className="relative flex h-dvh w-screen overflow-hidden"
-        style={
-          tourOpen
-            ? {
-                transform: `translate3d(${tourCamera.x}px, ${tourCamera.y}px, 0) scale(${tourCamera.scale})`,
-                transformOrigin: "0 0",
-                transition: `transform ${tourCamera.durationMs}ms cubic-bezier(0.22, 1, 0.36, 1)`,
-                willChange: "transform",
-              }
-            : undefined
-        }
-      >
+      <div className="relative flex h-dvh w-screen overflow-hidden">
       {/* Persistent Left Sidebar (Desktop) + Slide-over (Mobile) */}
       <Sidebar
         activeNav={activeNav}
@@ -1161,10 +1065,6 @@ export function RequestTrackerApp({
         }
         onOpenSubmit={() => setSubmitOpen(true)}
         onResetDemo={handleResetDemo}
-        sheetsConfigured={sheetsConfigured}
-        sheetsSyncing={sheetsSyncing}
-        onPushToSheet={() => void handleSheetsSync("push")}
-        onPullFromSheet={() => void handleSheetsSync("pull")}
         collapsed={sidebarCollapsed}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
@@ -1522,12 +1422,8 @@ export function RequestTrackerApp({
       {/* New Request Modal */}
       <SubmitRequestModal
         open={submitOpen}
-        onClose={() => {
-          setSubmitOpen(false);
-          setTourDemoDraft(null);
-        }}
+        onClose={() => setSubmitOpen(false)}
         activePersona={activePersona}
-        demoDraft={tourDemoDraft}
         onCreated={handleCreated}
         onOpenAssistant={() => {
           setSubmitOpen(false);
@@ -1557,7 +1453,7 @@ export function RequestTrackerApp({
         <div
           role="status"
           aria-live="polite"
-          className="animate-scale-in fixed bottom-5 right-5 z-[70] flex items-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-medium"
+          className="animate-scale-in fixed bottom-5 right-5 z-[85] flex items-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-medium"
           style={{
             backgroundColor: "var(--bg-surface-elevated)",
             borderColor: "var(--border-strong)",
@@ -1581,64 +1477,19 @@ export function RequestTrackerApp({
         </div>
       )}
 
-      {/* Animated Dribbble-style Cursor inside Camera Stage */}
-      {tourOpen && tourCursor.visible && <TourStageCursor cursor={tourCursor} />}
       </div>
 
-      {/* Cinematic Tour Player HUD — OUTSIDE transformed stage so controls stay crisp at 1x */}
-      {activePersona.id.startsWith("demo-") && (
-        <ProductTourOverlay
-          open={tourOpen}
-          recordMode={tourRecordMode}
-          stageRef={stageRef}
-          activePersona={activePersona}
-          requests={scopedRequests}
-          onClose={() => {
-            setTourOpen(false);
-            setTourRecordMode(false);
-            setTourDemoDraft(null);
-            setTourCamera({ x: 0, y: 0, scale: 1, durationMs: 400 });
-            setTourCursor((c) => ({ ...c, visible: false, pressing: false }));
-          }}
-          onCameraChange={setTourCamera}
-          onCursorChange={setTourCursor}
-          onDemoDraftChange={setTourDemoDraft}
-          onResetWorkspaceForTour={() => {
-            setActiveNav(defaultRequestsNav);
-            setViewMode("list");
-            setStatusFilter("All");
-            setSelectedTeam("All");
-            setSearchQuery("");
-            setSidebarCollapsed(false);
-            setActiveRequestId(null);
-            setSubmitOpen(false);
-            setTourDemoDraft(null);
-          }}
-          onOpenRequestById={(id) => {
-            const target = scopedRequests.find((r) => r.id === id);
-            if (!target) return false;
-            openRequest(target, false);
-            return true;
-          }}
-          onCloseRequest={closeRequest}
-          onSelectNav={(nav) => {
-            setActiveNav(nav === "all" ? defaultRequestsNav : nav);
-            if (nav !== "guide") {
-              setStatusFilter("All");
-            }
-          }}
-          onSetSubmitOpen={setSubmitOpen}
-          onOpenRealSubmit={() => {
-            setTourDemoDraft(null);
-            setSubmitOpen(true);
-          }}
-          onSwitchDemoRole={(target) =>
-            handleSwitchDemoRole(
-              target === "product" ? "product-benjamina" : target
-            )
-          }
-        />
-      )}
+      {/* Centered Modal Animated Video Quick Tour (Production & Demo) */}
+      <ProductTourOverlay
+        open={tourOpen}
+        activePersona={activePersona}
+        onClose={handleCloseTour}
+        onOpenRealSubmit={
+          activePersona.role === "requester"
+            ? handleTourOpenRealSubmit
+            : undefined
+        }
+      />
     </div>
   );
 }

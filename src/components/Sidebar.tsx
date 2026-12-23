@@ -5,15 +5,12 @@ import {
   BarChart3,
   BookOpen,
   ChevronsUpDown,
-  DownloadCloud,
   Inbox,
-  Loader2,
   Lock,
   LogOut,
   Plus,
   RotateCcw,
   Sparkles,
-  UploadCloud,
   Users,
   X,
 } from "lucide-react";
@@ -46,10 +43,6 @@ interface SidebarProps {
   onOpenManageUsers?: () => void;
   onOpenSubmit: () => void;
   onResetDemo: () => Promise<void>;
-  sheetsConfigured?: boolean;
-  sheetsSyncing?: "push" | "pull" | null;
-  onPushToSheet?: () => void;
-  onPullFromSheet?: () => void;
   collapsed: boolean;
   mobileOpen: boolean;
   onCloseMobile: () => void;
@@ -75,10 +68,6 @@ function SidebarContent({
   onOpenManageUsers,
   onOpenSubmit,
   onResetDemo,
-  sheetsConfigured = false,
-  sheetsSyncing = null,
-  onPushToSheet,
-  onPullFromSheet,
   collapsed,
   onCloseMobile,
 }: Omit<SidebarProps, "mobileOpen">) {
@@ -338,7 +327,7 @@ function SidebarContent({
                 Departments
               </div>
             )}
-            <ul className="space-y-0.5">
+            <ul data-tour="sidebar-departments" className="space-y-0.5">
               <li>
                 <button
                   type="button"
@@ -442,105 +431,11 @@ function SidebarContent({
           </>
         )}
 
-        {/* Product Team Google Sheets Sync Controls */}
-        {activePersona.role === "product" &&
-          onPushToSheet &&
-          onPullFromSheet && (
-            <div className="mt-5 border-t border-[var(--border-hairline)] pt-4">
-              {!collapsed && (
-                <div className="mb-1.5 flex items-center justify-between px-2.5">
-                  <span className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--text-muted)]">
-                    Google Sheets
-                  </span>
-                  <span className="inline-flex items-center gap-1 text-[10px] font-medium text-[var(--text-muted)]">
-                    <span
-                      className="h-1.5 w-1.5 rounded-full"
-                      style={{
-                        backgroundColor: sheetsConfigured
-                          ? "var(--committed-text)"
-                          : "var(--amber-text)",
-                      }}
-                    />
-                    {sheetsConfigured ? "Synced" : "Setup"}
-                  </span>
-                </div>
-              )}
-              <div className="space-y-1">
-                <button
-                  type="button"
-                  disabled={Boolean(sheetsSyncing)}
-                  onClick={() => {
-                    onPushToSheet();
-                    onCloseMobile();
-                  }}
-                  title={collapsed ? "Push all to Sheet" : undefined}
-                  aria-label="Push all to Sheet"
-                  className={`flex h-8 items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] disabled:opacity-60 ${
-                    collapsed
-                      ? "mx-auto w-9 justify-center px-0"
-                      : "w-full gap-2 px-2.5"
-                  }`}
-                >
-                  {sheetsSyncing === "push" ? (
-                    <Loader2
-                      className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--accent)]"
-                      aria-hidden="true"
-                    />
-                  ) : (
-                    <UploadCloud
-                      className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]"
-                      aria-hidden="true"
-                    />
-                  )}
-                  {!collapsed && (
-                    <span className="truncate">
-                      {sheetsSyncing === "push"
-                        ? "Pushing..."
-                        : "Push all to Sheet"}
-                    </span>
-                  )}
-                </button>
-                <button
-                  type="button"
-                  disabled={Boolean(sheetsSyncing)}
-                  onClick={() => {
-                    onPullFromSheet();
-                    onCloseMobile();
-                  }}
-                  title={collapsed ? "Pull from Sheet" : undefined}
-                  aria-label="Pull from Sheet"
-                  className={`flex h-8 items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] disabled:opacity-60 ${
-                    collapsed
-                      ? "mx-auto w-9 justify-center px-0"
-                      : "w-full gap-2 px-2.5"
-                  }`}
-                >
-                  {sheetsSyncing === "pull" ? (
-                    <Loader2
-                      className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--accent)]"
-                      aria-hidden="true"
-                    />
-                  ) : (
-                    <DownloadCloud
-                      className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]"
-                      aria-hidden="true"
-                    />
-                  )}
-                  {!collapsed && (
-                    <span className="truncate">
-                      {sheetsSyncing === "pull"
-                        ? "Pulling..."
-                        : "Pull from Sheet"}
-                    </span>
-                  )}
-                </button>
-              </div>
-            </div>
-          )}
       </nav>
 
       {/* Bottom Signed-in Account Menu */}
       <div
+        data-tour="sidebar-account"
         className="relative shrink-0 border-t border-[var(--border-hairline)] p-2.5"
         ref={accountRef}
       >
