@@ -26,6 +26,19 @@ export async function POST() {
         { status: 401 }
       );
     }
+    if (user.role === "stakeholder") {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: {
+            code: "FORBIDDEN",
+            message: "Stakeholder accounts have read-only access.",
+            retryable: false,
+          },
+        },
+        { status: 403 }
+      );
+    }
 
     const db = getDbForUser(user);
     const conversationId = crypto.randomUUID();

@@ -45,10 +45,12 @@ export function StatusGuideView() {
         <div className="mt-3 flex items-start gap-2 rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3.5 py-2.5 text-xs leading-[18px] text-[var(--accent-text)]">
           <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span>
-            <strong>Team visibility:</strong> Requesters and Team Leads only see
-            requests belonging to their own team (e.g., Finance sees only
-            Finance; Ops sees only Ops). The Product Team retains visibility
-            across all teams to manage prioritization and backlog health.
+            <strong>Visibility &amp; roles:</strong> Department requesters see
+            and manage requests belonging to their own team (e.g., Finance sees
+            only Finance; Ops sees only Ops). Stakeholders / Team Leads have
+            read-only visibility across all teams to compare planned vs.
+            under-review work. The Product Team manages prioritization, timing,
+            and decisions across all departments.
           </span>
         </div>
 
@@ -242,7 +244,7 @@ export function StatusGuideView() {
               Derived automatically from Product Team &amp; Developer progress
             </span>
           </div>
-          <div className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 lg:grid-cols-4">
             {REQUESTER_STAGES.map((stage) => (
               <div
                 key={stage}

@@ -1,6 +1,6 @@
 # Vitara Requests — Request Tracker
 
-A clean, full-stack **Request Tracking** web application built with **Next.js (App Router)**, **TypeScript**, **Tailwind CSS**, and **SQLite** (`node:sqlite` — zero native addon setup).
+A full-stack **Request Tracking** web application built with **Next.js (App Router)**, **TypeScript**, **Tailwind CSS**, and **SQLite** (`node:sqlite` — zero native addon setup).
 
 Every requester can answer three questions without asking the product team:
 1. **Was my request logged?**
@@ -13,40 +13,51 @@ Every requester can answer three questions without asking the product team:
 
 ```bash
 npm install
+cp .env.example .env.local
 npm run dev
 ```
 
 Open [http://localhost:3000](http://localhost:3000).
 
-The SQLite database is created and auto-seeded automatically at `data/request-tracker.db` on the first request. Use the **Reset demo data** button in the top bar at any time to restore the 15 sample requests, histories, and notifications.
+> **Runtime:** Requires Node.js 22.13+ (uses built-in `node:sqlite`).
 
-> **Runtime:** Requires Node.js 22.5+ (uses built-in `node:sqlite`).
+### Authentication & Demo Sandbox
+
+- **Production:** Google Workspace SSO restricted to `@vitara.ag` (configurable via `ALLOWED_EMAIL_DOMAIN`). Returning users keep their assigned department and role across sign-ins.
+- **Demo Mode:** Click **Demo** on the login page to launch an isolated SQLite sandbox (`data/request-tracker-demo.db`) pre-seeded with realistic requests. Demo sessions cannot mutate production users, trigger production Google Sheets sync, or reset production data.
+
+---
+
+## Roles & Visibility
+
+| Role | Scope | Capabilities |
+| --- | --- | --- |
+| **Department Requester** | Own department only (`Ops`, `Logistics`, `Finance`, `BD`, `HR`) | Submit Feature & Data Export requests, use the AI Assistant, attach files, track progress across 7 clear stages, and withdraw their own open requests. |
+| **Stakeholder / Lead** | All departments (**read-only**) | Inspect all 8 PRD statuses, distinguish `Under review` vs. `Planned`, view Dashboard & Weekly Digest, and track timing changes without write/admin permissions. |
+| **Product Team** | All departments | Full triage & prioritization, edit status/dev stage/timing, set or update **Next review** dates when `Not estimated`, screen compliance, manage users & roles, send Weekly Digests, and run Google Sheets sync. |
 
 ---
 
 ## Key Features & PRD Alignment
 
 - **Honest Timing (Visually Distinct):**
-  - **Not estimated** — muted pill paired with a **Next review** cycle/date (never invents a fake ETA).
+  - **Not estimated** — neutral pill paired with an editable **Next review** cycle/date (never forces an invented delivery date).
   - **Estimate** — dashed-border pill signalling a provisional window that can shift when priorities change.
-  - **Committed** — distinct solid green pill with check icon, enforced by the API to only be allowed for **Planned** or **In progress** requests (never **Backlog** or **Submitted**).
+  - **Committed** — solid green pill with shield icon, enforced by the API to only be allowed for **Planned** or **In progress** requests.
   - **Delivered** — calm label for **Done** requests.
-- **Automatic `Update needed` Flagging:** Open requests with no estimate and no next review date, or whose estimate/review/committed date has passed, automatically surface an amber **Update needed** badge and a dedicated filter pill.
-- **Immutable Audit History & Notifications:** Every submission, Product Team update, decline, and withdrawal records the **date, editor, role, before → after field changes, and explanation**. Material updates automatically generate requester notifications in the bell menu.
-- **Non-Destructive Withdrawal & Decline:** Withdrawn and Declined items stay searchable and visible with their reasons so they are never silently lost or re-triaged.
-- **Compliance Screening Hook:** Optional `Compliance check` flag (`Review needed`, `Cleared`, `Blocked`) with notes integrated into the request row and expanded detail view.
-- **Editorial Dark & Light Modes:** Opens in the calm editorial dark theme by default, with a one-click **Dark / Light** toggle persisted to `localStorage`.
-- **Deep Links & Responsive UI:** Multiple inline expandable rows can stay open simultaneously; each row has a **Copy link** button (`?request=ID`), and mobile screens switch cleanly to stacked cards.
+- **Automatic `Needs update` Flagging:** Open requests missing a review date, or whose review/estimate/committed date has passed, automatically surface an amber badge and filter.
+- **Prominent Latest Update & Audit History:** The request detail modal prominently shows the latest update (and Decline/Withdrawal reason) alongside an immutable change history recording date, editor, role, before → after changes, and explanation.
+- **Minimal-Friction Intake + Optional Details:** Feature requests require only a title and problem description (with optional outcome, reference model, consequences, requested timeline, and attachments). Data Export requests guide users through a 3-step scope & confidentiality acknowledgement flow.
+- **AI Discovery Assistant:** Conversational intake assistant (OpenRouter or built-in local fallback) that checks for duplicate/related requests and drafts structured briefs for review.
+- **Multiple Views & Weekly Digest:** List (paginated), Board (6 PRD status columns for Product/Stakeholder; 7 chronological stage columns for Requesters), Timeline, and Analytics Dashboard with one-click **Weekly Update Digest** (copy, Markdown download, and optional Slack/Teams webhook).
+- **Google Sheets Sync Bridge (Optional):** Non-blocking mirroring and manual Push/Pull controls via `docs/SyncBridge.gs` (including `request_type`, `request_details_json`, `displaced_by_id`, and compliance screening metadata).
 
 ---
 
-## Testing All 4 PRD Use Cases (Role Switcher)
+## Verification
 
-Use the **persona switcher** in the top navigation bar:
-
-| Persona | Role | What to try |
-| --- | --- | --- |
-| **Rashida** | Ops Requester | Default view. Check unread bell notifications for `L14` & `O6`. Filter **My requests**, click **+ Submit request**, or open `O8` and click **Withdraw request** (**UC3**). |
-| **Michael Kyei** | Logistics Requester | Inspect `L10` (**UC1** — Backlog with Next review date) or `L13` / `L7` (passed estimates flagged `Update needed`). |
-| **Sarah Chen** | Product Team | Click any row → **Update status & timing** to move status, test **Committed** gating on Backlog, shift an estimate with a mandatory reason (**UC2**), or click **Decline** (**UC4** — see `F8`). |
-| **David Osei** | Stakeholder / Lead | Read-only view across all teams to inspect what is planned vs. under review or backlog. |
+```bash
+npm run typecheck   # TypeScript strict check
+npm test            # Automated unit & DB isolation tests
+npm run build       # Production Next.js build
+```

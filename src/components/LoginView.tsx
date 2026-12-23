@@ -1,8 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
+  Check,
+  ChevronDown,
   Info,
   Moon,
   Play,
@@ -12,23 +14,64 @@ import {
 } from "lucide-react";
 import { BrandLogo } from "./BrandLogo";
 
-type DemoTeamOption = "Ops" | "Logistics" | "Finance" | "BD" | "HR" | "Product";
+type DemoTeamOption =
+  | "Ops"
+  | "Logistics"
+  | "Finance"
+  | "BD"
+  | "HR"
+  | "Leadership"
+  | "Product";
 
 const DEMO_TEAMS: Array<{
   value: DemoTeamOption;
   label: string;
   description: string;
+  color: string;
   badge?: string;
 }> = [
-  { value: "Ops", label: "Ops", description: "Operations requester" },
-  { value: "Logistics", label: "Logistics", description: "Logistics requester" },
-  { value: "Finance", label: "Finance", description: "Finance requester" },
-  { value: "BD", label: "BD", description: "Business Development" },
-  { value: "HR", label: "HR", description: "People, payroll & HR ops" },
+  {
+    value: "Ops",
+    label: "Ops",
+    description: "Operations & warehouse workflows",
+    color: "#4f46e5",
+  },
+  {
+    value: "Logistics",
+    label: "Logistics",
+    description: "Deliveries, transfers & fleet",
+    color: "#0284c7",
+  },
+  {
+    value: "Finance",
+    label: "Finance",
+    description: "Budgets, payments & audits",
+    color: "#059669",
+  },
+  {
+    value: "BD",
+    label: "BD",
+    description: "Buyers, pricing & growth",
+    color: "#d97706",
+  },
+  {
+    value: "HR",
+    label: "HR",
+    description: "People, payroll & HR operations",
+    color: "#db2777",
+  },
+  {
+    value: "Leadership",
+    label: "Stakeholder / Lead",
+    description: "Read-only visibility across all departments",
+    color: "#0ea5e9",
+    badge: "Read-only",
+  },
   {
     value: "Product",
     label: "Product Team",
     description: "Cross-team view, reviews, dev stages & releases",
+    color: "#7c3aed",
     badge: "PM",
   },
 ];
@@ -61,8 +104,12 @@ export function LoginView({
   const [demoOpen, setDemoOpen] = useState(false);
   const [demoName, setDemoName] = useState("");
   const [demoTeam, setDemoTeam] = useState<DemoTeamOption>("Ops");
+  const [demoDropdownOpen, setDemoDropdownOpen] = useState(false);
+  const demoDropdownRef = useRef<HTMLDivElement | null>(null);
   const [demoError, setDemoError] = useState<string | null>(null);
   const [demoLoading, setDemoLoading] = useState(false);
+  const selectedDemoTeam =
+    DEMO_TEAMS.find((item) => item.value === demoTeam) ?? DEMO_TEAMS[0];
   const error = initialError
     ? ERROR_MESSAGES[initialError] || "Sign-in failed. Please try again."
     : null;
@@ -75,13 +122,36 @@ export function LoginView({
   }, []);
 
   useEffect(() => {
-    if (!demoOpen) return;
+    if (!demoOpen) {
+      setDemoDropdownOpen(false);
+      return;
+    }
     function onKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape") setDemoOpen(false);
+      if (e.key === "Escape") {
+        if (demoDropdownOpen) {
+          setDemoDropdownOpen(false);
+        } else {
+          setDemoOpen(false);
+        }
+      }
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [demoOpen]);
+  }, [demoOpen, demoDropdownOpen]);
+
+  useEffect(() => {
+    if (!demoDropdownOpen) return;
+    function handlePointerDown(e: MouseEvent) {
+      if (
+        demoDropdownRef.current &&
+        !demoDropdownRef.current.contains(e.target as Node)
+      ) {
+        setDemoDropdownOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", handlePointerDown);
+    return () => document.removeEventListener("mousedown", handlePointerDown);
+  }, [demoDropdownOpen]);
 
   async function handleStartDemo(e: React.FormEvent) {
     e.preventDefault();
@@ -99,7 +169,12 @@ export function LoginView({
         body: JSON.stringify({
           name: trimmed,
           team: demoTeam,
-          role: demoTeam === "Product" ? "product" : "requester",
+          role:
+            demoTeam === "Product"
+              ? "product"
+              : demoTeam === "Leadership"
+                ? "stakeholder"
+                : "requester",
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -260,6 +335,7 @@ export function LoginView({
             type="button"
             onClick={() => {
               setDemoError(null);
+              setDemoDropdownOpen(false);
               setDemoOpen(true);
             }}
             className="mt-3 flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-xs font-semibold text-[var(--text-secondary)] transition-colors hover:border-[var(--accent-border)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent-text)]"
@@ -333,7 +409,7 @@ export function LoginView({
           aria-labelledby="demo-modal-title"
         >
           <div
-            className="animate-scale-in flex max-h-[calc(100vh-2rem)] w-full max-w-[440px] flex-col overflow-hidden rounded-2xl border"
+            className="animate-scale-in flex w-full max-w-[440px] flex-col overflow-visible rounded-2xl border"
             style={{
               backgroundColor: "var(--bg-surface-elevated)",
               borderColor: "var(--border-strong)",
@@ -341,7 +417,7 @@ export function LoginView({
             }}
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex shrink-0 items-start justify-between border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] px-5 py-4">
+            <div className="flex shrink-0 items-start justify-between rounded-t-2xl border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] px-5 py-4">
               <div>
                 <h2
                   id="demo-modal-title"
@@ -365,9 +441,9 @@ export function LoginView({
 
             <form
               onSubmit={handleStartDemo}
-              className="flex min-h-0 flex-1 flex-col"
+              className="flex flex-col"
             >
-              <div className="flex-1 space-y-4 overflow-y-auto overscroll-contain px-5 py-4">
+              <div className="space-y-4 px-5 py-4">
                 {demoError && (
                   <div
                     role="alert"
@@ -400,57 +476,122 @@ export function LoginView({
                   />
                 </div>
 
-                <div>
-                  <span className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
+                <div ref={demoDropdownRef} className="relative space-y-1.5">
+                  <label
+                    htmlFor="demo-department-trigger"
+                    className="block text-xs font-medium text-[var(--text-secondary)]"
+                  >
                     Department
-                  </span>
-                  <div className="grid grid-cols-2 gap-2">
-                    {DEMO_TEAMS.map((item) => {
-                      const selected = demoTeam === item.value;
-                      const isProduct = item.value === "Product";
-                      return (
-                        <button
-                          key={item.value}
-                          type="button"
-                          onClick={() => {
-                            setDemoTeam(item.value);
-                          }}
-                          className={`cursor-pointer rounded-xl border p-3 text-left transition-colors ${
-                            isProduct ? "col-span-2" : ""
-                          } ${
-                            selected
-                              ? "border-[var(--accent)] bg-[var(--accent-soft)]"
-                              : "border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)]"
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span
-                              className={`text-xs font-semibold ${
+                  </label>
+                  <button
+                    id="demo-department-trigger"
+                    type="button"
+                    aria-haspopup="listbox"
+                    aria-expanded={demoDropdownOpen}
+                    onClick={() => setDemoDropdownOpen((v) => !v)}
+                    className={`flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl border bg-[var(--bg-subtle)] px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--bg-surface)] ${
+                      demoDropdownOpen
+                        ? "border-[var(--accent)] ring-2 ring-[var(--accent)]/20"
+                        : "border-[var(--border-hairline)] hover:border-[var(--border-strong)]"
+                    }`}
+                  >
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <span
+                        className="h-2.5 w-2.5 shrink-0 rounded-full"
+                        style={{ backgroundColor: selectedDemoTeam.color }}
+                        aria-hidden="true"
+                      />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="truncate text-sm font-semibold leading-tight text-[var(--text-primary)]">
+                            {selectedDemoTeam.label}
+                          </span>
+                          {selectedDemoTeam.badge && (
+                            <span className="shrink-0 whitespace-nowrap rounded-md border border-[var(--accent-border)] bg-[var(--bg-surface)] px-1.5 py-0.5 font-mono text-[10px] font-semibold leading-none text-[var(--accent-text)]">
+                              {selectedDemoTeam.badge}
+                            </span>
+                          )}
+                        </div>
+                        <div className="truncate text-xs text-[var(--text-muted)]">
+                          {selectedDemoTeam.description}
+                        </div>
+                      </div>
+                    </div>
+                    <ChevronDown
+                      className={`h-4 w-4 shrink-0 text-[var(--text-muted)] transition-transform ${
+                        demoDropdownOpen ? "rotate-180" : ""
+                      }`}
+                      aria-hidden="true"
+                    />
+                  </button>
+
+                  {demoDropdownOpen && (
+                    <div
+                      role="listbox"
+                      aria-label="Select your department"
+                      className="animate-scale-in absolute left-0 right-0 z-30 mt-1.5 max-h-64 space-y-0.5 overflow-y-auto overscroll-contain rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] p-1.5"
+                      style={{ boxShadow: "var(--shadow-popover)" }}
+                    >
+                      {DEMO_TEAMS.map((item) => {
+                        const selected = demoTeam === item.value;
+                        return (
+                          <div key={item.value}>
+                            {item.value === "Leadership" && (
+                              <div className="my-1 border-t border-[var(--border-hairline)]" />
+                            )}
+                            <button
+                              type="button"
+                              role="option"
+                              aria-selected={selected}
+                              onClick={() => {
+                                setDemoTeam(item.value);
+                                setDemoDropdownOpen(false);
+                              }}
+                              className={`flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg px-3 py-2 text-left transition-colors ${
                                 selected
-                                  ? "text-[var(--accent-text)]"
-                                  : "text-[var(--text-primary)]"
+                                  ? "bg-[var(--accent-soft)]"
+                                  : "hover:bg-[var(--bg-subtle)]"
                               }`}
                             >
-                              {item.label}
-                            </span>
-                            {item.badge && (
-                              <span className="rounded-md border border-[var(--accent-border)] bg-[var(--bg-surface)] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--accent-text)]">
-                                {item.badge}
-                              </span>
-                            )}
+                              <div className="flex min-w-0 items-center gap-2.5">
+                                <span
+                                  className="h-2.5 w-2.5 shrink-0 rounded-full"
+                                  style={{ backgroundColor: item.color }}
+                                  aria-hidden="true"
+                                />
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="truncate text-xs font-semibold text-[var(--text-primary)]">
+                                      {item.label}
+                                    </span>
+                                    {item.badge && (
+                                      <span className="shrink-0 whitespace-nowrap rounded-md border border-[var(--accent-border)] bg-[var(--bg-surface)] px-1.5 py-0.5 font-mono text-[10px] font-semibold leading-none text-[var(--accent-text)]">
+                                        {item.badge}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="truncate text-xs text-[var(--text-muted)]">
+                                    {item.description}
+                                  </div>
+                                </div>
+                              </div>
+                              {selected && (
+                                <Check
+                                  className="h-4 w-4 shrink-0 text-[var(--accent-text)]"
+                                  aria-hidden="true"
+                                />
+                              )}
+                            </button>
                           </div>
-                          <p className="mt-0.5 text-[11px] leading-[15px] text-[var(--text-muted)]">
-                            {item.description}
-                          </p>
-                        </button>
-                      );
-                    })}
-                  </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
 
               </div>
 
-              <div className="flex shrink-0 items-center justify-end gap-2.5 border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] px-5 py-3.5">
+              <div className="flex shrink-0 items-center justify-end gap-2.5 rounded-b-2xl border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] px-5 py-3.5">
                 <button
                   type="button"
                   onClick={() => setDemoOpen(false)}

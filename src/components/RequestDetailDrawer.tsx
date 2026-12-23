@@ -27,11 +27,13 @@ import {
   INLINE_SAFE_MIME_TYPES,
   formatFileSize,
 } from "@/lib/attachments";
+import { formatRequestStatusCard } from "@/lib/digest";
 import {
   COMPLIANCE_STATUS_META,
   DEV_STAGE_LABELS,
   STATUS_META,
   canUseCommittedTiming,
+  canViewAllTeams,
   formatReviewLabel,
   formatShortDate,
   formatStatusForAudience,
@@ -74,6 +76,8 @@ export interface RequestDetailTourState {
   estimateFromDate?: string;
   estimateToDate?: string;
   committedDate?: string;
+  nextReviewLabel?: string;
+  nextReviewDate?: string;
   complianceStatus?: ComplianceStatus;
   complianceScreened?: boolean;
   roadmapLink?: string;
@@ -171,8 +175,9 @@ export function RequestDetailDrawer({
 }: RequestDetailDrawerProps) {
   const [mode, setMode] = useState<"overview" | "triage">("overview");
   const [copied, setCopied] = useState(false);
+  const [copiedSummary, setCopiedSummary] = useState(false);
   const [discoveryOpen, setDiscoveryOpen] = useState(true);
-  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(true);
   const leftScrollRef = useRef<HTMLDivElement | null>(null);
   const rightScrollRef = useRef<HTMLDivElement | null>(null);
 
@@ -184,6 +189,8 @@ export function RequestDetailDrawer({
   const [estimateFromDate, setEstimateFromDate] = useState("");
   const [estimateToDate, setEstimateToDate] = useState("");
   const [committedDate, setCommittedDate] = useState("");
+  const [nextReviewLabel, setNextReviewLabel] = useState("");
+  const [nextReviewDate, setNextReviewDate] = useState("");
   const [timingDatesTouched, setTimingDatesTouched] = useState(false);
   const [complianceStatus, setComplianceStatus] =
     useState<ComplianceStatus>("none");
@@ -200,12 +207,13 @@ export function RequestDetailDrawer({
   const [saving, setSaving] = useState(false);
 
   const isProduct = activePersona.role === "product";
+  const showFullStatuses = canViewAllTeams(activePersona.role);
 
   useEffect(() => {
     if (!request) return;
     setMode(isProduct && initialMode === "triage" ? "triage" : "overview");
     setDiscoveryOpen(true);
-    setHistoryOpen(false);
+    setHistoryOpen(true);
     const nextStatus = presetDecline ? "Declined" : request.status;
     setStatus(nextStatus);
     setPriority(request.priority);
@@ -217,6 +225,8 @@ export function RequestDetailDrawer({
     setEstimateFromDate(dates.from);
     setEstimateToDate(dates.to);
     setCommittedDate(dates.committed);
+    setNextReviewLabel(request.nextReviewLabel ?? "");
+    setNextReviewDate(request.nextReviewDate ?? "");
     setTimingDatesTouched(false);
     setComplianceStatus(request.complianceStatus);
     setComplianceNote(request.complianceNote ?? "");
@@ -259,6 +269,8 @@ export function RequestDetailDrawer({
     if (tourState.estimateFromDate !== undefined) setEstimateFromDate(tourState.estimateFromDate);
     if (tourState.estimateToDate !== undefined) setEstimateToDate(tourState.estimateToDate);
     if (tourState.committedDate !== undefined) setCommittedDate(tourState.committedDate);
+    if (tourState.nextReviewLabel !== undefined) setNextReviewLabel(tourState.nextReviewLabel);
+    if (tourState.nextReviewDate !== undefined) setNextReviewDate(tourState.nextReviewDate);
     if (tourState.complianceStatus !== undefined) setComplianceStatus(tourState.complianceStatus);
     if (tourState.complianceScreened !== undefined) setComplianceScreened(tourState.complianceScreened);
     if (tourState.roadmapLink !== undefined) setRoadmapLink(tourState.roadmapLink);
@@ -313,6 +325,21 @@ export function RequestDetailDrawer({
     }
   }
 
+  async function handleCopySummary() {
+    if (!request) return;
+    const summary = formatRequestStatusCard(
+      request,
+      typeof window !== "undefined" ? window.location.origin : undefined
+    );
+    try {
+      await navigator.clipboard.writeText(summary);
+      setCopiedSummary(true);
+      setTimeout(() => setCopiedSummary(false), 1800);
+    } catch {
+      setCopiedSummary(false);
+    }
+  }
+
   function enterTriage(decline = false) {
     if (!request) return;
     setStatus(decline ? "Declined" : request.status);
@@ -325,6 +352,8 @@ export function RequestDetailDrawer({
     setEstimateFromDate(dates.from);
     setEstimateToDate(dates.to);
     setCommittedDate(dates.committed);
+    setNextReviewLabel(request.nextReviewLabel ?? "");
+    setNextReviewDate(request.nextReviewDate ?? "");
     setTimingDatesTouched(false);
     setComplianceStatus(request.complianceStatus);
     setComplianceNote(request.complianceNote ?? "");
@@ -424,11 +453,12 @@ export function RequestDetailDrawer({
         computedTimingLabel = formatShortDate(committedDate);
         computedTimingEndDate = committedDate;
       } else {
-        // Preserve existing review metadata silently when keeping Not estimated
-        if (request.timingType === "not_estimated") {
-          computedNextReviewLabel = request.nextReviewLabel ?? null;
-          computedNextReviewDate = request.nextReviewDate ?? null;
-        }
+        const trimmedLabel = nextReviewLabel.trim();
+        const trimmedDate = nextReviewDate.trim();
+        computedNextReviewLabel =
+          trimmedLabel ||
+          (trimmedDate ? `${formatShortDate(trimmedDate)} review` : null);
+        computedNextReviewDate = trimmedDate || null;
       }
     }
 
@@ -579,6 +609,26 @@ export function RequestDetailDrawer({
 
             <button
               type="button"
+              onClick={handleCopySummary}
+              title="Copy formatted status summary for Slack or email"
+              aria-label="Copy formatted status summary"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+            >
+              {copiedSummary ? (
+                <>
+                  <Check className="h-3.5 w-3.5 text-[var(--committed-text)]" />
+                  <span className="hidden sm:inline">Summary copied</span>
+                </>
+              ) : (
+                <>
+                  <FileText className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Copy summary</span>
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
               onClick={handleCopyLink}
               title="Copy direct link"
               aria-label="Copy direct link to request"
@@ -626,7 +676,7 @@ export function RequestDetailDrawer({
                   <div className="flex items-start justify-between gap-4 py-3 first:pt-0">
                     <dt className="shrink-0 text-[var(--text-muted)]">Status</dt>
                     <dd className="flex flex-col items-end gap-1">
-                      {isProduct ? (
+                      {showFullStatuses ? (
                         <>
                           <StatusPill status={request.status} size="sm" />
                           <DevStageBadge
@@ -667,13 +717,13 @@ export function RequestDetailDrawer({
                     <div className="flex items-baseline justify-between gap-4 py-3">
                       <dt className="shrink-0 text-[var(--text-muted)]">
                         <StatusDescriptionPopup
-                          title="Next check-in"
+                          title="Next review"
                           description="When the Product Team will next review this request to decide whether to schedule or give a delivery estimate."
                           accentColor="var(--accent)"
                           category="Timing"
                         >
                           <span className="underline decoration-dotted decoration-[var(--border-strong)] underline-offset-2">
-                            Next check-in
+                            Next review
                           </span>
                         </StatusDescriptionPopup>
                       </dt>
@@ -686,7 +736,7 @@ export function RequestDetailDrawer({
                         }}
                       >
                         {formatReviewLabel(request.nextReviewLabel) ||
-                          "Needs check-in date"}
+                          "Needs review date"}
                       </dd>
                     </div>
                   )}
@@ -1010,7 +1060,7 @@ export function RequestDetailDrawer({
                               : "border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
                           }`}
                         >
-                          No date yet
+                          Not estimated
                         </button>
                         <button
                           type="button"
@@ -1049,6 +1099,88 @@ export function RequestDetailDrawer({
                           Committed
                         </button>
                       </div>
+
+                      {timingType === "not_estimated" && (
+                        <div className="space-y-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3">
+                          <div className="space-y-1">
+                            <label
+                              htmlFor="triage-next-review-label"
+                              className="block text-xs font-medium text-[var(--text-secondary)]"
+                            >
+                              Next review cycle / label
+                            </label>
+                            <input
+                              id="triage-next-review-label"
+                              type="text"
+                              maxLength={120}
+                              value={nextReviewLabel}
+                              onChange={(e) => {
+                                setNextReviewLabel(e.target.value);
+                                if (error) setError(null);
+                              }}
+                              placeholder="e.g., January 2027 planning cycle"
+                              className="h-9 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2.5 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <label
+                              htmlFor="triage-next-review-date"
+                              className="block text-xs font-medium text-[var(--text-secondary)]"
+                            >
+                              Next review date{" "}
+                              <span className="font-normal text-[var(--text-muted)]">
+                                (optional target date)
+                              </span>
+                            </label>
+                            <input
+                              id="triage-next-review-date"
+                              type="date"
+                              value={nextReviewDate}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setNextReviewDate(val);
+                                if (val && !nextReviewLabel.trim()) {
+                                  setNextReviewLabel(
+                                    `${formatShortDate(val)} review`
+                                  );
+                                }
+                                if (error) setError(null);
+                              }}
+                              className="h-9 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2.5 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                            />
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                            <span className="text-[10.5px] font-medium text-[var(--text-muted)]">
+                              Quick fill:
+                            </span>
+                            {(
+                              [
+                                { label: "Weekly intake", days: 7, text: "Next weekly product intake" },
+                                { label: "Next month", days: 30, text: null },
+                                { label: "Next quarter", days: 90, text: null },
+                              ] as const
+                            ).map((preset) => (
+                              <button
+                                key={preset.label}
+                                type="button"
+                                onClick={() => {
+                                  const dt = new Date(`${getTodayIso()}T00:00:00Z`);
+                                  dt.setUTCDate(dt.getUTCDate() + preset.days);
+                                  const iso = dt.toISOString().slice(0, 10);
+                                  setNextReviewDate(iso);
+                                  setNextReviewLabel(
+                                    preset.text ??
+                                      `${dt.toLocaleString("en-US", { month: "long", year: "numeric", timeZone: "UTC" })} planning cycle`
+                                  );
+                                }}
+                                className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--accent-border)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent-text)]"
+                              >
+                                {preset.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
 
                       {timingType === "estimate" && (
                         <div className="space-y-2">
@@ -1495,11 +1627,11 @@ export function RequestDetailDrawer({
                             {entry.changes.map((c, idx) => {
                               const rawFrom =
                                 c.field === "Status"
-                                  ? formatStatusForAudience(c.from, isProduct)
+                                  ? formatStatusForAudience(c.from, showFullStatuses)
                                   : c.from;
                               const rawTo =
                                 c.field === "Status"
-                                  ? formatStatusForAudience(c.to, isProduct)
+                                  ? formatStatusForAudience(c.to, showFullStatuses)
                                   : c.to;
                               const formatVal = (val: string) =>
                                 /^\d{4}-\d{2}-\d{2}$/.test(val.trim())
@@ -1562,7 +1694,7 @@ export function RequestDetailDrawer({
             <LifecycleStepper
               status={request.status}
               devStage={request.devStage}
-              audience={isProduct ? "product" : "requester"}
+              audience={showFullStatuses ? "product" : "requester"}
             />
 
             {/* Contextual Alerts (only shown when applicable in overview) */}
@@ -1725,6 +1857,59 @@ export function RequestDetailDrawer({
               </div>
             )}
 
+            {/* Prominent Latest Update / Outcome Reason */}
+            {mode === "overview" && (() => {
+              const latestEntry = request.updates[0];
+              const isDeclined = request.status === "Declined";
+              const isWithdrawn = request.status === "Withdrawn";
+              const cardStyle = isDeclined
+                ? {
+                    backgroundColor: "var(--rose-bg)",
+                    borderColor: "var(--rose-border)",
+                  }
+                : isWithdrawn
+                  ? {
+                      backgroundColor: "var(--bg-subtle)",
+                      borderColor: "var(--border-strong)",
+                    }
+                  : {
+                      backgroundColor: "var(--bg-subtle)",
+                      borderColor: "var(--border-hairline)",
+                    };
+              const headingLabel = isDeclined
+                ? "Declined — Reason"
+                : isWithdrawn
+                  ? "Withdrawn — Reason"
+                  : "Latest update";
+              return (
+                <section
+                  aria-label={headingLabel}
+                  className="rounded-xl border px-4 py-3.5"
+                  style={cardStyle}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3
+                      className="text-[11px] font-semibold uppercase tracking-[0.07em]"
+                      style={{
+                        color: isDeclined
+                          ? "var(--rose-text)"
+                          : "var(--text-muted)",
+                      }}
+                    >
+                      {headingLabel}
+                    </h3>
+                    <span className="text-[11px] tabular-nums text-[var(--text-muted)]">
+                      {latestEntry ? `${latestEntry.editorName} (${latestEntry.editorRole}) · ` : ""}
+                      {formatShortDate(request.latestUpdateAt)}
+                    </span>
+                  </div>
+                  <p className="mt-1.5 text-sm leading-[21px] text-[var(--text-primary)]">
+                    {request.latestUpdateSummary}
+                  </p>
+                </section>
+              );
+            })()}
+
             {/* Problem or Need — clean flat text */}
             <section className="space-y-2">
               <h3 className="text-[11px] font-semibold uppercase tracking-[0.07em] text-[var(--text-muted)]">
@@ -1810,39 +1995,48 @@ export function RequestDetailDrawer({
             </div>
 
             {/* Structured Feature / Data Export Intake Details */}
-            {request.requestDetails?.kind === "feature" && (
-              <div className="space-y-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)] p-4">
-                <div className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-muted)]">
-                  Feature Request Details
+            {request.requestDetails?.kind === "feature" &&
+              (request.requestDetails.expectedOutcome?.trim() ||
+                request.requestDetails.similarModel?.trim() ||
+                request.requestDetails.consequencesIfNotImplemented?.trim()) && (
+                <div className="space-y-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)] p-4">
+                  <div className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-muted)]">
+                    Feature Request Details
+                  </div>
+                  <div className="space-y-2.5 text-xs leading-[18px]">
+                    {request.requestDetails.expectedOutcome?.trim() && (
+                      <div>
+                        <div className="font-semibold text-[var(--text-primary)]">
+                          Expected outcome
+                        </div>
+                        <p className="mt-0.5 text-[var(--text-secondary)]">
+                          {request.requestDetails.expectedOutcome}
+                        </p>
+                      </div>
+                    )}
+                    {request.requestDetails.similarModel?.trim() && (
+                      <div>
+                        <div className="font-semibold text-[var(--text-primary)]">
+                          Similar features / reference model
+                        </div>
+                        <p className="mt-0.5 text-[var(--text-secondary)]">
+                          {request.requestDetails.similarModel}
+                        </p>
+                      </div>
+                    )}
+                    {request.requestDetails.consequencesIfNotImplemented?.trim() && (
+                      <div>
+                        <div className="font-semibold text-[var(--text-primary)]">
+                          Consequences if not implemented
+                        </div>
+                        <p className="mt-0.5 text-[var(--text-secondary)]">
+                          {request.requestDetails.consequencesIfNotImplemented}
+                        </p>
+                      </div>
+                    )}
+                  </div>
                 </div>
-                <div className="space-y-2.5 text-xs leading-[18px]">
-                  <div>
-                    <div className="font-semibold text-[var(--text-primary)]">
-                      Expected outcome
-                    </div>
-                    <p className="mt-0.5 text-[var(--text-secondary)]">
-                      {request.requestDetails.expectedOutcome}
-                    </p>
-                  </div>
-                  <div>
-                    <div className="font-semibold text-[var(--text-primary)]">
-                      Similar features / reference model
-                    </div>
-                    <p className="mt-0.5 text-[var(--text-secondary)]">
-                      {request.requestDetails.similarModel}
-                    </p>
-                  </div>
-                  <div>
-                    <div className="font-semibold text-[var(--text-primary)]">
-                      Consequences if not implemented
-                    </div>
-                    <p className="mt-0.5 text-[var(--text-secondary)]">
-                      {request.requestDetails.consequencesIfNotImplemented}
-                    </p>
-                  </div>
-                </div>
-              </div>
-            )}
+              )}
 
             {request.requestDetails?.kind === "data_export" && (() => {
               const ex = request.requestDetails;

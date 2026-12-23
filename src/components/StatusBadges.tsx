@@ -372,7 +372,12 @@ const REQUESTER_STAGE_STYLES: Record<
     border: "var(--status-submitted-border)",
     text: "var(--status-submitted-text)",
   },
-  "Review & Planned": {
+  "Under review": {
+    bg: "var(--status-review-bg)",
+    border: "var(--status-review-border)",
+    text: "var(--status-review-text)",
+  },
+  Planned: {
     bg: "var(--status-planned-bg)",
     border: "var(--status-planned-border)",
     text: "var(--status-planned-text)",
@@ -414,7 +419,9 @@ export function RequesterStageIcon({
       return <Layers {...props} />;
     case "Submitted":
       return <Inbox {...props} />;
-    case "Review & Planned":
+    case "Under review":
+      return <Clock {...props} />;
+    case "Planned":
       return <CalendarRange {...props} />;
     case "In Development":
       return <Wrench {...props} />;
@@ -867,43 +874,43 @@ export function TimingBadge({
   const cleanedReview = formatReviewLabel(nextReviewLabel);
 
   return (
-    <div className={`flex flex-col gap-1 ${alignClass}`}>
-      <StatusDescriptionPopup
-        title="No delivery date yet"
-        description="Too early to set a delivery date. The Product Team will review this request at the next check-in."
-        accentColor="var(--text-secondary)"
-        category="Timing"
-      >
-        <span
-          className={`inline-flex w-fit items-center gap-1.5 rounded-md border font-medium ${
-            variant === "hero"
-              ? "px-2.5 py-1 text-xs"
-              : "px-2 py-0.5 text-[11px] leading-[16px]"
-          }`}
-          style={{
-            backgroundColor: "var(--neutral-bg)",
-            borderColor: "var(--neutral-border)",
-            color: "var(--text-secondary)",
-          }}
+      <div className={`flex flex-col gap-1 ${alignClass}`}>
+        <StatusDescriptionPopup
+          title="Not estimated"
+          description="Too early to set a delivery date. The Product Team will review this request at the next review cycle."
+          accentColor="var(--text-secondary)"
+          category="Timing"
         >
-          <span>No date yet</span>
-        </span>
-      </StatusDescriptionPopup>
-      {!hideNextReview && (
-        <span
-          className={`text-[11px] leading-[16px] ${
-            variant === "card" ? "line-clamp-1" : ""
-          }`}
-          style={{
-            color: cleanedReview ? "var(--text-secondary)" : "var(--amber-text)",
-          }}
-        >
-          {cleanedReview
-            ? `Next check-in: ${cleanedReview}`
-            : "Needs check-in date"}
-        </span>
-      )}
-    </div>
+          <span
+            className={`inline-flex w-fit items-center gap-1.5 rounded-md border font-medium ${
+              variant === "hero"
+                ? "px-2.5 py-1 text-xs"
+                : "px-2 py-0.5 text-[11px] leading-[16px]"
+            }`}
+            style={{
+              backgroundColor: "var(--neutral-bg)",
+              borderColor: "var(--neutral-border)",
+              color: "var(--text-secondary)",
+            }}
+          >
+            <span>Not estimated</span>
+          </span>
+        </StatusDescriptionPopup>
+        {!hideNextReview && (
+          <span
+            className={`text-[11px] leading-[16px] ${
+              variant === "card" ? "line-clamp-1" : ""
+            }`}
+            style={{
+              color: cleanedReview ? "var(--text-secondary)" : "var(--amber-text)",
+            }}
+          >
+            {cleanedReview
+              ? `Next review: ${cleanedReview}`
+              : "Needs review date"}
+          </span>
+        )}
+      </div>
   );
 }
 
@@ -918,8 +925,9 @@ const ACTIVE_STEPS: RequestStatus[] = [
 
 const REQUESTER_PROGRESS_STEPS: RequesterStage[] = [
   "Submitted",
+  "Under review",
   "Backlog",
-  "Review & Planned",
+  "Planned",
   "In Development",
   "Testing",
   "Live",
@@ -996,7 +1004,11 @@ export function LifecycleStepper({
       }}
       aria-label={`Request lifecycle stage: ${activeLabel}`}
     >
-      <div className="grid grid-cols-6 gap-1">
+      <div
+        className={`grid gap-1 ${
+          steps.length === 7 ? "grid-cols-7" : "grid-cols-6"
+        }`}
+      >
         {steps.map((step, idx) => {
           const isCompleted = idx < currentIdx;
           const isCurrent = idx === currentIdx;

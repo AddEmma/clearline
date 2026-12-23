@@ -2,8 +2,17 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getCurrentSession } from "@/lib/auth";
 import { generateNextId, getDbForUser, isDemoUser } from "@/lib/db";
-import { buildCounts, getAllRequestsData, getRequestById } from "@/lib/queries";
-import { getTodayIso, isRequestVisibleToPersona } from "@/lib/rules";
+import {
+  buildCounts,
+  getAllRequestsData,
+  getRequestById,
+  notifyProductTeam,
+} from "@/lib/queries";
+import {
+  canViewAllTeams,
+  getTodayIso,
+  isRequestVisibleToPersona,
+} from "@/lib/rules";
 import { mirrorMutationToSheets } from "@/lib/sheetsSync";
 import {
   DATA_EXPORT_FORMATS,
@@ -21,25 +30,17 @@ import {
 export const dynamic = "force-dynamic";
 
 const featureDetailsSchema = z.object({
-  expectedOutcome: z
-    .string()
-    .trim()
-    .min(3, "Please describe the expected outcome.")
-    .max(2000),
-  similarModel: z
-    .string()
-    .trim()
-    .min(2, "Please mention any similar feature or write 'None'.")
-    .max(1500),
-  consequencesIfNotImplemented: z
-    .string()
-    .trim()
-    .min(3, "Please describe the consequences if this is not implemented.")
-    .max(2000),
+  expectedOutcome: z.string().trim().max(2000).optional(),
+  similarModel: z.string().trim().max(1500).optional(),
+  consequencesIfNotImplemented: z.string().trim().max(2000).optional(),
   requestedTimeline: z
     .string()
     .trim()
-    .regex(/^\d{4}-\d{2}-\d{2}$/, "Please pick a valid requested timeline date."),
+    .refine(
+      (val) => !val || /^\d{4}-\d{2}-\d{2}$/.test(val),
+      "Please pick a valid requested timeline date."
+    )
+    .optional(),
   requestedTimelineNote: z.string().trim().max(200).optional(),
 });
 
@@ -111,7 +112,7 @@ export async function GET() {
     }
 
     const data = getAllRequestsData(getDbForUser(user));
-    if (user.role !== "product") {
+    if (!canViewAllTeams(user.role)) {
       const scoped = data.requests.filter((r) =>
         isRequestVisibleToPersona(r, user)
       );
@@ -138,6 +139,12 @@ export async function POST(request: Request) {
       return NextResponse.json(
         { error: "Authentication required." },
         { status: 401 }
+      );
+    }
+    if (user.role !== "requester") {
+      return NextResponse.json(
+        { error: "Only department requesters can submit new requests." },
+        { status: 403 }
       );
     }
     const body = await request.json().catch(() => null);
@@ -294,40 +301,41 @@ export async function POST(request: Request) {
         );
       }
       if (input.featureDetails) {
+        const expectedOutcome = input.featureDetails.expectedOutcome?.trim();
+        const similarModel = input.featureDetails.similarModel?.trim();
+        const consequencesIfNotImplemented =
+          input.featureDetails.consequencesIfNotImplemented?.trim();
+        const requestedTimeline =
+          input.featureDetails.requestedTimeline?.trim();
         const note = input.featureDetails.requestedTimelineNote?.trim();
-        const details: FeatureRequestDetails = {
-          kind: "feature",
-          expectedOutcome: input.featureDetails.expectedOutcome,
-          similarModel: input.featureDetails.similarModel,
-          consequencesIfNotImplemented:
-            input.featureDetails.consequencesIfNotImplemented,
-          requestedTimeline: input.featureDetails.requestedTimeline,
-          ...(note ? { requestedTimelineNote: note } : {}),
-        };
-        requestDetails = details;
+        if (
+          expectedOutcome ||
+          similarModel ||
+          consequencesIfNotImplemented ||
+          requestedTimeline ||
+          note
+        ) {
+          const details: FeatureRequestDetails = {
+            kind: "feature",
+            ...(expectedOutcome ? { expectedOutcome } : {}),
+            ...(similarModel ? { similarModel } : {}),
+            ...(consequencesIfNotImplemented
+              ? { consequencesIfNotImplemented }
+              : {}),
+            ...(requestedTimeline ? { requestedTimeline } : {}),
+            ...(note ? { requestedTimelineNote: note } : {}),
+          };
+          requestDetails = details;
+        }
       }
     }
 
-    if (
-      user.role === "product" &&
-      !forceComplianceReview &&
-      !input.complianceScreened
-    ) {
-      return NextResponse.json(
-        {
-          error:
-            "Product Managers must complete the Compliance Screening check before submitting a request.",
-        },
-        { status: 400 }
-      );
-    }
-    const lockedTeam =
-      user.role !== "product" && TEAMS.includes(user.team as TeamName)
-        ? (user.team as TeamName)
-        : null;
+    const lockedTeam = TEAMS.includes(user.team as TeamName)
+      ? (user.team as TeamName)
+      : null;
     const team: TeamName = lockedTeam ?? input.team;
-    const effectiveRequesterName =
-      user.role === "product" ? input.requesterName : user.name;
+    const demoSession = isDemoUser(user);
+    const effectiveRequesterName = user.name;
     const effectiveRequesterId = user.id;
     const effectiveRequesterRole = user.roleLabel;
     const db = getDbForUser(user);
@@ -336,11 +344,9 @@ export async function POST(request: Request) {
     const priority = derivedPriority;
     const complianceStatus = forceComplianceReview ? "review" : "none";
     const complianceNote = forceComplianceReview ? defaultComplianceNote : null;
-    const isPmScreened =
-      user.role === "product" &&
-      Boolean(input.complianceScreened || forceComplianceReview);
-    const complianceScreenedBy = isPmScreened ? user.name : null;
-    const complianceScreenedAt = isPmScreened ? today : null;
+    const isPmScreened = false;
+    const complianceScreenedBy = null;
+    const complianceScreenedAt = null;
     const nextReviewLabel = "Next weekly product intake";
     const latestSummary =
       requestType === "data_export"
@@ -434,6 +440,14 @@ export async function POST(request: Request) {
           : "New feature request submitted via Request Tracker.",
         today
       );
+
+      notifyProductTeam(db, demoSession, {
+        requestId: id,
+        title: `${id} submitted by ${effectiveRequesterName} (${team})`,
+        message: effectiveTitle,
+        createdAt: today,
+        excludeUserId: null,
+      });
 
       db.exec("COMMIT;");
     } catch (txErr) {

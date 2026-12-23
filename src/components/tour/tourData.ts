@@ -50,8 +50,8 @@ export const DEPT_CHAPTERS: readonly TourChapter[] = [
     4,
     "dept-board",
     "Board View",
-    "Board View (6 Stages)",
-    "Switch to Board view to track progress across all 6 stages and the retained Declined / Withdrawn strip"
+    "Board View (6 Columns)",
+    "Switch to Board view to track progress across 6 columns (with clear Under review vs. Planned badges) and the retained Declined / Withdrawn strip"
   ),
   makeChapter(
     5,
@@ -72,7 +72,7 @@ export const DEPT_CHAPTERS: readonly TourChapter[] = [
     "dept-guide",
     "Status Guide",
     "Status Guide",
-    "Visit Status Guide anytime for team visibility rules, timing definitions, and all 6 lifecycle stages"
+    "Visit Status Guide anytime for team visibility rules, timing definitions, and all 7 lifecycle stages"
   ),
   makeChapter(
     8,

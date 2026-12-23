@@ -23,8 +23,9 @@ export type DevStage = (typeof DEV_STAGES)[number];
 
 export const REQUESTER_STAGES = [
   "Submitted",
+  "Under review",
   "Backlog",
-  "Review & Planned",
+  "Planned",
   "In Development",
   "Testing",
   "Live",
@@ -111,7 +112,7 @@ export const PRIORITIES = [
 
 export type PriorityLevel = (typeof PRIORITIES)[number];
 
-export type PersonaRole = "requester" | "product";
+export type PersonaRole = "requester" | "stakeholder" | "product";
 
 export const SIGNUP_TEAMS = [
   "Ops",
@@ -184,6 +185,15 @@ export const DEMO_PERSONAS: readonly Persona[] = [
     team: "HR",
     description: "Submit and track HR department requests only.",
   },
+  {
+    id: "stakeholder-david",
+    name: "David Osei",
+    role: "stakeholder",
+    roleLabel: "Stakeholder / Lead",
+    team: "Leadership",
+    description:
+      "Read-only visibility across all departments to track planned vs. under-review requests.",
+  },
 ];
 
 export interface FieldChange {
@@ -218,9 +228,9 @@ export interface DiscoveryDetails {
 
 export interface FeatureRequestDetails {
   kind: "feature";
-  expectedOutcome: string;
-  similarModel: string;
-  consequencesIfNotImplemented: string;
+  expectedOutcome?: string;
+  similarModel?: string;
+  consequencesIfNotImplemented?: string;
   requestedTimeline?: string;
   requestedTimelineNote?: string;
 }

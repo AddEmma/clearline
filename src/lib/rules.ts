@@ -328,7 +328,11 @@ export function sortRequests(
 }
 
 export function canViewAllTeams(role: PersonaRole): boolean {
-  return role === "product";
+  return role === "product" || role === "stakeholder";
+}
+
+export function canSubmitRequests(role: PersonaRole): boolean {
+  return role === "requester";
 }
 
 export function isRequestVisibleToPersona(
@@ -430,11 +434,17 @@ export const REQUESTER_STAGE_META: Record<
     dotColor: "#94a3b8",
     description: "Logged and waiting for the Product Team to review it.",
   },
-  "Review & Planned": {
-    subtitle: "Being reviewed or scheduled",
+  "Under review": {
+    subtitle: "Being assessed or clarified",
+    dotColor: "#f59e0b",
+    description:
+      "Product is reviewing details and clarifying workflows with your team.",
+  },
+  Planned: {
+    subtitle: "Selected for an upcoming period",
     dotColor: "#6366f1",
     description:
-      "Product is reviewing details with your team or has scheduled this for an upcoming delivery window.",
+      "Selected and scheduled for an upcoming delivery window.",
   },
   "In Development": {
     subtitle: "Engineers are building it",
@@ -464,13 +474,14 @@ export function getRequesterStage(req: {
     return "Live";
   }
   if (req.devStage === "testing") return "Testing";
-  if (req.devStage === "in_development") return "In Development";
-  if (req.devStage === "user_engagement") return "Review & Planned";
-  if (req.status === "Submitted") return "Submitted";
-  if (req.status === "Under review" || req.status === "Planned") {
-    return "Review & Planned";
+  if (req.devStage === "in_development" || req.status === "In progress") {
+    return "In Development";
   }
-  if (req.status === "In progress") return "In Development";
+  if (req.status === "Planned") return "Planned";
+  if (req.status === "Under review" || req.devStage === "user_engagement") {
+    return "Under review";
+  }
+  if (req.status === "Submitted") return "Submitted";
   return "Backlog";
 }
 
@@ -480,9 +491,6 @@ export function formatStatusForAudience(
 ): string {
   if (isProduct) return status;
   switch (status) {
-    case "Under review":
-    case "Planned":
-      return "Review & Planned";
     case "In progress":
       return "In Development";
     case "Done":

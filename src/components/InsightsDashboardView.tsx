@@ -1,18 +1,20 @@
 "use client";
 
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
   CalendarClock,
   CheckCircle2,
   Clock,
+  FileText,
   GitBranch,
   ShieldCheck,
 } from "lucide-react";
 import { computeWorkspaceAnalytics } from "@/lib/analytics";
-import { formatShortDate } from "@/lib/rules";
+import { canViewAllTeams, formatShortDate } from "@/lib/rules";
 import type { Persona, RequestRecord } from "@/lib/types";
+import { DigestModal } from "./DigestModal";
 import { StatusPill, TeamTag } from "./StatusBadges";
 import { KpiCards } from "./KpiCards";
 
@@ -92,6 +94,7 @@ export function InsightsDashboardView({
   onFilterUnscheduled,
   onOpenTimeline,
 }: InsightsDashboardViewProps) {
+  const [digestOpen, setDigestOpen] = useState(false);
   const analytics = useMemo(
     () => computeWorkspaceAnalytics(requests, today),
     [requests, today]
@@ -178,7 +181,7 @@ export function InsightsDashboardView({
         </p>
 
         <div className="flex flex-wrap items-center gap-2">
-          {activePersona.role !== "product" && (
+          {!canViewAllTeams(activePersona.role) && (
             <span
               className="rounded-full border px-2.5 py-1 text-xs font-medium"
               style={{
@@ -204,13 +207,23 @@ export function InsightsDashboardView({
             </strong>{" "}
             closed
           </span>
+          {canViewAllTeams(activePersona.role) && (
+            <button
+              type="button"
+              onClick={() => setDigestOpen(true)}
+              className="inline-flex h-7 items-center gap-1.5 rounded-full border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3 text-xs font-semibold text-[var(--accent-text)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--accent-fg)]"
+            >
+              <FileText className="h-3 w-3" aria-hidden="true" />
+              <span>Weekly Digest</span>
+            </button>
+          )}
         </div>
       </div>
 
       {/* 4 KPI Summary Cards */}
       <KpiCards
         requests={requests}
-        isProduct={activePersona.role === "product"}
+        isProduct={canViewAllTeams(activePersona.role)}
         onFilterOpen={onFilterOpen}
         onFilterUnscheduled={onFilterUnscheduled}
         onFilterAttention={onNavigateAttention}
@@ -869,6 +882,14 @@ export function InsightsDashboardView({
           )}
         </div>
       </section>
+
+      <DigestModal
+        open={digestOpen}
+        onClose={() => setDigestOpen(false)}
+        requests={requests}
+        today={today}
+        activePersona={activePersona}
+      />
     </div>
   );
 }

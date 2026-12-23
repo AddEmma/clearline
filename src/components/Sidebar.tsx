@@ -5,6 +5,8 @@ import {
   BarChart3,
   BookOpen,
   ChevronsUpDown,
+  CloudDownload,
+  CloudUpload,
   Inbox,
   Lock,
   LogOut,
@@ -14,7 +16,7 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { canViewAllTeams } from "@/lib/rules";
+import { canSubmitRequests, canViewAllTeams } from "@/lib/rules";
 import {
   TEAMS,
   type AuthUser,
@@ -43,6 +45,8 @@ interface SidebarProps {
   onOpenManageUsers?: () => void;
   onOpenSubmit: () => void;
   onResetDemo: () => Promise<void>;
+  sheetsSyncConfigured?: boolean;
+  onSheetsSync?: (action: "push" | "pull") => Promise<void>;
   collapsed: boolean;
   mobileOpen: boolean;
   onCloseMobile: () => void;
@@ -71,6 +75,8 @@ function SidebarContent({
   onOpenManageUsers,
   onOpenSubmit,
   onResetDemo,
+  sheetsSyncConfigured = false,
+  onSheetsSync,
   collapsed,
   onCloseMobile,
   tourAccountOpen,
@@ -78,6 +84,7 @@ function SidebarContent({
   const [accountOpen, setAccountOpen] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
   const [resetting, setResetting] = useState(false);
+  const [syncingSheets, setSyncingSheets] = useState<"push" | "pull" | null>(null);
   const accountRef = useRef<HTMLDivElement>(null);
   const effectiveAccountOpen = tourAccountOpen ?? accountOpen;
 
@@ -92,8 +99,9 @@ function SidebarContent({
     return () => document.removeEventListener("mousedown", handleOutside);
   }, []);
 
-  const canSubmit = activePersona.role === "requester";
+  const canSubmit = canSubmitRequests(activePersona.role);
   const canSeeAllTeams = canViewAllTeams(activePersona.role);
+  const isDemoSession = activePersona.id.startsWith("demo-");
 
   const navItems: Array<{
     id: NavSection;
@@ -144,19 +152,23 @@ function SidebarContent({
             badgeTone: "neutral" as const,
           },
         ]),
-    {
-      id: "assistant",
-      label: "AI Assistant",
-      icon: (
-        <Sparkles
-          className="h-4 w-4 shrink-0"
-          strokeWidth={1.85}
-          aria-hidden="true"
-        />
-      ),
-      badge: "AI",
-      badgeTone: "accent",
-    },
+    ...(activePersona.role !== "stakeholder"
+      ? [
+          {
+            id: "assistant" as NavSection,
+            label: "AI Assistant",
+            icon: (
+              <Sparkles
+                className="h-4 w-4 shrink-0"
+                strokeWidth={1.85}
+                aria-hidden="true"
+              />
+            ),
+            badge: "AI",
+            badgeTone: "accent" as const,
+          },
+        ]
+      : []),
     {
       id: "guide",
       label: "Status Guide",
@@ -526,39 +538,89 @@ function SidebarContent({
                   </button>
                 )}
 
-                {!confirmReset ? (
-                  <button
-                    type="button"
-                    onClick={() => setConfirmReset(true)}
-                    className="flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
-                  >
-                    <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Reset demo data</span>
-                  </button>
-                ) : (
-                  <div className="p-2">
-                    <p className="text-[11px] leading-[16px] text-[var(--text-secondary)]">
-                      Restore the 15 sample requests and histories?
-                    </p>
-                    <div className="mt-2 flex items-center justify-end gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => setConfirmReset(false)}
-                        className="h-7 rounded-md border border-[var(--border-hairline)] px-2 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        type="button"
-                        disabled={resetting}
-                        onClick={handleConfirmReset}
-                        className="h-7 rounded-md bg-[var(--accent)] px-2 text-[11px] font-semibold text-[var(--accent-fg)] transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-60"
-                      >
-                        {resetting ? "Resetting..." : "Confirm"}
-                      </button>
-                    </div>
-                  </div>
+                {!isDemoSession && sheetsSyncConfigured && onSheetsSync && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={syncingSheets !== null}
+                      onClick={async () => {
+                        setSyncingSheets("push");
+                        try {
+                          await onSheetsSync("push");
+                          setAccountOpen(false);
+                          onCloseMobile();
+                        } finally {
+                          setSyncingSheets(null);
+                        }
+                      }}
+                      className="flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] disabled:opacity-60"
+                    >
+                      <CloudUpload className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>
+                        {syncingSheets === "push"
+                          ? "Pushing to Sheets..."
+                          : "Push to Sheets"}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={syncingSheets !== null}
+                      onClick={async () => {
+                        setSyncingSheets("pull");
+                        try {
+                          await onSheetsSync("pull");
+                          setAccountOpen(false);
+                          onCloseMobile();
+                        } finally {
+                          setSyncingSheets(null);
+                        }
+                      }}
+                      className="flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] disabled:opacity-60"
+                    >
+                      <CloudDownload className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>
+                        {syncingSheets === "pull"
+                          ? "Pulling from Sheets..."
+                          : "Pull from Sheets"}
+                      </span>
+                    </button>
+                  </>
                 )}
+
+                {isDemoSession &&
+                  (!confirmReset ? (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmReset(true)}
+                      className="flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Reset demo data</span>
+                    </button>
+                  ) : (
+                    <div className="p-2">
+                      <p className="text-[11px] leading-[16px] text-[var(--text-secondary)]">
+                        Restore the 15 sample requests and histories?
+                      </p>
+                      <div className="mt-2 flex items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setConfirmReset(false)}
+                          className="h-7 rounded-md border border-[var(--border-hairline)] px-2 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          disabled={resetting}
+                          onClick={handleConfirmReset}
+                          className="h-7 rounded-md bg-[var(--accent)] px-2 text-[11px] font-semibold text-[var(--accent-fg)] transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-60"
+                        >
+                          {resetting ? "Resetting..." : "Confirm"}
+                        </button>
+                      </div>
+                    </div>
+                  ))}
 
                 <div className="my-1 border-t border-[var(--border-hairline)]" />
               </>

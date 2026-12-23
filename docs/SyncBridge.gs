@@ -1,5 +1,5 @@
 // ============================================================================
-// CLEARLINE <-> FEATUREHUB GOOGLE SHEETS SYNC BRIDGE (Pattern 1)
+// VITARA REQUESTS <-> FEATUREHUB GOOGLE SHEETS SYNC BRIDGE (Pattern 1)
 //
 // Paste this file into your existing FeatureHub Google Spreadsheet:
 //   Extensions -> Apps Script -> "+" (new script file) -> SyncBridge.gs
@@ -24,10 +24,12 @@ const SYNC_TABLES = {
     'department', 'requester_name', 'requester_id', 'source', 'status',
     'priority', 'roadmap_link', 'timing_type', 'timing_label', 'timing_end_date',
     'next_review_label', 'next_review_date', 'compliance_status', 'compliance_note',
+    'compliance_screened_by', 'compliance_screened_at',
     'latest_update_summary', 'latest_update_at', 'proposed_solution', 'intended_users',
     'current_workaround', 'business_impact', 'desired_outcome', 'urgency',
     'target_date', 'platform', 'constraints', 'open_questions',
     'conversation_id', 'submission_token', 'dev_stage', 'released_at', 'release_note',
+    'displaced_by_id', 'request_type', 'request_details_json',
     'created_at', 'submitted_at',
     'updated_at', 'is_demo'
   ],
@@ -47,7 +49,7 @@ function doGet(e) {
     const action = String(params.action || 'pull_all');
 
     if (action === 'ping') {
-      return syncJson_({ ok: true, service: 'Clearline SyncBridge', timestamp: new Date().toISOString() });
+      return syncJson_({ ok: true, service: 'Vitara Requests SyncBridge', timestamp: new Date().toISOString() });
     }
 
     if (action === 'pull_all') {

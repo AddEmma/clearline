@@ -3,7 +3,7 @@ import { RequestTrackerApp } from "@/components/RequestTrackerApp";
 import { getCurrentSession } from "@/lib/auth";
 import { getDbForUser } from "@/lib/db";
 import { buildCounts, getAllRequestsData } from "@/lib/queries";
-import { isRequestVisibleToPersona } from "@/lib/rules";
+import { canViewAllTeams, isRequestVisibleToPersona } from "@/lib/rules";
 
 export const dynamic = "force-dynamic";
 
@@ -14,10 +14,9 @@ export default async function HomePage() {
   }
 
   const { requests, today } = getAllRequestsData(getDbForUser(user));
-  const visibleRequests =
-    user.role === "product"
-      ? requests
-      : requests.filter((r) => isRequestVisibleToPersona(r, user));
+  const visibleRequests = canViewAllTeams(user.role)
+    ? requests
+    : requests.filter((r) => isRequestVisibleToPersona(r, user));
 
   return (
     <RequestTrackerApp

@@ -29,6 +29,7 @@ export function KpiCards({
 }: KpiCardsProps) {
   const total = requests.length;
   const openItems = requests.filter((r) => isOpenStatus(r.status));
+  const doneCount = requests.filter((r) => r.status === "Done").length;
   const closedCount = total - openItems.length;
 
   const inProgress = openItems.filter((r) => r.status === "In progress").length;
@@ -42,9 +43,8 @@ export function KpiCards({
   const inDevOrTesting = bizStages.filter(
     (s) => s === "In Development" || s === "Testing"
   ).length;
-  const reviewAndPlanned = bizStages.filter(
-    (s) => s === "Review & Planned"
-  ).length;
+  const plannedBiz = bizStages.filter((s) => s === "Planned").length;
+  const underReviewBiz = bizStages.filter((s) => s === "Under review").length;
   const submittedBiz = bizStages.filter((s) => s === "Submitted").length;
   const backlogBiz = bizStages.filter((s) => s === "Backlog").length;
   const waitingCount = submittedBiz + backlogBiz;
@@ -80,13 +80,13 @@ export function KpiCards({
             {openItems.length}
           </span>
           <span className="text-[11px] font-medium tabular-nums text-[var(--text-muted)]">
-            of {total} ({closedCount} completed)
+            of {total} ({doneCount} done · {closedCount} closed)
           </span>
         </div>
         <div className="mt-1.5 text-[11px] leading-[16px] text-[var(--text-muted)]">
           {isProduct
             ? `${inProgress} in progress · ${planned} planned · ${unscheduled} waiting`
-            : `${inDevOrTesting} in dev/testing · ${reviewAndPlanned} review & planned · ${waitingCount} waiting`}
+            : `${inDevOrTesting} in dev/testing · ${plannedBiz} planned · ${underReviewBiz} under review · ${waitingCount} waiting`}
         </div>
       </button>
 

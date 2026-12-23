@@ -38,11 +38,12 @@ interface WorkspaceHeaderProps {
   onOpenMobileMenu: () => void;
   onStartTour?: () => void;
   onSwitchDemoRole?: (
-    target: "product-benjamina" | "product-emmanuel" | "ops"
+    target: "product-benjamina" | "product-emmanuel" | "stakeholder" | "ops"
   ) => void;
   switchingDemoRole?:
     | "product-benjamina"
     | "product-emmanuel"
+    | "stakeholder"
     | "ops"
     | null;
   tourNotifOpen?: boolean;
@@ -185,17 +186,21 @@ export function WorkspaceHeader({
 
               {demoMenuOpen && onSwitchDemoRole && (
                 <div
-                  className="animate-scale-in absolute left-0 z-50 mt-2 w-60 overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] p-1.5"
+                  role="listbox"
+                  aria-label="Switch demo persona"
+                  className="animate-scale-in absolute left-0 z-50 mt-1.5 w-72 space-y-0.5 overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface-elevated)] p-1.5"
                   style={{ boxShadow: "var(--shadow-popover)" }}
                 >
-                  <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.06em] text-[var(--text-muted)]">
+                  <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.06em] text-[var(--text-muted)]">
                     Switch demo persona
                   </div>
                   {(
                     [
                       {
                         id: "product-benjamina" as const,
-                        label: "Benjamina (PM)",
+                        label: "Benjamina",
+                        badge: "PM",
+                        color: "#7c3aed",
                         sub: "Product Manager · All departments",
                         active:
                           activePersona.role === "product" &&
@@ -204,7 +209,9 @@ export function WorkspaceHeader({
                       },
                       {
                         id: "product-emmanuel" as const,
-                        label: "Emmanuel (PM)",
+                        label: "Emmanuel",
+                        badge: "PM",
+                        color: "#7c3aed",
                         sub: "Product Manager · All departments",
                         active:
                           activePersona.role === "product" &&
@@ -212,8 +219,18 @@ export function WorkspaceHeader({
                             "emmanuel@vitara.ag",
                       },
                       {
+                        id: "stakeholder" as const,
+                        label: "David Osei",
+                        badge: "Read-only",
+                        color: "#0ea5e9",
+                        sub: "Stakeholder / Lead · All departments",
+                        active: activePersona.role === "stakeholder",
+                      },
+                      {
                         id: "ops" as const,
                         label: "Ops Requester",
+                        badge: undefined,
+                        color: "#4f46e5",
                         sub: "Rashida · Ops department view",
                         active:
                           activePersona.role === "requester" &&
@@ -221,32 +238,54 @@ export function WorkspaceHeader({
                       },
                     ] as const
                   ).map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      disabled={switchingDemoRole !== null || opt.active}
-                      onClick={() => {
-                        setDemoMenuOpen(false);
-                        onSwitchDemoRole(opt.id);
-                      }}
-                      className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left transition-colors ${
-                        opt.active
-                          ? "bg-[var(--accent-soft)] text-[var(--accent-text)]"
-                          : "text-[var(--text-primary)] hover:bg-[var(--bg-row-hover)]"
-                      } disabled:cursor-default`}
-                    >
-                      <div className="min-w-0">
-                        <div className="text-xs font-semibold">{opt.label}</div>
-                        <div className="truncate text-[10px] text-[var(--text-muted)]">
-                          {opt.sub}
+                    <div key={opt.id}>
+                      {opt.id === "ops" && (
+                        <div className="my-1 border-t border-[var(--border-hairline)]" />
+                      )}
+                      <button
+                        type="button"
+                        role="option"
+                        aria-selected={opt.active}
+                        disabled={switchingDemoRole !== null || opt.active}
+                        onClick={() => {
+                          setDemoMenuOpen(false);
+                          onSwitchDemoRole(opt.id);
+                        }}
+                        className={`flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg px-3 py-2 text-left transition-colors ${
+                          opt.active
+                            ? "bg-[var(--accent-soft)]"
+                            : "hover:bg-[var(--bg-subtle)]"
+                        } disabled:cursor-default`}
+                      >
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <span
+                            className="h-2.5 w-2.5 shrink-0 rounded-full"
+                            style={{ backgroundColor: opt.color }}
+                            aria-hidden="true"
+                          />
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span className="truncate text-xs font-semibold text-[var(--text-primary)]">
+                                {opt.label}
+                              </span>
+                              {opt.badge && (
+                                <span className="shrink-0 whitespace-nowrap rounded-md border border-[var(--accent-border)] bg-[var(--bg-surface)] px-1.5 py-0.5 font-mono text-[10px] font-semibold leading-none text-[var(--accent-text)]">
+                                  {opt.badge}
+                                </span>
+                              )}
+                            </div>
+                            <div className="truncate text-xs text-[var(--text-muted)]">
+                              {opt.sub}
+                            </div>
+                          </div>
                         </div>
-                      </div>
-                      {switchingDemoRole === opt.id ? (
-                        <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
-                      ) : opt.active ? (
-                        <Check className="h-3.5 w-3.5 shrink-0" />
-                      ) : null}
-                    </button>
+                        {switchingDemoRole === opt.id ? (
+                          <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[var(--accent-text)]" />
+                        ) : opt.active ? (
+                          <Check className="h-4 w-4 shrink-0 text-[var(--accent-text)]" />
+                        ) : null}
+                      </button>
+                    </div>
                   ))}
                 </div>
               )}

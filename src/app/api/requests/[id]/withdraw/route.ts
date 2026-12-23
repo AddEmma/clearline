@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getCurrentSession } from "@/lib/auth";
 import { getDbForUser, isDemoUser } from "@/lib/db";
-import { getRequestById } from "@/lib/queries";
+import { getRequestById, notifyProductTeam } from "@/lib/queries";
 import { getTodayIso, isOpenStatus } from "@/lib/rules";
 import { mirrorMutationToSheets } from "@/lib/sheetsSync";
 import type { FieldChange } from "@/lib/types";
@@ -116,6 +116,13 @@ export async function POST(
         reasonText,
         today
       );
+
+      notifyProductTeam(db, isDemoUser(user), {
+        requestId: id,
+        title: `${id} withdrawn by ${input.actorName}`,
+        message: reasonText,
+        createdAt: today,
+      });
 
       db.exec("COMMIT;");
     } catch (txErr) {

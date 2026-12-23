@@ -14,6 +14,7 @@ import {
 import {
   REQUESTER_STAGE_META,
   STATUS_META,
+  canViewAllTeams,
   formatShortDate,
   getRequesterStage,
   isOpenStatus,
@@ -262,6 +263,7 @@ export function RequestTimelineView({
   const [visibleLimit, setVisibleLimit] = useState(20);
   const [closedOpen, setClosedOpen] = useState(false);
   const isProduct = activePersona.role === "product";
+  const showFullStatuses = canViewAllTeams(activePersona.role);
 
   const {
     visibleEntries,
@@ -644,10 +646,10 @@ export function RequestTimelineView({
                               <span className="shrink-0">·</span>
                               <StatusDescriptionPopup
                                 title={
-                                  isProduct ? req.status : getRequesterStage(req)
+                                  showFullStatuses ? req.status : getRequesterStage(req)
                                 }
                                 description={
-                                  isProduct
+                                  showFullStatuses
                                     ? STATUS_META[req.status].definition
                                     : (() => {
                                         const stage = getRequesterStage(req);
@@ -660,7 +662,7 @@ export function RequestTimelineView({
                                       })()
                                 }
                                 accentColor={
-                                  isProduct
+                                  showFullStatuses
                                     ? STATUS_META[req.status].color
                                     : (() => {
                                         const stage = getRequesterStage(req);
@@ -672,10 +674,10 @@ export function RequestTimelineView({
                                             ].dotColor;
                                       })()
                                 }
-                                category={isProduct ? "Status" : "Stage"}
+                                category={showFullStatuses ? "Status" : "Stage"}
                               >
                                 <span className="shrink-0 whitespace-nowrap underline decoration-dotted decoration-[var(--border-strong)] underline-offset-2">
-                                  {isProduct
+                                  {showFullStatuses
                                     ? req.status
                                     : getRequesterStage(req)}
                                 </span>

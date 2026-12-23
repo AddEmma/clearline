@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getCurrentSession } from "@/lib/auth";
+import { isDemoUser } from "@/lib/db";
 import {
   getSheetsSyncStatus,
   pullFromSheets,
@@ -21,7 +22,10 @@ export async function GET() {
       { status: 401 }
     );
   }
-  return NextResponse.json(getSheetsSyncStatus());
+  return NextResponse.json({
+    ...getSheetsSyncStatus(),
+    disabledInDemo: isDemoUser(user),
+  });
 }
 
 export async function POST(request: Request) {
@@ -31,6 +35,15 @@ export async function POST(request: Request) {
       return NextResponse.json(
         { ok: false, error: "Authentication required." },
         { status: 401 }
+      );
+    }
+    if (isDemoUser(user)) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: "Google Sheets sync is disabled in Demo mode.",
+        },
+        { status: 403 }
       );
     }
     if (user.role !== "product") {

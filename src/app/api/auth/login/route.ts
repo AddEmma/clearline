@@ -5,7 +5,6 @@ import {
   createSession,
   getAllowedEmailDomain,
   isAllowedOrgEmail,
-  isProductAdminEmail,
   mapUserRowToAuthUser,
   normalizeEmail,
   verifyPassword,
@@ -75,26 +74,9 @@ export async function POST(request: Request) {
       );
     }
 
-    let effectiveRow = row;
-    if (isProductAdminEmail(row.email)) {
-      db.prepare(
-        "UPDATE users SET role = 'requester', team = 'Not stated', updated_at = ? WHERE id = ?"
-      ).run(new Date().toISOString(), row.id);
-      effectiveRow = db
-        .prepare("SELECT * FROM users WHERE id = ? LIMIT 1")
-        .get(row.id) as unknown as RawUserRow;
-    } else if (row.role !== "product") {
-      db.prepare(
-        "UPDATE users SET team = 'Not stated', updated_at = ? WHERE id = ?"
-      ).run(new Date().toISOString(), row.id);
-      effectiveRow = db
-        .prepare("SELECT * FROM users WHERE id = ? LIMIT 1")
-        .get(row.id) as unknown as RawUserRow;
-    }
-
-    const { token } = createSession(effectiveRow.id);
+    const { token } = createSession(row.id);
     const response = NextResponse.json({
-      user: mapUserRowToAuthUser(effectiveRow),
+      user: mapUserRowToAuthUser(row),
     });
     return attachSessionCookie(response, token);
   } catch (err) {

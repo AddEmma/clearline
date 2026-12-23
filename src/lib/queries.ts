@@ -386,6 +386,51 @@ export function getNotificationsForRecipient(
   return { notifications, unreadCount };
 }
 
+export function notifyProductTeam(
+  db: DatabaseSync,
+  isDemo: boolean,
+  params: {
+    requestId: string;
+    title: string;
+    message: string;
+    createdAt: string;
+    excludeUserId?: string | null;
+  }
+): void {
+  try {
+    const authDb = getDb();
+    const productUsers = authDb
+      .prepare(
+        isDemo
+          ? "SELECT id FROM users WHERE role = 'product' AND is_active = 1 AND id LIKE 'demo-%'"
+          : "SELECT id FROM users WHERE role = 'product' AND is_active = 1 AND id NOT LIKE 'demo-%'"
+      )
+      .all() as Array<{ id: string }>;
+
+    const insertNote = db.prepare(
+      `INSERT INTO notifications (
+        request_id, recipient_id, title, message, is_read, created_at
+      ) VALUES (?, ?, ?, ?, 0, ?)`
+    );
+
+    for (const u of productUsers) {
+      if (params.excludeUserId && u.id === params.excludeUserId) continue;
+      insertNote.run(
+        params.requestId,
+        u.id,
+        params.title,
+        params.message,
+        params.createdAt
+      );
+    }
+  } catch (err) {
+    console.warn(
+      "notifyProductTeam skipped:",
+      err instanceof Error ? err.message : String(err)
+    );
+  }
+}
+
 export function getAllSyncExportData(dbOverride?: DatabaseSync): {
   requests: RequestRecord[];
   updates: RequestUpdateRecord[];

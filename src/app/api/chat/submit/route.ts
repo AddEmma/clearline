@@ -13,7 +13,7 @@ import {
 } from "@/lib/ai";
 import { getCurrentSession } from "@/lib/auth";
 import { generateNextId, getDbForUser, isDemoUser } from "@/lib/db";
-import { getRequestById } from "@/lib/queries";
+import { getRequestById, notifyProductTeam } from "@/lib/queries";
 import { getTodayIso } from "@/lib/rules";
 import { mirrorMutationToSheets } from "@/lib/sheetsSync";
 import { TEAMS, type FeatureRequestDetails, type FieldChange, type TeamName } from "@/lib/types";
@@ -45,6 +45,19 @@ export async function POST(request: Request) {
           },
         },
         { status: 401 }
+      );
+    }
+    if (user.role === "stakeholder") {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: {
+            code: "FORBIDDEN",
+            message: "Stakeholder accounts have read-only access.",
+            retryable: false,
+          },
+        },
+        { status: 403 }
       );
     }
 
@@ -252,6 +265,14 @@ export async function POST(request: Request) {
           "New request submitted via AI Feature Request Assistant.",
           today
         );
+
+        notifyProductTeam(db, isDemoUser(user), {
+          requestId: id,
+          title: `${id} submitted via AI Assistant (${team})`,
+          message: cleaned.title,
+          createdAt: today,
+          excludeUserId: user.role === "product" ? user.id : null,
+        });
 
         db.exec("COMMIT;");
       }

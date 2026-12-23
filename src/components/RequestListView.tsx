@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight, Edit3, Paperclip, SearchX } from "lucide-react";
-import { formatShortDate } from "@/lib/rules";
+import { canViewAllTeams, formatShortDate } from "@/lib/rules";
 import type { Persona, RequestRecord } from "@/lib/types";
 import {
   AvatarInitials,
@@ -34,6 +34,7 @@ export function RequestListView({
   onClearFilters,
 }: RequestListViewProps) {
   const isProduct = activePersona.role === "product";
+  const showFullStatuses = canViewAllTeams(activePersona.role);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState<10 | 25 | 50>(10);
 
@@ -212,7 +213,7 @@ export function RequestListView({
                 </div>
 
                 <div className="flex min-w-0 flex-col items-start gap-1">
-                  {isProduct ? (
+                  {showFullStatuses ? (
                     <>
                       <StatusPill status={req.status} size="xs" />
                       <DevStageBadge
@@ -330,7 +331,7 @@ export function RequestListView({
                 </div>
 
                 <div className="flex flex-col items-start gap-1">
-                  {isProduct ? (
+                  {showFullStatuses ? (
                     <>
                       <StatusPill status={req.status} size="xs" />
                       <DevStageBadge
@@ -430,7 +431,7 @@ export function RequestListView({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
-                  {isProduct ? (
+                  {showFullStatuses ? (
                     <>
                       <StatusPill status={req.status} size="xs" />
                       <DevStageBadge

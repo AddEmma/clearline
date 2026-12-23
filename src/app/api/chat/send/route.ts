@@ -63,6 +63,19 @@ export async function POST(request: Request) {
         { status: 401 }
       );
     }
+    if (user.role === "stakeholder") {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: {
+            code: "FORBIDDEN",
+            message: "Stakeholder accounts have read-only access.",
+            retryable: false,
+          },
+        },
+        { status: 403 }
+      );
+    }
 
     const body = await request.json().catch(() => ({}));
     const parsed = sendSchema.safeParse({

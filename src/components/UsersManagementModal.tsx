@@ -13,7 +13,7 @@ interface UsersManagementModalProps {
   tourEmbedded?: boolean;
 }
 
-const USER_TEAM_OPTIONS = [...TEAMS, "Product"] as const;
+const USER_TEAM_OPTIONS = [...TEAMS, "Leadership", "Product"] as const;
 
 export function UsersManagementModal({
   open,
@@ -200,6 +200,7 @@ export function UsersManagementModal({
                         className="h-8 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2 text-xs font-medium text-[var(--text-primary)] outline-none focus:border-[var(--accent)] disabled:opacity-60"
                       >
                         <option value="requester">Requester</option>
+                        <option value="stakeholder">Stakeholder (Read-only)</option>
                         <option value="product">Product Team</option>
                       </select>
 

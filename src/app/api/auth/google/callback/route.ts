@@ -8,7 +8,6 @@ import {
   getAppBaseUrl,
   isAllowedOrgEmail,
   isGoogleOAuthConfigured,
-  isProductAdminEmail,
   normalizeEmail,
   type RawUserRow,
 } from "@/lib/auth";
@@ -100,30 +99,17 @@ export async function GET(request: Request) {
       .prepare("SELECT * FROM users WHERE email = ? LIMIT 1")
       .get(email) as unknown as RawUserRow | undefined;
 
-    const isAdminEmail = isProductAdminEmail(email);
-
     if (userRow) {
       if (userRow.is_active !== 1) {
         return redirectWithError(baseUrl, "account_disabled");
       }
-      if (isAdminEmail) {
-        db.prepare(
-          "UPDATE users SET role = 'requester', team = 'Not stated', google_sub = COALESCE(google_sub, ?), updated_at = ? WHERE id = ?"
-        ).run(profile.sub || null, nowIso, userRow.id);
-        userRow = db
-          .prepare("SELECT * FROM users WHERE id = ? LIMIT 1")
-          .get(userRow.id) as unknown as RawUserRow;
-      } else if (userRow.role !== "product") {
-        db.prepare(
-          "UPDATE users SET team = 'Not stated', google_sub = COALESCE(google_sub, ?), updated_at = ? WHERE id = ?"
-        ).run(profile.sub || null, nowIso, userRow.id);
-        userRow = db
-          .prepare("SELECT * FROM users WHERE id = ? LIMIT 1")
-          .get(userRow.id) as unknown as RawUserRow;
-      } else if (!userRow.google_sub && profile.sub) {
+      if (!userRow.google_sub && profile.sub) {
         db.prepare(
           "UPDATE users SET google_sub = ?, updated_at = ? WHERE id = ?"
         ).run(profile.sub, nowIso, userRow.id);
+        userRow = db
+          .prepare("SELECT * FROM users WHERE id = ? LIMIT 1")
+          .get(userRow.id) as unknown as RawUserRow;
       }
     } else {
       const id = `g-${crypto.randomUUID().slice(0, 12)}`;

@@ -69,6 +69,8 @@ export function toSheetRequestRow(req: RequestRecord): Record<string, string> {
     next_review_date: req.nextReviewDate ?? "",
     compliance_status: req.complianceStatus,
     compliance_note: req.complianceNote ?? "",
+    compliance_screened_by: req.complianceScreenedBy ?? "",
+    compliance_screened_at: req.complianceScreenedAt ?? "",
     latest_update_summary: req.latestUpdateSummary,
     latest_update_at: req.latestUpdateAt,
     proposed_solution: d.proposed_solution ?? "",
@@ -87,6 +89,10 @@ export function toSheetRequestRow(req: RequestRecord): Record<string, string> {
     released_at: req.releasedAt ?? "",
     release_note: req.releaseNote ?? "",
     displaced_by_id: req.displacedById ?? "",
+    request_type: req.requestType,
+    request_details_json: req.requestDetails
+      ? JSON.stringify(req.requestDetails)
+      : "",
     created_at: req.submittedAt,
     submitted_at: req.submittedAt,
     updated_at: req.updatedAt,
@@ -353,13 +359,17 @@ export async function pullFromSheets(): Promise<{
       id, title, problem, team, requester_name, requester_id, source,
       status, priority, roadmap_link, timing_type, timing_label, timing_end_date,
       next_review_label, next_review_date, compliance_status, compliance_note,
+      compliance_screened_by, compliance_screened_at,
       latest_update_summary, latest_update_at, submitted_at, updated_at,
-      conversation_id, submission_token, discovery_details_json
+      conversation_id, submission_token, discovery_details_json,
+      displaced_by_id, request_type, request_details_json
     ) VALUES (
       ?, ?, ?, ?, ?, ?, ?,
       ?, ?, ?, ?, ?, ?,
       ?, ?, ?, ?,
+      ?, ?,
       ?, ?, ?, ?,
+      ?, ?, ?,
       ?, ?, ?
     )
   `);
@@ -453,6 +463,17 @@ export async function pullFromSheets(): Promise<{
         ? (rawComp as ComplianceStatus)
         : "none";
       const complianceNote = String(row.compliance_note ?? "").trim() || null;
+      const complianceScreenedBy =
+        String(row.compliance_screened_by ?? "").trim() || null;
+      const complianceScreenedAt =
+        String(row.compliance_screened_at ?? "").trim() || null;
+      const displacedById = String(row.displaced_by_id ?? "").trim() || null;
+      const requestType =
+        String(row.request_type ?? "").trim() === "data_export"
+          ? "data_export"
+          : "feature";
+      const requestDetailsJson =
+        String(row.request_details_json ?? "").trim() || null;
 
       const submittedAt = toIsoDateOnly(
         row.submitted_at ?? row.created_at,
@@ -483,13 +504,18 @@ export async function pullFromSheets(): Promise<{
         nextReviewDate,
         complianceStatus,
         complianceNote,
+        complianceScreenedBy,
+        complianceScreenedAt,
         latestUpdateSummary,
         latestUpdateAt,
         submittedAt,
         updatedAt,
         rawConv || null,
         rawToken || null,
-        discoveryJson
+        discoveryJson,
+        displacedById,
+        requestType,
+        requestDetailsJson
       );
 
       insertUpdate.run(

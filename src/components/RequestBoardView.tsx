@@ -14,6 +14,7 @@ import {
 import {
   REQUESTER_STAGE_META,
   STATUS_META,
+  canViewAllTeams,
   formatShortDate,
   getRequesterStage,
 } from "@/lib/rules";
@@ -28,6 +29,7 @@ import {
   ComplianceBadge,
   DevStageBadge,
   RequestTypeBadge,
+  RequesterStagePill,
   StatusDescriptionPopup,
   StatusPill,
   TeamTag,
@@ -98,23 +100,65 @@ const PRODUCT_COLUMNS: Array<{
   },
 ];
 
-// Exact 6-column chronological order for Business Teams
-const BUSINESS_COLUMN_STAGES: RequesterStage[] = [
-  "Submitted",
-  "Backlog",
-  "Review & Planned",
-  "In Development",
-  "Testing",
-  "Live",
+// 6-column chronological order for Business Teams (combines Under review + Planned with explicit card badges)
+const BUSINESS_COLUMNS: Array<{
+  id: string;
+  label: string;
+  subtitle: string;
+  dotColor: string;
+  description: string;
+  stages: RequesterStage[];
+}> = [
+  {
+    id: "biz-submitted",
+    label: "Submitted",
+    subtitle: REQUESTER_STAGE_META.Submitted.subtitle,
+    dotColor: REQUESTER_STAGE_META.Submitted.dotColor,
+    description: REQUESTER_STAGE_META.Submitted.description,
+    stages: ["Submitted"],
+  },
+  {
+    id: "biz-backlog",
+    label: "Backlog",
+    subtitle: REQUESTER_STAGE_META.Backlog.subtitle,
+    dotColor: REQUESTER_STAGE_META.Backlog.dotColor,
+    description: REQUESTER_STAGE_META.Backlog.description,
+    stages: ["Backlog"],
+  },
+  {
+    id: "biz-review-planned",
+    label: "Review & Planned",
+    subtitle: "Under review or scheduled",
+    dotColor: "#6366f1",
+    description:
+      "Being reviewed with your team or planned for an upcoming period — each card clearly shows Under review vs. Planned.",
+    stages: ["Under review", "Planned"],
+  },
+  {
+    id: "biz-in-development",
+    label: "In Development",
+    subtitle: REQUESTER_STAGE_META["In Development"].subtitle,
+    dotColor: REQUESTER_STAGE_META["In Development"].dotColor,
+    description: REQUESTER_STAGE_META["In Development"].description,
+    stages: ["In Development"],
+  },
+  {
+    id: "biz-testing",
+    label: "Testing",
+    subtitle: REQUESTER_STAGE_META.Testing.subtitle,
+    dotColor: REQUESTER_STAGE_META.Testing.dotColor,
+    description: REQUESTER_STAGE_META.Testing.description,
+    stages: ["Testing"],
+  },
+  {
+    id: "biz-live",
+    label: "Live",
+    subtitle: REQUESTER_STAGE_META.Live.subtitle,
+    dotColor: REQUESTER_STAGE_META.Live.dotColor,
+    description: REQUESTER_STAGE_META.Live.description,
+    stages: ["Live"],
+  },
 ];
-
-const BUSINESS_COLUMNS = BUSINESS_COLUMN_STAGES.map((stage) => ({
-  id: `biz-${stage.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
-  label: stage,
-  subtitle: REQUESTER_STAGE_META[stage].subtitle,
-  dotColor: REQUESTER_STAGE_META[stage].dotColor,
-  stage,
-}));
 
 const DEFAULT_COLUMN_LIMIT = 10;
 
@@ -130,6 +174,7 @@ export function RequestBoardView({
   tourCompactHeight = false,
 }: RequestBoardViewProps) {
   const isProduct = activePersona.role === "product";
+  const showProductStatuses = canViewAllTeams(activePersona.role);
   const [columnLimits, setColumnLimits] = useState<Record<string, number>>({});
   const [closedStripOpen, setClosedStripOpen] = useState(false);
   const effectiveClosedStripOpen = tourClosedStripOpen ?? closedStripOpen;
@@ -355,17 +400,17 @@ export function RequestBoardView({
         }`}
       >
         <div className="grid min-w-[1440px] grid-cols-6 gap-3.5">
-        {(isProduct ? PRODUCT_COLUMNS : BUSINESS_COLUMNS).map((col) => {
-          const items = isProduct
+        {(showProductStatuses ? PRODUCT_COLUMNS : BUSINESS_COLUMNS).map((col) => {
+          const items = showProductStatuses
             ? requests.filter((r) =>
                 (col as (typeof PRODUCT_COLUMNS)[number]).statuses.includes(
                   r.status
                 )
               )
-            : requests.filter(
-                (r) =>
-                  getRequesterStage(r) ===
-                  (col as (typeof BUSINESS_COLUMNS)[number]).stage
+            : requests.filter((r) =>
+                (col as (typeof BUSINESS_COLUMNS)[number]).stages.includes(
+                  getRequesterStage(r) as RequesterStage
+                )
               );
           const limit = columnLimits[col.id] ?? DEFAULT_COLUMN_LIMIT;
           const visibleItems = items.slice(0, limit);
@@ -387,19 +432,17 @@ export function RequestBoardView({
                   <StatusDescriptionPopup
                     title={col.label}
                     description={
-                      isProduct
+                      showProductStatuses
                         ? col.id === "closed"
                           ? "Completed, declined, or withdrawn requests retained for searchable history."
                           : STATUS_META[
                               (col as (typeof PRODUCT_COLUMNS)[number])
                                 .statuses[0]
                             ].definition
-                        : REQUESTER_STAGE_META[
-                            (col as (typeof BUSINESS_COLUMNS)[number]).stage
-                          ].description
+                        : (col as (typeof BUSINESS_COLUMNS)[number]).description
                     }
                     accentColor={col.dotColor}
-                    category={isProduct ? "Status" : "Stage"}
+                    category={showProductStatuses ? "Status" : "Stage"}
                   >
                     <div className="flex items-center gap-1.5">
                       <span
@@ -512,6 +555,15 @@ export function RequestBoardView({
                               releasedAt={req.releasedAt}
                             />
                           )}
+                          {!showProductStatuses &&
+                            col.id === "biz-review-planned" && (
+                              <RequesterStagePill
+                                status={req.status}
+                                devStage={req.devStage}
+                                releasedAt={req.releasedAt}
+                                size="xs"
+                              />
+                            )}
                           {!isProduct &&
                             getRequesterStage(req) === "Live" && (
                               <span
@@ -598,8 +650,8 @@ export function RequestBoardView({
         </div>
       </div>
 
-      {/* Collapsible Declined / Withdrawn strip for Business Teams (keeps Board strictly 6 columns) */}
-      {!isProduct && (() => {
+      {/* Collapsible Declined / Withdrawn strip for Business Teams */}
+      {!showProductStatuses && (() => {
         const closedNonLive = requests.filter(
           (r) => r.status === "Declined" || r.status === "Withdrawn"
         );

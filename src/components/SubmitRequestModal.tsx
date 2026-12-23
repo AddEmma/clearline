@@ -338,32 +338,17 @@ export function SubmitRequestModal({
       );
       return;
     }
-    if (out.length < 3) {
-      setError("Please describe the specific outcome you expect.");
-      return;
-    }
-    if (sim.length < 2) {
-      setError(
-        "Please mention any similar features you've seen, or write 'None'."
-      );
-      return;
-    }
-    if (cons.length < 3) {
-      setError(
-        "Please explain the consequences if this feature isn't implemented."
-      );
-      return;
-    }
-    if (!requestedTimeline) {
-      setError("Please select your requested timeline date.");
-      return;
-    }
     if (isProduct && !flagCompliance && !complianceScreened) {
       setError(
         "Please complete the compliance screening check before submitting."
       );
       return;
     }
+
+    const timelineNote = requestedTimelineNote.trim();
+    const hasFeatureDetails = Boolean(
+      out || sim || cons || requestedTimeline || timelineNote
+    );
 
     setSubmitting(true);
     try {
@@ -385,13 +370,17 @@ export function SubmitRequestModal({
           complianceScreened: isProduct
             ? flagCompliance || complianceScreened
             : undefined,
-          featureDetails: {
-            expectedOutcome: out,
-            similarModel: sim,
-            consequencesIfNotImplemented: cons,
-            requestedTimeline,
-            requestedTimelineNote: requestedTimelineNote.trim() || undefined,
-          },
+          ...(hasFeatureDetails
+            ? {
+                featureDetails: {
+                  ...(out ? { expectedOutcome: out } : {}),
+                  ...(sim ? { similarModel: sim } : {}),
+                  ...(cons ? { consequencesIfNotImplemented: cons } : {}),
+                  ...(requestedTimeline ? { requestedTimeline } : {}),
+                  ...(timelineNote ? { requestedTimelineNote: timelineNote } : {}),
+                },
+              }
+            : {}),
         }),
       });
       const data = await res.json();
@@ -857,7 +846,10 @@ export function SubmitRequestModal({
                     className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]"
                   >
                     What specific outcome do you expect from this
-                    feature/change? <span className="text-rose-500">*</span>
+                    feature/change?{" "}
+                    <span className="font-normal text-[var(--text-muted)]">
+                      (optional)
+                    </span>
                   </label>
                   <textarea
                     id="req-outcome"
@@ -881,7 +873,9 @@ export function SubmitRequestModal({
                   >
                     Are there any similar features you&apos;ve seen or used
                     elsewhere that could serve as a model?{" "}
-                    <span className="text-rose-500">*</span>
+                    <span className="font-normal text-[var(--text-muted)]">
+                      (optional)
+                    </span>
                   </label>
                   <input
                     id="req-similar"
@@ -905,7 +899,9 @@ export function SubmitRequestModal({
                   >
                     What would be the consequences if this feature/change
                     isn&apos;t implemented?{" "}
-                    <span className="text-rose-500">*</span>
+                    <span className="font-normal text-[var(--text-muted)]">
+                      (optional)
+                    </span>
                   </label>
                   <textarea
                     id="req-consequences"
@@ -928,7 +924,10 @@ export function SubmitRequestModal({
                       htmlFor="req-timeline"
                       className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]"
                     >
-                      Requested timeline <span className="text-rose-500">*</span>
+                      Requested timeline{" "}
+                      <span className="font-normal text-[var(--text-muted)]">
+                        (optional)
+                      </span>
                     </label>
                     <input
                       id="req-timeline"

@@ -12,6 +12,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  canSubmitRequests,
   canViewAllTeams,
   computeRequestCounts,
   getRequesterStage,
@@ -136,8 +137,9 @@ export function RequestTrackerApp({
   const [submitOpen, setSubmitOpen] = useState(false);
   const [tourOpen, setTourOpen] = useState(false);
   const [switchingDemoRole, setSwitchingDemoRole] = useState<
-    "product-benjamina" | "product-emmanuel" | "ops" | null
+    "product-benjamina" | "product-emmanuel" | "stakeholder" | "ops" | null
   >(null);
+  const [sheetsSyncConfigured, setSheetsSyncConfigured] = useState(false);
 
   const [activeRequestId, setActiveRequestId] = useState<string | null>(null);
   const [drawerMode, setDrawerMode] = useState<"overview" | "triage">(
@@ -254,9 +256,9 @@ export function RequestTrackerApp({
     ];
     if (
       !canViewAllTeams(currentUser.role) &&
-      (statusParam === "Under Review" || statusParam === "Planned")
+      statusParam === "Review & Planned"
     ) {
-      setStatusFilter("Review & Planned");
+      setStatusFilter("Planned");
     } else if (!canViewAllTeams(currentUser.role) && statusParam === "Queued") {
       setStatusFilter("Backlog");
     } else if (statusParam && validStatuses.includes(statusParam)) {
@@ -390,7 +392,7 @@ export function RequestTrackerApp({
       } else if (
         (e.key === "n" || e.key === "N") &&
         !anyDialogOpen &&
-        activePersona.role === "requester"
+        canSubmitRequests(activePersona.role)
       ) {
         e.preventDefault();
         setSubmitOpen(true);
@@ -463,7 +465,35 @@ export function RequestTrackerApp({
     if (!hydrated) return;
     void refreshRequests(activePersona);
     void refreshNotifications();
+
+    const refreshIfVisible = () => {
+      if (document.visibilityState === "visible") {
+        void refreshNotifications();
+        void refreshRequests(activePersona);
+      }
+    };
+    window.addEventListener("focus", refreshIfVisible);
+    document.addEventListener("visibilitychange", refreshIfVisible);
+    const interval = window.setInterval(refreshIfVisible, 45_000);
+    return () => {
+      window.removeEventListener("focus", refreshIfVisible);
+      document.removeEventListener("visibilitychange", refreshIfVisible);
+      window.clearInterval(interval);
+    };
   }, [hydrated, activePersona, refreshRequests, refreshNotifications]);
+
+  useEffect(() => {
+    if (!hydrated || activePersona.role !== "product" || activePersona.id.startsWith("demo-")) {
+      setSheetsSyncConfigured(false);
+      return;
+    }
+    fetch("/api/sync/sheets", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        setSheetsSyncConfigured(Boolean(data?.configured && !data?.disabledInDemo));
+      })
+      .catch(() => setSheetsSyncConfigured(false));
+  }, [hydrated, activePersona.id, activePersona.role]);
 
   useEffect(() => {
     if (activePersona.role !== "requester" && activeNav === "mine") {
@@ -471,6 +501,9 @@ export function RequestTrackerApp({
     }
     if (activePersona.role === "requester" && activeNav === "all") {
       setActiveNav("mine");
+    }
+    if (activePersona.role === "stakeholder" && activeNav === "assistant") {
+      setActiveNav("all");
     }
     if (!canViewAllTeams(activePersona.role) && selectedTeam !== "All") {
       setSelectedTeam("All");
@@ -588,8 +621,40 @@ export function RequestTrackerApp({
     window.location.href = "/login";
   }, []);
 
+  const handleSheetsSync = useCallback(
+    async (action: "push" | "pull") => {
+      try {
+        const res = await fetch("/api/sync/sheets", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data?.ok) {
+          showToast(data?.error || `Google Sheets ${action} failed.`);
+          return;
+        }
+        if (action === "pull") {
+          await refreshRequests();
+          showToast(
+            `Pulled ${data.imported ?? 0} new request(s) from Google Sheets (${data.skipped ?? 0} skipped).`
+          );
+        } else {
+          showToast(
+            `Pushed ${data.pushedRequests ?? 0} request(s) to Google Sheets.`
+          );
+        }
+      } catch {
+        showToast("Network error during Google Sheets sync.");
+      }
+    },
+    [refreshRequests, showToast]
+  );
+
   const handleSwitchDemoRole = useCallback(
-    async (target: "product-benjamina" | "product-emmanuel" | "ops") => {
+    async (
+      target: "product-benjamina" | "product-emmanuel" | "stakeholder" | "ops"
+    ) => {
       setSwitchingDemoRole(target);
       try {
         const payload =
@@ -607,7 +672,13 @@ export function RequestTrackerApp({
                   team: "Product",
                   role: "product",
                 }
-              : { name: "Rashida", team: "Ops", role: "requester" };
+              : target === "stakeholder"
+                ? {
+                    name: "David Osei",
+                    team: "Leadership",
+                    role: "stakeholder",
+                  }
+                : { name: "Rashida", team: "Ops", role: "requester" };
         const res = await fetch("/api/auth/demo", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -832,7 +903,8 @@ export function RequestTrackerApp({
     showToast,
   ]);
 
-  const needsTeamOnboarding = activePersona.team === "Not stated";
+  const needsTeamOnboarding =
+    activePersona.team === "Not stated" && activePersona.role !== "stakeholder";
 
   // Freeze dedicated workspace scroll pane while any drawer, modal, or mobile menu is open
   const hasOpenOverlay =
@@ -1074,6 +1146,8 @@ export function RequestTrackerApp({
         }
         onOpenSubmit={() => setSubmitOpen(true)}
         onResetDemo={handleResetDemo}
+        sheetsSyncConfigured={sheetsSyncConfigured}
+        onSheetsSync={handleSheetsSync}
         collapsed={sidebarCollapsed}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
@@ -1507,7 +1581,7 @@ export function RequestTrackerApp({
         activePersona={activePersona}
         onClose={handleCloseTour}
         onOpenRealSubmit={
-          activePersona.role === "requester"
+          canSubmitRequests(activePersona.role)
             ? handleTourOpenRealSubmit
             : undefined
         }

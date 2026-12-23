@@ -292,7 +292,7 @@ export function ProductManagerScene({
                   {
                     id: "F5",
                     title: "Link supplier invoices to POs — Quarterly Audit Export",
-                    stage: "Review & Planned",
+                    stage: "Under review",
                     status: "Under review",
                   },
                 ],

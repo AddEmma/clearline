@@ -19,7 +19,14 @@ export async function POST() {
         { status: 403 }
       );
     }
-    resetDatabase({ isDemo: isDemoUser(user) });
+    const demoSession = isDemoUser(user);
+    if (!demoSession && process.env.SEED_DEMO_DATA !== "true") {
+      return NextResponse.json(
+        { error: "Resetting sample data is only available in Demo mode." },
+        { status: 403 }
+      );
+    }
+    resetDatabase({ isDemo: demoSession });
     return NextResponse.json({ ok: true });
   } catch (err) {
     console.error("POST /api/reset failed:", err);

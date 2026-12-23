@@ -19,8 +19,8 @@ const demoSchema = z.object({
     .min(2, "Please enter a name (at least 2 characters).")
     .max(60, "Name must be 60 characters or fewer."),
   email: z.string().trim().email("Please enter a valid email address.").optional(),
-  team: z.enum(["Ops", "Logistics", "Finance", "BD", "HR", "Product"]),
-  role: z.enum(["requester", "product"]).optional(),
+  team: z.enum(["Ops", "Logistics", "Finance", "BD", "HR", "Leadership", "Product"]),
+  role: z.enum(["requester", "stakeholder", "product"]).optional(),
 });
 
 export async function POST(request: Request) {
@@ -38,8 +38,16 @@ export async function POST(request: Request) {
       );
     }
 
-    const { name, team } = parsed.data;
-    const role = team === "Product" ? "product" : "requester";
+    const { name } = parsed.data;
+    const isStakeholder =
+      parsed.data.team === "Leadership" || parsed.data.role === "stakeholder";
+    const role =
+      parsed.data.team === "Product"
+        ? "product"
+        : isStakeholder
+          ? "stakeholder"
+          : "requester";
+    const team = isStakeholder ? "Leadership" : parsed.data.team;
     let id: string;
     let email: string;
     if (team === "Product" && parsed.data.email) {
