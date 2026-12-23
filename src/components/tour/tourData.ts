@@ -69,13 +69,6 @@ export const DEPT_CHAPTERS: readonly TourChapter[] = [
   ),
   makeChapter(
     7,
-    "dept-guide",
-    "Status Guide",
-    "Status Guide",
-    "Visit Status Guide anytime for team visibility rules, timing definitions, and all 7 lifecycle stages"
-  ),
-  makeChapter(
-    8,
     "dept-workspace",
     "Notifications & Email",
     "In-App & Email Notifications",
@@ -129,9 +122,9 @@ export const PM_CHAPTERS: readonly TourChapter[] = [
   makeChapter(
     6,
     "pm-ai-guide",
-    "AI & Guide",
-    "AI Assistant & Status Guide",
-    "Preview the department AI Assistant to see how teams draft briefs, and check Status Guide for stage mappings"
+    "AI Assistant",
+    "AI Assistant (Preview)",
+    "Preview the department AI Assistant to see how teams draft structured briefs — submission stays restricted to department requesters"
   ),
   makeChapter(
     7,
@@ -230,15 +223,7 @@ export const DEPT_KEYFRAMES: readonly (readonly Keyframe[])[] = [
     { t: 4800, x: 84, y: 89, click: true },
     { t: 6600, x: 56, y: 54 },
   ],
-  // 7: Status Guide
-  [
-    { t: 0, x: 10, y: 39 },
-    { t: 350, x: 10, y: 39, click: true },
-    { t: 1800, x: 48, y: 34 },
-    { t: 3800, x: 56, y: 48 },
-    { t: 5800, x: 50, y: 56 },
-  ],
-  // 8: In-App & Email Notifications, Search, Dark Mode & Collapse Sidebar
+  // 7: In-App & Email Notifications, Search, Dark Mode & Collapse Sidebar
   [
     { t: 0, x: 92.8, y: 4 },
     { t: 400, x: 92.8, y: 4, click: true },

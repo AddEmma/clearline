@@ -44,7 +44,6 @@ import { RequestDetailDrawer } from "./RequestDetailDrawer";
 import { RequestListView } from "./RequestListView";
 import { RequestTimelineView } from "./RequestTimelineView";
 import { Sidebar, type NavSection } from "./Sidebar";
-import { StatusGuideView } from "./StatusGuideView";
 import { SubmitRequestModal } from "./SubmitRequestModal";
 import { UsersManagementModal } from "./UsersManagementModal";
 import { WithdrawModal } from "./WithdrawModal";
@@ -91,11 +90,6 @@ const SECTION_HEADINGS: Record<
     title: "AI Feature Request Assistant",
     subtitle:
       "Describe the feature you need and the assistant will draft your request form — asking only if something needs clarification. Make sure you review the form before submitting.",
-  },
-  guide: {
-    title: "Status Guide",
-    subtitle:
-      "A quick guide to what each status and timing label means.",
   },
 };
 
@@ -233,7 +227,6 @@ export function RequestTrackerApp({
       "mine",
       "insights",
       "assistant",
-      "guide",
     ];
     const initialReqNav: NavSection =
       currentUser.role === "requester" ? "mine" : "all";
@@ -1192,9 +1185,7 @@ export function RequestTrackerApp({
         activeNav={activeNav}
         onSelectNav={(nav) => {
           setActiveNav(nav);
-          if (nav !== "guide") {
-            setStatusFilter("All");
-          }
+          setStatusFilter("All");
         }}
         selectedTeam={selectedTeam}
         onSelectTeam={setSelectedTeam}
@@ -1223,8 +1214,7 @@ export function RequestTrackerApp({
             setSearchQuery(q);
             if (
               q.trim() &&
-              (activeNav === "guide" ||
-                activeNav === "assistant" ||
+              (activeNav === "assistant" ||
                 activeNav === "insights")
             ) {
               setActiveNav(defaultRequestsNav);
@@ -1278,7 +1268,6 @@ export function RequestTrackerApp({
                 </span>
               )}
               {!canSeeAllTeams &&
-                activeNav !== "guide" &&
                 activeNav !== "assistant" && (
                   <span className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2.5 py-0.5 font-sans text-[11px] font-medium text-[var(--text-muted)]">
                     {activePersona.team} department
@@ -1286,7 +1275,6 @@ export function RequestTrackerApp({
                 )}
               {canSeeAllTeams &&
                 selectedTeam !== "All" &&
-                activeNav !== "guide" &&
                 activeNav !== "assistant" && (
                   <span
                     className="text-base font-medium"
@@ -1297,8 +1285,7 @@ export function RequestTrackerApp({
                 )}
             </h1>
 
-            {activeNav !== "guide" &&
-              activeNav !== "assistant" &&
+            {activeNav !== "assistant" &&
               activeNav !== "insights" && (
               <div
                 className="inline-flex rounded-lg border p-0.5"
@@ -1341,9 +1328,7 @@ export function RequestTrackerApp({
             )}
           </div>
 
-          {activeNav === "guide" ? (
-            <StatusGuideView />
-          ) : activeNav === "insights" ? (
+          {activeNav === "insights" ? (
             <InsightsDashboardView
               requests={
                 canSeeAllTeams && selectedTeam !== "All"

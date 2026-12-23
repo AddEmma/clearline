@@ -6,7 +6,6 @@ import { RequestBoardView } from "../RequestBoardView";
 import { RequestDetailDrawer } from "../RequestDetailDrawer";
 import { RequestListView } from "../RequestListView";
 import { RequestTimelineView } from "../RequestTimelineView";
-import { StatusGuideView } from "../StatusGuideView";
 import { UsersManagementModal } from "../UsersManagementModal";
 import { RealWorkspaceFrame } from "./RealWorkspaceFrame";
 import {
@@ -244,23 +243,8 @@ export function ProductManagerScene({
     );
   }
 
-  // 6: Real AI Assistant & Real Status Guide Mapping
+  // 6: Real AI Assistant (Preview Mode)
   if (chapterIdx === 6) {
-    const showGuide = localMs >= 3400;
-    if (showGuide) {
-      return (
-        <RealWorkspaceFrame
-          activePersona={TOUR_PM_USER}
-          activeNav="guide"
-          requests={TOUR_REQUESTS}
-          notifications={TOUR_NOTIFICATIONS_PM}
-          scrollTop={480}
-        >
-          <StatusGuideView />
-        </RealWorkspaceFrame>
-      );
-    }
-
     return (
       <RealWorkspaceFrame
         activePersona={TOUR_PM_USER}

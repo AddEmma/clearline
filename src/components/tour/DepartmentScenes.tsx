@@ -7,7 +7,6 @@ import { RequestBoardView } from "../RequestBoardView";
 import { RequestDetailDrawer } from "../RequestDetailDrawer";
 import { RequestListView } from "../RequestListView";
 import { RequestTimelineView } from "../RequestTimelineView";
-import { StatusGuideView } from "../StatusGuideView";
 import { SubmitRequestModal } from "../SubmitRequestModal";
 import { WithdrawModal } from "../WithdrawModal";
 import { RealWorkspaceFrame } from "./RealWorkspaceFrame";
@@ -326,23 +325,7 @@ export function DepartmentScene({
     );
   }
 
-  // 7: Real Status Guide (StatusGuideView)
-  if (chapterIdx === 7) {
-    const scrollTop = localMs < 2400 ? 0 : localMs < 4800 ? 440 : 880;
-    return (
-      <RealWorkspaceFrame
-        activePersona={TOUR_DEPT_USER}
-        activeNav="guide"
-        requests={OPS_REQUESTS}
-        notifications={TOUR_NOTIFICATIONS_DEPT}
-        scrollTop={scrollTop}
-      >
-        <StatusGuideView />
-      </RealWorkspaceFrame>
-    );
-  }
-
-  // 8: Real Requests Page — In-app & Email Notifications, Global Search, Dark Mode & Collapse Sidebar
+  // 7: Real Requests Page — In-app & Email Notifications, Global Search, Dark Mode & Collapse Sidebar
   const notifOpen = localMs >= 400 && localMs < 3500;
   const emailEnabled = !(localMs >= 1350 && localMs < 2050);
   const notifRead = localMs >= 2750;

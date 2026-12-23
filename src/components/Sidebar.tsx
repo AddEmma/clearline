@@ -3,7 +3,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
   BarChart3,
-  BookOpen,
   ChevronsUpDown,
   Inbox,
   Lock,
@@ -28,8 +27,7 @@ export type NavSection =
   | "all"
   | "mine"
   | "insights"
-  | "assistant"
-  | "guide";
+  | "assistant";
 
 interface SidebarProps {
   activeNav: NavSection;
@@ -162,17 +160,6 @@ function SidebarContent({
           },
         ]
       : []),
-    {
-      id: "guide",
-      label: "Status Guide",
-      icon: (
-        <BookOpen
-          className="h-4 w-4 shrink-0"
-          strokeWidth={1.85}
-          aria-hidden="true"
-        />
-      ),
-    },
   ];
 
   async function handleConfirmReset() {
@@ -343,7 +330,7 @@ function SidebarContent({
                   type="button"
                   onClick={() => {
                     onSelectTeam("All");
-                    if (activeNav === "guide" || activeNav === "assistant") {
+                    if (activeNav === "assistant") {
                       onSelectNav("all");
                     }
                     onCloseMobile();
@@ -356,7 +343,6 @@ function SidebarContent({
                       : "w-full justify-between px-2.5"
                   } ${
                     selectedTeam === "All" &&
-                    activeNav !== "guide" &&
                     activeNav !== "assistant"
                       ? "bg-[var(--bg-subtle)] text-[var(--text-primary)] ring-1 ring-inset ring-[var(--border-hairline)]"
                       : "text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
@@ -380,7 +366,6 @@ function SidebarContent({
               {TEAMS.map((team) => {
                 const active =
                   selectedTeam === team &&
-                  activeNav !== "guide" &&
                   activeNav !== "assistant";
                 const count = teamCounts[team] ?? 0;
                 return (
@@ -389,7 +374,7 @@ function SidebarContent({
                       type="button"
                       onClick={() => {
                         onSelectTeam(team);
-                        if (activeNav === "guide" || activeNav === "assistant") {
+                        if (activeNav === "assistant") {
                           onSelectNav("all");
                         }
                         onCloseMobile();

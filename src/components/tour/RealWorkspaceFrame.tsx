@@ -26,7 +26,6 @@ const SECTION_HEADINGS: Record<NavSection, { title: string }> = {
   mine: { title: "Requests" },
   insights: { title: "Dashboard" },
   assistant: { title: "AI Feature Request Assistant" },
-  guide: { title: "Status Guide" },
 };
 
 const noop = () => {};
@@ -195,7 +194,6 @@ export function RealWorkspaceFrame({
               >
                 <span>{SECTION_HEADINGS[activeNav].title}</span>
                 {!canSeeAllTeams &&
-                  activeNav !== "guide" &&
                   activeNav !== "assistant" && (
                     <span className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2.5 py-0.5 font-sans text-[11px] font-medium text-[var(--text-muted)]">
                       {activePersona.team} department
@@ -203,7 +201,6 @@ export function RealWorkspaceFrame({
                   )}
                 {canSeeAllTeams &&
                   selectedTeam !== "All" &&
-                  activeNav !== "guide" &&
                   activeNav !== "assistant" && (
                     <span
                       className="text-base font-medium"
