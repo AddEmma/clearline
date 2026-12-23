@@ -1518,7 +1518,7 @@ export function RequestDetailDrawer({
                       4. What changed &amp; why
                     </label>
                     <span
-                      className="text-[11px] font-medium tabular-nums"
+                      className="text-[11px] font-medium"
                       style={{
                         color: reasonValid
                           ? "var(--committed-text)"
@@ -1527,7 +1527,9 @@ export function RequestDetailDrawer({
                     >
                       {reasonValid
                         ? "Ready to log"
-                        : `${reasonTrimmed.length}/3 min`}
+                        : reasonTrimmed.length === 0
+                          ? "Required"
+                          : "At least 3 characters"}
                     </span>
                   </div>
                   <textarea
