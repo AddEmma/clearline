@@ -11,15 +11,16 @@ export function shouldInvokeAiInChat(
   explicitInvoke?: boolean
 ): boolean {
   if (explicitInvoke) return true;
-  return /@(?:ai|vitara|assistant)\b/i.test(body || "");
+  return /@(?:ai|vitara[\s_-]*ai|vitara|assistant)\b/i.test(body || "");
 }
 
 function buildOfflineTripartiteReply(params: {
   request: RequestRecord;
   messages: RequestMessageRecord[];
   triggerMessage: string;
+  reason: "unconfigured" | "unavailable";
 }): string {
-  const { request, messages } = params;
+  const { request, messages, reason } = params;
   const stage = getRequesterStage(request);
   const timing = formatTimingSummary(request);
   const pendingFollowUps = messages.filter(
@@ -48,7 +49,9 @@ function buildOfflineTripartiteReply(params: {
   }
   lines.push(
     "",
-    "*(Running in offline fallback mode — configure an AI provider key in environment variables for full conversational AI responses.)*"
+    reason === "unconfigured"
+      ? "*(Running in offline fallback mode — configure an AI provider key in environment variables for full conversational AI responses.)*"
+      : "*(Live AI was temporarily busy, so Vitara AI posted an instant grounded summary from the request record. Tag @VitaraAI again in a moment for a full conversational reply.)*"
   );
   return lines.join("\n");
 }
@@ -64,7 +67,12 @@ export async function generateTripartiteAiReply(params: {
     params;
 
   if (!isLlmConfigured()) {
-    return buildOfflineTripartiteReply({ request, messages, triggerMessage });
+    return buildOfflineTripartiteReply({
+      request,
+      messages,
+      triggerMessage,
+      reason: "unconfigured",
+    });
   }
 
   const stage = getRequesterStage(request);
@@ -148,6 +156,11 @@ ${historyList || "(no messages yet)"}`;
       `[requestChat] LLM reply failed for ${request.id}, using grounded fallback:`,
       err instanceof Error ? err.message : String(err)
     );
-    return buildOfflineTripartiteReply({ request, messages, triggerMessage });
+    return buildOfflineTripartiteReply({
+      request,
+      messages,
+      triggerMessage,
+      reason: "unavailable",
+    });
   }
 }

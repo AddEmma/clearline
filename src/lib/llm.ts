@@ -49,6 +49,10 @@ interface ResolvedProviderConfig {
 
 const MAX_ATTEMPTS = 3;
 export const DEFAULT_GEMINI_MODEL = "gemini-3.8-flash";
+export const GEMINI_FALLBACK_MODELS = [
+  "gemini-3.5-flash-lite",
+  "gemini-3.1-flash-lite",
+] as const;
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -203,86 +207,141 @@ async function callGeminiInteractions(
     );
 
   const maxTokens = options?.maxTokens ?? 1000;
+  const modelsToTry = Array.from(
+    new Set([cfg.model, ...GEMINI_FALLBACK_MODELS].filter(Boolean))
+  );
   let lastError: LlmError | null = null;
 
-  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-    if (attempt > 1) {
-      await sleep(900 * Math.pow(2, attempt - 2));
-    }
+  for (const model of modelsToTry) {
+    let useThinkingLevel = true;
+    let useResponseFormatJson = Boolean(options?.responseFormatJson);
 
-    try {
-      const interaction = await client.interactions.create({
-        model: cfg.model,
-        system_instruction: systemInstruction || undefined,
-        input: steps,
-        generation_config: {
+    for (let compatRetry = 0; compatRetry <= 1; compatRetry++) {
+      const thinkingLevel: "minimal" | "low" = model.includes("flash-lite")
+        ? "minimal"
+        : "low";
+
+      try {
+        const generationConfig: {
+          max_output_tokens: number;
+          thinking_level?: "minimal" | "low";
+        } = {
           max_output_tokens: maxTokens,
-        },
-        response_format: options?.responseFormatJson
-          ? { type: "text", mime_type: "application/json" }
-          : undefined,
-        store: false,
-      });
+          ...(useThinkingLevel ? { thinking_level: thinkingLevel } : {}),
+        };
 
-      const content = interaction.output_text?.trim() ?? "";
-      if (!content) {
-        lastError = new LlmError(
-          "AI_EMPTY",
-          `${cfg.label} returned an empty reply. Please retry.`,
-          true,
-          502
+        const interaction = await client.interactions.create(
+          {
+            model,
+            system_instruction: systemInstruction || undefined,
+            input: steps,
+            generation_config: generationConfig,
+            response_format: useResponseFormatJson
+              ? { type: "text", mime_type: "application/json" }
+              : undefined,
+            store: false,
+          },
+          {
+            timeout_ms: 12000,
+            retries: { strategy: "none" },
+          }
         );
-        continue;
-      }
 
-      return {
-        content,
-        finishReason: interaction.status === "completed" ? "stop" : String(interaction.status ?? ""),
-        model: interaction.model || cfg.model,
-        provider: "gemini",
-      };
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      const status =
-        typeof (err as { status?: unknown })?.status === "number"
-          ? (err as { status: number }).status
-          : typeof (err as { statusCode?: unknown })?.statusCode === "number"
-            ? (err as { statusCode: number }).statusCode
-            : 0;
+        const content = interaction.output_text?.trim() ?? "";
+        if (!content) {
+          console.error(`[llm:gemini] model ${model} returned an empty reply.`);
+          lastError = new LlmError(
+            "AI_EMPTY",
+            `${cfg.label} returned an empty reply. Please retry.`,
+            true,
+            502
+          );
+          break;
+        }
 
-      console.error(
-        `[llm:gemini] attempt ${attempt} failed (status ${status}): ${msg.slice(0, 260)}`
-      );
+        return {
+          content,
+          finishReason:
+            interaction.status === "completed"
+              ? "stop"
+              : String(interaction.status ?? ""),
+          model: interaction.model || model,
+          provider: "gemini",
+        };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        const status =
+          typeof (err as { status?: unknown })?.status === "number"
+            ? (err as { status: number }).status
+            : typeof (err as { statusCode?: unknown })?.statusCode === "number"
+              ? (err as { statusCode: number }).statusCode
+              : 0;
 
-      if (status === 401 || status === 403 || /API_KEY_INVALID|invalid api key|permission denied/i.test(msg)) {
+        console.error(
+          `[llm:gemini] model ${model} failed (status ${status}): ${msg.slice(0, 220)}`
+        );
+
+        if (
+          status === 401 ||
+          status === 403 ||
+          /API_KEY_INVALID|invalid api key|permission denied/i.test(msg)
+        ) {
+          throw new LlmError(
+            "AI_AUTH",
+            `${cfg.label} rejected GEMINI_API_KEY. Check your server environment variables.`,
+            false,
+            502
+          );
+        }
+
+        // If a model rejects thinking_level or response_format with HTTP 400, retry once without it
+        if (status === 400 && compatRetry === 0) {
+          let stripped = false;
+          if (useThinkingLevel && /thinking/i.test(msg)) {
+            useThinkingLevel = false;
+            stripped = true;
+          }
+          if (
+            useResponseFormatJson &&
+            /response_format|mime_type|json/i.test(msg)
+          ) {
+            useResponseFormatJson = false;
+            stripped = true;
+          }
+          if (stripped) {
+            continue;
+          }
+        }
+
+        if (
+          status === 429 ||
+          status >= 500 ||
+          status === 0 ||
+          status === 404 ||
+          /timeout|abort|fetch|network|rate|quota|exhausted|unavailable|high demand|not found/i.test(
+            msg
+          )
+        ) {
+          lastError = new LlmError(
+            status === 429 || /rate|quota|exhausted/i.test(msg)
+              ? "AI_RATE_LIMIT"
+              : "AI_UNAVAILABLE",
+            status === 429 || /rate|quota|exhausted/i.test(msg)
+              ? `${cfg.label} is busy right now. Please retry in a moment.`
+              : `${cfg.label} is temporarily unavailable. Please retry.`,
+            true,
+            status === 429 ? 429 : 502
+          );
+          break;
+        }
+
         throw new LlmError(
-          "AI_AUTH",
-          `${cfg.label} rejected GEMINI_API_KEY. Check your server environment variables.`,
-          false,
+          "AI_REQUEST_REJECTED",
+          `${cfg.label} rejected the request (${msg.slice(0, 140)}). Please retry.`,
+          true,
           502
         );
       }
-
-      if (status === 429 || status >= 500 || status === 0 || /timeout|fetch|network|rate|quota|exhausted|unavailable/i.test(msg)) {
-        lastError = new LlmError(
-          status === 429 || /rate|quota|exhausted/i.test(msg)
-            ? "AI_RATE_LIMIT"
-            : "AI_UNAVAILABLE",
-          status === 429 || /rate|quota|exhausted/i.test(msg)
-            ? `${cfg.label} is busy right now. Please retry in a moment.`
-            : `${cfg.label} is temporarily unavailable. Please retry.`,
-          true,
-          status === 429 ? 429 : 502
-        );
-        continue;
-      }
-
-      throw new LlmError(
-        "AI_REQUEST_REJECTED",
-        `${cfg.label} rejected the request (${msg.slice(0, 140)}). Please retry.`,
-        true,
-        502
-      );
     }
   }
 

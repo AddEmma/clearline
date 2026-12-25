@@ -3,6 +3,7 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent,
@@ -32,6 +33,7 @@ import {
 import { formatShortDate, isOpenStatus } from "@/lib/rules";
 import type {
   Persona,
+  RequestChatParticipant,
   RequestMessageRecord,
   RequestRecord,
 } from "@/lib/types";
@@ -40,6 +42,42 @@ interface RequestChatPanelProps {
   request: RequestRecord;
   activePersona: Persona;
   onRequestMutated: (updated: RequestRecord) => void;
+}
+
+const AI_MENTION_RE = /@(?:ai|vitara[\s_-]*ai|vitara|assistant)\b/i;
+const MENTION_TRIGGER_RE = /(?:^|\s)@([a-zA-Z0-9._-]*)$/;
+
+function toFallbackMentionHandle(name: string): string {
+  const cleaned = String(name || "")
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .split(/[^a-zA-Z0-9]+/)
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join("");
+  return cleaned.slice(0, 32) || "User";
+}
+
+function renderInlineWithMentions(text: string, keyPrefix: string): ReactNode[] {
+  const parts = text.split(/(@[a-zA-Z0-9._-]+)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith("@") && part.length > 1) {
+      const isAiTag = /^@(?:ai|vitara[\s_-]*ai|vitara|assistant)$/i.test(part);
+      return (
+        <span
+          key={`${keyPrefix}-m-${idx}`}
+          className={
+            isAiTag
+              ? "rounded bg-[var(--accent-soft)] px-1 py-0.5 font-semibold text-[var(--accent-text)]"
+              : "rounded bg-indigo-500/10 px-1 py-0.5 font-semibold text-indigo-700 dark:text-indigo-300"
+          }
+        >
+          {part}
+        </span>
+      );
+    }
+    return part;
+  });
 }
 
 function renderMessageMarkdown(text: string): ReactNode[] {
@@ -51,17 +89,17 @@ function renderMessageMarkdown(text: string): ReactNode[] {
       if (tok.startsWith("**") && tok.endsWith("**") && tok.length > 4) {
         out.push(
           <strong key={`${li}-${ti}`} className="font-semibold">
-            {tok.slice(2, -2)}
+            {renderInlineWithMentions(tok.slice(2, -2), `${li}-${ti}-b`)}
           </strong>
         );
       } else if (tok.startsWith("*") && tok.endsWith("*") && tok.length > 2) {
         out.push(
           <em key={`${li}-${ti}`} className="italic opacity-90">
-            {tok.slice(1, -1)}
+            {renderInlineWithMentions(tok.slice(1, -1), `${li}-${ti}-i`)}
           </em>
         );
       } else if (tok) {
-        out.push(tok);
+        out.push(...renderInlineWithMentions(tok, `${li}-${ti}-t`));
       }
     });
     if (li < lines.length - 1) out.push(<br key={`br-${li}`} />);
@@ -82,6 +120,29 @@ export function RequestChatPanel({
   onRequestMutated,
 }: RequestChatPanelProps) {
   const [messages, setMessages] = useState<RequestMessageRecord[]>([]);
+  const [participants, setParticipants] = useState<RequestChatParticipant[]>([
+    {
+      id: "vitara-ai",
+      mention: "VitaraAI",
+      label: "Vitara AI",
+      subtitle: "AI Assistant · instant reply",
+      role: "ai",
+    },
+    {
+      id: "team-engineering",
+      mention: "Engineering",
+      label: "Engineering / Product",
+      subtitle: "Product & Engineering team",
+      role: "engineering",
+    },
+    {
+      id: request.requesterId,
+      mention: toFallbackMentionHandle(request.requesterName),
+      label: request.requesterName,
+      subtitle: `${request.team} Requester`,
+      role: "requester",
+    },
+  ]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [aiConfigured, setAiConfigured] = useState(false);
@@ -91,8 +152,16 @@ export function RequestChatPanel({
   const [actionRequired, setActionRequired] = useState(false);
   const [pendingFiles, setPendingFiles] = useState<File[]>([]);
   const [sending, setSending] = useState(false);
-  const [askingAi, setAskingAi] = useState(false);
+  const [aiThinking, setAiThinking] = useState(false);
 
+  const [mentionQuery, setMentionQuery] = useState<{
+    start: number;
+    end: number;
+    query: string;
+  } | null>(null);
+  const [mentionIndex, setMentionIndex] = useState(0);
+
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
   const lastCountRef = useRef(0);
@@ -100,6 +169,68 @@ export function RequestChatPanel({
   const isProduct = activePersona.role === "product";
   const isReadOnly = activePersona.role === "stakeholder";
   const canUploadFiles = isOpenStatus(request.status) && !isReadOnly;
+
+  const filteredParticipants = useMemo(() => {
+    if (!mentionQuery) return [];
+    const q = mentionQuery.query.trim().toLowerCase();
+    if (!q) return participants;
+    return participants.filter((p) => {
+      if (p.role === "ai" && "ai".startsWith(q)) return true;
+      return (
+        p.mention.toLowerCase().includes(q) ||
+        p.label.toLowerCase().includes(q) ||
+        p.subtitle.toLowerCase().includes(q)
+      );
+    });
+  }, [mentionQuery, participants]);
+
+  const mentionOpen = mentionQuery !== null && filteredParticipants.length > 0;
+
+  const updateMentionState = useCallback(
+    (value: string, cursorPos: number | null | undefined) => {
+      if (typeof cursorPos !== "number" || cursorPos < 0) {
+        setMentionQuery(null);
+        return;
+      }
+      const before = value.slice(0, cursorPos);
+      const match = MENTION_TRIGGER_RE.exec(before);
+      if (!match) {
+        setMentionQuery(null);
+        return;
+      }
+      const query = match[1] ?? "";
+      const start = cursorPos - query.length - 1;
+      setMentionQuery((prev) => {
+        if (!prev || prev.query !== query || prev.start !== start) {
+          setMentionIndex(0);
+        }
+        return { start, end: cursorPos, query };
+      });
+    },
+    []
+  );
+
+  const insertMention = useCallback(
+    (participant: RequestChatParticipant) => {
+      if (!mentionQuery) return;
+      const replacement = `@${participant.mention} `;
+      const nextValue =
+        draftBody.slice(0, mentionQuery.start) +
+        replacement +
+        draftBody.slice(mentionQuery.end);
+      const nextCursor = mentionQuery.start + replacement.length;
+      setDraftBody(nextValue);
+      setMentionQuery(null);
+      setMentionIndex(0);
+      requestAnimationFrame(() => {
+        const el = textareaRef.current;
+        if (!el) return;
+        el.focus();
+        el.setSelectionRange(nextCursor, nextCursor);
+      });
+    },
+    [draftBody, mentionQuery]
+  );
 
   const loadMessages = useCallback(
     async (silent = false) => {
@@ -115,6 +246,9 @@ export function RequestChatPanel({
           return;
         }
         setMessages(Array.isArray(data.messages) ? data.messages : []);
+        if (Array.isArray(data.participants) && data.participants.length > 0) {
+          setParticipants(data.participants as RequestChatParticipant[]);
+        }
         setAiConfigured(Boolean(data.aiConfigured));
         if (data.aiLabel) setAiLabel(String(data.aiLabel));
         if (!silent) setError(null);
@@ -138,13 +272,13 @@ export function RequestChatPanel({
   }, [loadMessages]);
 
   useEffect(() => {
-    if (messages.length > lastCountRef.current) {
+    if (messages.length > lastCountRef.current || aiThinking) {
       requestAnimationFrame(() => {
         scrollEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
       });
     }
     lastCountRef.current = messages.length;
-  }, [messages.length]);
+  }, [messages.length, aiThinking]);
 
   const handleFilePick = (fileList: FileList | null) => {
     if (!fileList) return;
@@ -172,64 +306,102 @@ export function RequestChatPanel({
   };
 
   const handleSend = async (invokeAi = false) => {
-    if (isReadOnly || sending || askingAi) return;
+    if (isReadOnly || sending || aiThinking) return;
     const trimmed = draftBody.trim();
-    if (!trimmed && pendingFiles.length === 0 && !invokeAi) return;
+    const hasUserPayload = Boolean(trimmed || pendingFiles.length > 0);
+    if (!hasUserPayload && !invokeAi) return;
 
+    const wantsAi = invokeAi || AI_MENTION_RE.test(trimmed);
     setError(null);
-    if (invokeAi && !trimmed && pendingFiles.length === 0) {
-      setAskingAi(true);
-    } else {
+    setMentionQuery(null);
+
+    // Step 1: Save & render the user's own message immediately (skipAi: true)
+    if (hasUserPayload) {
       setSending(true);
+      try {
+        let res: Response;
+        if (pendingFiles.length > 0) {
+          const fd = new FormData();
+          fd.append("body", trimmed);
+          fd.append("actionRequired", String(isProduct && actionRequired));
+          fd.append("invokeAi", "false");
+          fd.append("skipAi", "true");
+          for (const f of pendingFiles) {
+            fd.append("files", f);
+          }
+          res = await fetch(
+            `/api/requests/${encodeURIComponent(request.id)}/messages`,
+            { method: "POST", body: fd }
+          );
+        } else {
+          res = await fetch(
+            `/api/requests/${encodeURIComponent(request.id)}/messages`,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                body: trimmed,
+                actionRequired: isProduct && actionRequired,
+                invokeAi: false,
+                skipAi: true,
+              }),
+            }
+          );
+        }
+
+        const data = await res.json().catch(() => null);
+        if (!res.ok || !data) {
+          setError(data?.error || "Failed to send message.");
+          setSending(false);
+          return;
+        }
+
+        setMessages(Array.isArray(data.messages) ? data.messages : []);
+        setDraftBody("");
+        setPendingFiles([]);
+        setActionRequired(false);
+        if (data.request) {
+          onRequestMutated(data.request as RequestRecord);
+        }
+      } catch {
+        setError("Network error while sending message.");
+        setSending(false);
+        return;
+      } finally {
+        setSending(false);
+      }
     }
 
-    try {
-      let res: Response;
-      if (pendingFiles.length > 0) {
-        const fd = new FormData();
-        fd.append("body", trimmed);
-        fd.append("actionRequired", String(isProduct && actionRequired));
-        fd.append("invokeAi", String(invokeAi));
-        for (const f of pendingFiles) {
-          fd.append("files", f);
-        }
-        res = await fetch(
-          `/api/requests/${encodeURIComponent(request.id)}/messages`,
-          { method: "POST", body: fd }
-        );
-      } else {
-        res = await fetch(
+    // Step 2: If Vitara AI was tagged or "Ask AI" clicked, generate AI reply non-blockingly
+    if (wantsAi) {
+      setAiThinking(true);
+      try {
+        const aiRes = await fetch(
           `/api/requests/${encodeURIComponent(request.id)}/messages`,
           {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
-              body: trimmed,
-              actionRequired: isProduct && actionRequired,
-              invokeAi,
+              body: "",
+              invokeAi: true,
+              triggerMessage: trimmed,
             }),
           }
         );
+        const aiData = await aiRes.json().catch(() => null);
+        if (!aiRes.ok || !aiData) {
+          setError(aiData?.error || "Vitara AI could not reply right now.");
+          return;
+        }
+        setMessages(Array.isArray(aiData.messages) ? aiData.messages : []);
+        if (aiData.request) {
+          onRequestMutated(aiData.request as RequestRecord);
+        }
+      } catch {
+        setError("Network error while waiting for Vitara AI.");
+      } finally {
+        setAiThinking(false);
       }
-
-      const data = await res.json().catch(() => null);
-      if (!res.ok || !data) {
-        setError(data?.error || "Failed to send message.");
-        return;
-      }
-
-      setMessages(Array.isArray(data.messages) ? data.messages : []);
-      setDraftBody("");
-      setPendingFiles([]);
-      setActionRequired(false);
-      if (data.request) {
-        onRequestMutated(data.request as RequestRecord);
-      }
-    } catch {
-      setError("Network error while sending message.");
-    } finally {
-      setSending(false);
-      setAskingAi(false);
     }
   };
 
@@ -263,6 +435,35 @@ export function RequestChatPanel({
   };
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (mentionOpen) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setMentionIndex((idx) => (idx + 1) % filteredParticipants.length);
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setMentionIndex(
+          (idx) =>
+            (idx - 1 + filteredParticipants.length) %
+            filteredParticipants.length
+        );
+        return;
+      }
+      if (e.key === "Enter" || e.key === "Tab") {
+        e.preventDefault();
+        const selected =
+          filteredParticipants[mentionIndex] ?? filteredParticipants[0];
+        if (selected) insertMention(selected);
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setMentionQuery(null);
+        return;
+      }
+    }
+
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       void handleSend(false);
@@ -339,11 +540,11 @@ export function RequestChatPanel({
               No messages on {request.id} yet.
             </p>
             <p className="mt-1">
-              Use this group chat to ask follow-ups, share supporting documents, or mention{" "}
+              Use this group chat to ask follow-ups, share supporting documents, or type{" "}
               <code className="rounded bg-[var(--bg-subtle)] px-1 font-mono text-[11px] text-[var(--accent-text)]">
-                @ai
+                @
               </code>{" "}
-              for an instant status summary.
+              to tag Vitara AI or a teammate.
             </p>
           </div>
         ) : (
@@ -518,6 +719,26 @@ export function RequestChatPanel({
             );
           })
         )}
+        {aiThinking && (
+          <div className="flex items-start gap-2.5" aria-live="polite">
+            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent)]">
+              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+            </div>
+            <div
+              className="flex items-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs text-[var(--text-secondary)] shadow-[var(--shadow-card)]"
+              style={{
+                backgroundColor: "var(--accent-soft)",
+                borderColor: "var(--accent-border)",
+              }}
+            >
+              <Loader2
+                className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--accent)]"
+                aria-hidden="true"
+              />
+              <span>Vitara AI is reviewing the thread and drafting a reply...</span>
+            </div>
+          </div>
+        )}
         <div ref={scrollEndRef} />
       </div>
 
@@ -569,21 +790,116 @@ export function RequestChatPanel({
             </div>
           )}
 
-          <textarea
-            rows={2}
-            maxLength={4000}
-            value={draftBody}
-            onChange={(e) => setDraftBody(e.target.value)}
-            onKeyDown={handleKeyDown}
-            disabled={sending || askingAi}
-            placeholder={
-              isProduct
-                ? "Reply to requester, request a document, or mention @ai..."
-                : "Reply to follow-up, attach requested documents, or mention @ai..."
-            }
-            aria-label="Message in request group chat"
-            className="w-full resize-none rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3 py-2 text-xs leading-[18px] text-[var(--text-primary)] outline-none transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)] focus:bg-[var(--bg-surface)] disabled:opacity-60"
-          />
+          <div className="relative">
+            {mentionOpen && (
+              <div
+                role="listbox"
+                aria-label="Mention a participant or Vitara AI"
+                className="absolute bottom-full left-0 z-30 mb-1.5 max-h-56 w-full max-w-sm overflow-y-auto rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-1 shadow-lg"
+              >
+                <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                  Tag someone or Vitara AI
+                </div>
+                {filteredParticipants.map((p, idx) => {
+                  const active = idx === mentionIndex;
+                  const isAi = p.role === "ai";
+                  const isEng = p.role === "engineering";
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      role="option"
+                      aria-selected={active}
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        insertMention(p);
+                      }}
+                      onMouseEnter={() => setMentionIndex(idx)}
+                      className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left transition-colors ${
+                        active
+                          ? "bg-[var(--accent-soft)] text-[var(--text-primary)]"
+                          : "hover:bg-[var(--bg-subtle)]"
+                      }`}
+                    >
+                      <span
+                        className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md border ${
+                          isAi
+                            ? "border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent)]"
+                            : isEng
+                              ? "border-indigo-500/30 bg-indigo-500/10 text-indigo-600 dark:text-indigo-300"
+                              : "border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-secondary)]"
+                        }`}
+                      >
+                        {isAi ? (
+                          <Sparkles className="h-3 w-3" aria-hidden="true" />
+                        ) : isEng ? (
+                          <Wrench className="h-3 w-3" aria-hidden="true" />
+                        ) : (
+                          <User className="h-3 w-3" aria-hidden="true" />
+                        )}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate text-[11.5px] font-semibold text-[var(--text-primary)]">
+                            {p.label}
+                          </span>
+                          <span className="shrink-0 rounded bg-[var(--bg-subtle)] px-1 font-mono text-[10px] text-[var(--text-muted)]">
+                            @{p.mention}
+                          </span>
+                        </div>
+                        <div className="truncate text-[10.5px] text-[var(--text-muted)]">
+                          {p.subtitle}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            <textarea
+              ref={textareaRef}
+              rows={2}
+              maxLength={4000}
+              value={draftBody}
+              onChange={(e) => {
+                setDraftBody(e.target.value);
+                updateMentionState(e.target.value, e.target.selectionStart);
+              }}
+              onClick={(e) => {
+                updateMentionState(
+                  e.currentTarget.value,
+                  e.currentTarget.selectionStart
+                );
+              }}
+              onKeyUp={(e) => {
+                if (
+                  e.key === "ArrowUp" ||
+                  e.key === "ArrowDown" ||
+                  e.key === "Enter" ||
+                  e.key === "Tab" ||
+                  e.key === "Escape"
+                ) {
+                  return;
+                }
+                updateMentionState(
+                  e.currentTarget.value,
+                  e.currentTarget.selectionStart
+                );
+              }}
+              onKeyDown={handleKeyDown}
+              disabled={sending}
+              placeholder={
+                isProduct
+                  ? "Reply, request a document, or type @ to tag Vitara AI or a person..."
+                  : "Reply, attach docs, or type @ to tag Vitara AI or a teammate..."
+              }
+              aria-label="Message in request group chat"
+              aria-expanded={mentionOpen}
+              aria-haspopup="listbox"
+              className="w-full resize-none rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3 py-2 text-xs leading-[18px] text-[var(--text-primary)] outline-none transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)] focus:bg-[var(--bg-surface)] disabled:opacity-60"
+            />
+          </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-1.5">
@@ -599,7 +915,7 @@ export function RequestChatPanel({
                   />
                   <button
                     type="button"
-                    disabled={sending || askingAi}
+                    disabled={sending}
                     onClick={() => fileInputRef.current?.click()}
                     className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] disabled:opacity-50"
                   >
@@ -629,11 +945,11 @@ export function RequestChatPanel({
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
-                disabled={sending || askingAi}
+                disabled={sending || aiThinking}
                 onClick={() => void handleSend(true)}
                 className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2.5 text-[11px] font-semibold text-[var(--accent-text)] transition-colors hover:bg-[var(--accent)] hover:text-[var(--accent-fg)] disabled:opacity-50"
               >
-                {askingAi ? (
+                {aiThinking ? (
                   <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
                 ) : (
                   <Sparkles className="h-3 w-3" aria-hidden="true" />
@@ -645,7 +961,7 @@ export function RequestChatPanel({
                 type="button"
                 disabled={
                   sending ||
-                  askingAi ||
+                  aiThinking ||
                   (!draftBody.trim() && pendingFiles.length === 0)
                 }
                 onClick={() => void handleSend(false)}

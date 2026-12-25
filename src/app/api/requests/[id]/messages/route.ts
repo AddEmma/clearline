@@ -13,7 +13,7 @@ import {
   sanitizeFileName,
 } from "@/lib/attachments";
 import { getCurrentSession } from "@/lib/auth";
-import { getDbForUser, getUploadsDir, isDemoUser } from "@/lib/db";
+import { getDb, getDbForUser, getDemoDb, getUploadsDir, isDemoUser } from "@/lib/db";
 import { getLlmProviderInfo } from "@/lib/llm";
 import { dispatchEventEmailNotifications } from "@/lib/notifyEmail";
 import {
@@ -27,7 +27,12 @@ import {
   shouldInvokeAiInChat,
 } from "@/lib/requestChat";
 import { isOpenStatus, isRequestVisibleToPersona } from "@/lib/rules";
-import type { RequestMessageSenderRole, RequestMessageType } from "@/lib/types";
+import type {
+  RequestChatParticipant,
+  RequestMessageSenderRole,
+  RequestMessageType,
+  RequestRecord,
+} from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -52,6 +57,124 @@ function getDirectorySizeBytes(dirPath: string): number {
     }
   }
   return total;
+}
+
+const MAX_CHAT_PARTICIPANTS = 12;
+
+function toMentionHandle(name: string): string {
+  const cleaned = String(name || "")
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .split(/[^a-zA-Z0-9]+/)
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join("");
+  return cleaned.slice(0, 32) || "User";
+}
+
+async function getRequestChatParticipants(
+  existing: RequestRecord,
+  demoSession: boolean
+): Promise<RequestChatParticipant[]> {
+  const participants: RequestChatParticipant[] = [];
+  const seenIds = new Set<string>();
+  const seenMentions = new Set<string>();
+
+  const pushUnique = (entry: RequestChatParticipant) => {
+    if (participants.length >= MAX_CHAT_PARTICIPANTS) return;
+    if (seenIds.has(entry.id)) return;
+    let mention = entry.mention;
+    let suffix = 2;
+    while (seenMentions.has(mention.toLowerCase())) {
+      mention = `${entry.mention}${suffix++}`;
+    }
+    seenIds.add(entry.id);
+    seenMentions.add(mention.toLowerCase());
+    participants.push({ ...entry, mention });
+  };
+
+  pushUnique({
+    id: "vitara-ai",
+    mention: "VitaraAI",
+    label: "Vitara AI",
+    subtitle: "AI Assistant · instant reply",
+    role: "ai",
+  });
+
+  pushUnique({
+    id: "team-engineering",
+    mention: "Engineering",
+    label: "Engineering / Product",
+    subtitle: "Product & Engineering team",
+    role: "engineering",
+  });
+
+  pushUnique({
+    id: existing.requesterId,
+    mention: toMentionHandle(existing.requesterName),
+    label: existing.requesterName,
+    subtitle: `${existing.team} Requester`,
+    role: "requester",
+  });
+
+  try {
+    const authDb = demoSession ? await getDemoDb() : await getDb();
+    const productUsers = await authDb.queryAll<{
+      id: string;
+      name: string;
+      team: string;
+    }>(
+      demoSession
+        ? `SELECT id, name, team FROM users
+           WHERE is_active = 1 AND role = 'product' AND id LIKE 'demo-%'
+           ORDER BY name ASC`
+        : `SELECT id, name, team FROM users
+           WHERE is_active = 1 AND role = 'product' AND id NOT LIKE 'demo-%'
+           ORDER BY name ASC`
+    );
+
+    for (const u of productUsers) {
+      pushUnique({
+        id: u.id,
+        mention: toMentionHandle(u.name),
+        label: u.name,
+        subtitle: "Product / Engineering",
+        role: "engineering",
+      });
+    }
+
+    const teammates = await authDb.queryAll<{
+      id: string;
+      name: string;
+      team: string;
+    }>(
+      demoSession
+        ? `SELECT id, name, team FROM users
+           WHERE is_active = 1 AND role = 'requester' AND team = ? AND id LIKE 'demo-%'
+           ORDER BY name ASC`
+        : `SELECT id, name, team FROM users
+           WHERE is_active = 1 AND role = 'requester' AND team = ? AND id NOT LIKE 'demo-%'
+           ORDER BY name ASC`,
+      [existing.team]
+    );
+
+    for (const u of teammates) {
+      pushUnique({
+        id: u.id,
+        mention: toMentionHandle(u.name),
+        label: u.name,
+        subtitle: `${u.team} teammate`,
+        role: "requester",
+      });
+    }
+  } catch (err) {
+    console.warn(
+      "getRequestChatParticipants lookup skipped:",
+      err instanceof Error ? err.message : String(err)
+    );
+  }
+
+  return participants;
 }
 
 export async function GET(
@@ -88,9 +211,14 @@ export async function GET(
       (m) => m.actionRequired && !m.resolvedAt
     ).length;
     const aiInfo = getLlmProviderInfo();
+    const participants = await getRequestChatParticipants(
+      existing,
+      isDemoUser(user)
+    );
 
     return NextResponse.json({
       messages,
+      participants,
       pendingFollowUpCount,
       aiConfigured: aiInfo.configured,
       aiProvider: aiInfo.provider,
@@ -156,6 +284,8 @@ export async function POST(
     let bodyText = "";
     let actionRequired = false;
     let explicitInvokeAi = false;
+    let skipAi = false;
+    let triggerMessageInput = "";
     let files: File[] = [];
 
     const contentType = (request.headers.get("content-type") || "").toLowerCase();
@@ -170,6 +300,10 @@ export async function POST(
       bodyText = String(formData.get("body") ?? "").trim();
       actionRequired = String(formData.get("actionRequired") ?? "") === "true";
       explicitInvokeAi = String(formData.get("invokeAi") ?? "") === "true";
+      skipAi = String(formData.get("skipAi") ?? "") === "true";
+      triggerMessageInput = String(formData.get("triggerMessage") ?? "")
+        .trim()
+        .slice(0, 4000);
       files = formData
         .getAll("files")
         .filter((entry): entry is File => entry instanceof File);
@@ -178,6 +312,8 @@ export async function POST(
         body?: unknown;
         actionRequired?: unknown;
         invokeAi?: unknown;
+        skipAi?: unknown;
+        triggerMessage?: unknown;
       } | null;
       if (!json || typeof json !== "object") {
         return NextResponse.json(
@@ -188,6 +324,10 @@ export async function POST(
       bodyText = String(json.body ?? "").trim();
       actionRequired = json.actionRequired === true;
       explicitInvokeAi = json.invokeAi === true;
+      skipAi = json.skipAi === true;
+      triggerMessageInput = String(json.triggerMessage ?? "")
+        .trim()
+        .slice(0, 4000);
     }
 
     if (bodyText.length > 4000) {
@@ -422,15 +562,17 @@ export async function POST(
       });
     }
 
-    // Tripartite AI turn when @ai is mentioned or "Ask AI" is clicked
+    // Tripartite AI turn when @ai/@VitaraAI is mentioned or "Ask AI" is clicked
+    // (skipped when the client sends the user message first with skipAi: true)
     let aiMessageId: string | null = null;
-    if (shouldInvokeAiInChat(bodyText, explicitInvokeAi)) {
+    if (!skipAi && shouldInvokeAiInChat(bodyText, explicitInvokeAi)) {
       const refreshedRequest = (await getRequestById(existing.id, db)) ?? existing;
       const currentMessages = await getRequestMessages(existing.id, db);
+      const effectiveTrigger = bodyText || triggerMessageInput;
       const aiReply = await generateTripartiteAiReply({
         request: refreshedRequest,
         messages: currentMessages,
-        triggerMessage: bodyText,
+        triggerMessage: effectiveTrigger,
         triggerSenderName: user.name,
         triggerSenderRole: senderRole,
       });
@@ -446,7 +588,7 @@ export async function POST(
           aiMessageId,
           existing.id,
           aiReply,
-          bodyText ? "message" : "ai_summary",
+          effectiveTrigger ? "message" : "ai_summary",
           aiCreatedAt,
         ]
       );

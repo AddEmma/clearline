@@ -53,6 +53,7 @@ const {
   resolveEmailRecipients,
 } = await import("../src/lib/notifyEmail.ts");
 const { getLlmProviderInfo } = await import("../src/lib/llm.ts");
+const { shouldInvokeAiInChat } = await import("../src/lib/requestChat.ts");
 const { getRequestById } = await import("../src/lib/queries.ts");
 
 function setCookieToken(token: string | null) {
@@ -1159,5 +1160,70 @@ describe("API Route Integration Guards", () => {
     assert.ok(replyJson.aiMessage?.body.includes(reqObj.id));
     assert.equal(replyJson.request.pendingFollowUpCount, 0);
     assert.equal(replyJson.request.messageCount, 3);
+
+    // @VitaraAI mention regex matches full handle
+    assert.equal(shouldInvokeAiInChat("@VitaraAI please check"), true);
+    assert.equal(shouldInvokeAiInChat("@ai status?"), true);
+    assert.equal(shouldInvokeAiInChat("@Engineering update?"), false);
+
+    // GET returns mentionable participants scoped to workspace (no demo users in prod)
+    const listRes = await messagesRoute.GET(
+      new Request(`http://localhost/api/requests/${reqObj.id}/messages`),
+      ctx
+    );
+    assert.equal(listRes.status, 200);
+    const listJson = (await listRes.json()) as {
+      participants: Array<{
+        id: string;
+        mention: string;
+        label: string;
+        role: string;
+      }>;
+    };
+    assert.ok(listJson.participants.some((p) => p.mention === "VitaraAI" && p.role === "ai"));
+    assert.ok(listJson.participants.some((p) => p.mention === "Engineering" && p.role === "engineering"));
+    assert.ok(listJson.participants.some((p) => p.id === "u-ops-1" && p.role === "requester"));
+    assert.ok(listJson.participants.some((p) => p.id === "u-pm-1" && p.role === "engineering"));
+    assert.ok(listJson.participants.every((p) => !p.id.startsWith("demo-")));
+
+    // Two-step send: Step 1 saves user message immediately with skipAi: true
+    const step1Res = await messagesRoute.POST(
+      makeJsonRequest(`http://localhost/api/requests/${reqObj.id}/messages`, "POST", {
+        body: "@VitaraAI what is the status?",
+        skipAi: true,
+      }),
+      ctx
+    );
+    assert.equal(step1Res.status, 201);
+    const step1Json = (await step1Res.json()) as {
+      createdMessage: { body: string } | null;
+      aiMessage: { id: string } | null;
+      request: { messageCount: number };
+    };
+    assert.ok(step1Json.createdMessage);
+    assert.equal(step1Json.aiMessage, null);
+    assert.equal(step1Json.request.messageCount, 4);
+
+    // Step 2 invokes AI separately using triggerMessage and empty body
+    const step2Res = await messagesRoute.POST(
+      makeJsonRequest(`http://localhost/api/requests/${reqObj.id}/messages`, "POST", {
+        body: "",
+        invokeAi: true,
+        triggerMessage: "@VitaraAI what is the status?",
+      }),
+      ctx
+    );
+    assert.equal(step2Res.status, 201);
+    const step2Json = (await step2Res.json()) as {
+      createdMessage: { id: string } | null;
+      aiMessage: { senderRole: string; messageType: string; body: string } | null;
+      request: { messageCount: number };
+    };
+    assert.equal(step2Json.createdMessage, null);
+    assert.ok(step2Json.aiMessage);
+    assert.equal(step2Json.aiMessage?.senderRole, "ai");
+    assert.equal(step2Json.aiMessage?.messageType, "message");
+    assert.ok(step2Json.aiMessage?.body.includes(reqObj.id));
+    assert.equal(step2Json.request.messageCount, 5);
   });
 });

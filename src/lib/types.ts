@@ -279,6 +279,14 @@ export type RequestMessageType =
   | "follow_up_response"
   | "ai_summary";
 
+export interface RequestChatParticipant {
+  id: string;
+  mention: string;
+  label: string;
+  subtitle: string;
+  role: RequestMessageSenderRole;
+}
+
 export interface RequestMessageRecord {
   id: string;
   requestId: string;
