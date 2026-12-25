@@ -72,9 +72,25 @@ function toMentionHandle(name: string): string {
   return cleaned.slice(0, 32) || "User";
 }
 
+function isSameChatUser(
+  entryId: string,
+  entryLabel: string,
+  currentUser: { id: string; name: string }
+): boolean {
+  if (entryId === "vitara-ai" || entryId === "team-engineering") return false;
+  if (entryId === currentUser.id) return true;
+  if (entryId.replace(/^demo-/, "") === currentUser.id.replace(/^demo-/, "")) {
+    return true;
+  }
+  const normalizedLabel = entryLabel.trim().toLowerCase();
+  const normalizedCurrent = currentUser.name.trim().toLowerCase();
+  return Boolean(normalizedLabel && normalizedCurrent && normalizedLabel === normalizedCurrent);
+}
+
 async function getRequestChatParticipants(
   existing: RequestRecord,
-  demoSession: boolean
+  demoSession: boolean,
+  currentUser: { id: string; name: string }
 ): Promise<RequestChatParticipant[]> {
   const participants: RequestChatParticipant[] = [];
   const seenIds = new Set<string>();
@@ -82,6 +98,7 @@ async function getRequestChatParticipants(
 
   const pushUnique = (entry: RequestChatParticipant) => {
     if (participants.length >= MAX_CHAT_PARTICIPANTS) return;
+    if (isSameChatUser(entry.id, entry.label, currentUser)) return;
     if (seenIds.has(entry.id)) return;
     let mention = entry.mention;
     let suffix = 2;
@@ -213,7 +230,8 @@ export async function GET(
     const aiInfo = getLlmProviderInfo();
     const participants = await getRequestChatParticipants(
       existing,
-      isDemoUser(user)
+      isDemoUser(user),
+      { id: user.id, name: user.name }
     );
 
     return NextResponse.json({

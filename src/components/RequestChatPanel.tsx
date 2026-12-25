@@ -58,6 +58,21 @@ function toFallbackMentionHandle(name: string): string {
   return cleaned.slice(0, 32) || "User";
 }
 
+function isSamePersona(
+  entryId: string,
+  entryLabel: string,
+  persona: { id: string; name: string }
+): boolean {
+  if (entryId === "vitara-ai" || entryId === "team-engineering") return false;
+  if (entryId === persona.id) return true;
+  if (entryId.replace(/^demo-/, "") === persona.id.replace(/^demo-/, "")) {
+    return true;
+  }
+  const normalizedLabel = entryLabel.trim().toLowerCase();
+  const normalizedPersona = persona.name.trim().toLowerCase();
+  return Boolean(normalizedLabel && normalizedPersona && normalizedLabel === normalizedPersona);
+}
+
 function renderInlineWithMentions(text: string, keyPrefix: string): ReactNode[] {
   const parts = text.split(/(@[a-zA-Z0-9._-]+)/g);
   return parts.map((part, idx) => {
@@ -120,29 +135,31 @@ export function RequestChatPanel({
   onRequestMutated,
 }: RequestChatPanelProps) {
   const [messages, setMessages] = useState<RequestMessageRecord[]>([]);
-  const [participants, setParticipants] = useState<RequestChatParticipant[]>([
-    {
-      id: "vitara-ai",
-      mention: "VitaraAI",
-      label: "Vitara AI",
-      subtitle: "AI Assistant · instant reply",
-      role: "ai",
-    },
-    {
-      id: "team-engineering",
-      mention: "Engineering",
-      label: "Engineering / Product",
-      subtitle: "Product & Engineering team",
-      role: "engineering",
-    },
-    {
-      id: request.requesterId,
-      mention: toFallbackMentionHandle(request.requesterName),
-      label: request.requesterName,
-      subtitle: `${request.team} Requester`,
-      role: "requester",
-    },
-  ]);
+  const [participants, setParticipants] = useState<RequestChatParticipant[]>(() =>
+    [
+      {
+        id: "vitara-ai",
+        mention: "VitaraAI",
+        label: "Vitara AI",
+        subtitle: "AI Assistant · instant reply",
+        role: "ai" as const,
+      },
+      {
+        id: "team-engineering",
+        mention: "Engineering",
+        label: "Engineering / Product",
+        subtitle: "Product & Engineering team",
+        role: "engineering" as const,
+      },
+      {
+        id: request.requesterId,
+        mention: toFallbackMentionHandle(request.requesterName),
+        label: request.requesterName,
+        subtitle: `${request.team} Requester`,
+        role: "requester" as const,
+      },
+    ].filter((p) => !isSamePersona(p.id, p.label, activePersona))
+  );
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [aiConfigured, setAiConfigured] = useState(false);
@@ -172,9 +189,12 @@ export function RequestChatPanel({
 
   const filteredParticipants = useMemo(() => {
     if (!mentionQuery) return [];
+    const available = participants.filter(
+      (p) => !isSamePersona(p.id, p.label, activePersona)
+    );
     const q = mentionQuery.query.trim().toLowerCase();
-    if (!q) return participants;
-    return participants.filter((p) => {
+    if (!q) return available;
+    return available.filter((p) => {
       if (p.role === "ai" && "ai".startsWith(q)) return true;
       return (
         p.mention.toLowerCase().includes(q) ||
@@ -182,7 +202,7 @@ export function RequestChatPanel({
         p.subtitle.toLowerCase().includes(q)
       );
     });
-  }, [mentionQuery, participants]);
+  }, [mentionQuery, participants, activePersona]);
 
   const mentionOpen = mentionQuery !== null && filteredParticipants.length > 0;
 

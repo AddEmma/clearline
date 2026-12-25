@@ -1166,7 +1166,7 @@ describe("API Route Integration Guards", () => {
     assert.equal(shouldInvokeAiInChat("@ai status?"), true);
     assert.equal(shouldInvokeAiInChat("@Engineering update?"), false);
 
-    // GET returns mentionable participants scoped to workspace (no demo users in prod)
+    // GET returns mentionable participants scoped to workspace (no demo users, no self)
     const listRes = await messagesRoute.GET(
       new Request(`http://localhost/api/requests/${reqObj.id}/messages`),
       ctx
@@ -1182,9 +1182,25 @@ describe("API Route Integration Guards", () => {
     };
     assert.ok(listJson.participants.some((p) => p.mention === "VitaraAI" && p.role === "ai"));
     assert.ok(listJson.participants.some((p) => p.mention === "Engineering" && p.role === "engineering"));
-    assert.ok(listJson.participants.some((p) => p.id === "u-ops-1" && p.role === "requester"));
+    assert.ok(!listJson.participants.some((p) => p.id === "u-ops-1"));
     assert.ok(listJson.participants.some((p) => p.id === "u-pm-1" && p.role === "engineering"));
     assert.ok(listJson.participants.every((p) => !p.id.startsWith("demo-")));
+
+    // As Product Team member, self (u-pm-1) is excluded while requester (u-ops-1) is included
+    setCookieToken(pmProdToken);
+    const pmListRes = await messagesRoute.GET(
+      new Request(`http://localhost/api/requests/${reqObj.id}/messages`),
+      ctx
+    );
+    assert.equal(pmListRes.status, 200);
+    const pmListJson = (await pmListRes.json()) as {
+      participants: Array<{ id: string; mention: string; role: string }>;
+    };
+    assert.ok(pmListJson.participants.some((p) => p.mention === "VitaraAI" && p.role === "ai"));
+    assert.ok(pmListJson.participants.some((p) => p.mention === "Engineering" && p.role === "engineering"));
+    assert.ok(!pmListJson.participants.some((p) => p.id === "u-pm-1"));
+    assert.ok(pmListJson.participants.some((p) => p.id === "u-ops-1" && p.role === "requester"));
+    setCookieToken(reqOwnerToken);
 
     // Two-step send: Step 1 saves user message immediately with skipAi: true
     const step1Res = await messagesRoute.POST(
