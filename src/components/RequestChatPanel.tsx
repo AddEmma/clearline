@@ -7,11 +7,13 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
-  type ReactNode,
 } from "react";
 import {
   AlertCircle,
+  AtSign,
+  Check,
   CheckCircle2,
+  Copy,
   Download,
   FileText,
   Loader2,
@@ -22,6 +24,7 @@ import {
   Wrench,
   X,
 } from "lucide-react";
+import { ChatMarkdownMessage } from "@/components/ChatMarkdownMessage";
 import {
   ATTACHMENT_ACCEPT_ATTR,
   INLINE_SAFE_MIME_TYPES,
@@ -73,55 +76,6 @@ function isSamePersona(
   return Boolean(normalizedLabel && normalizedPersona && normalizedLabel === normalizedPersona);
 }
 
-function renderInlineWithMentions(text: string, keyPrefix: string): ReactNode[] {
-  const parts = text.split(/(@[a-zA-Z0-9._-]+)/g);
-  return parts.map((part, idx) => {
-    if (part.startsWith("@") && part.length > 1) {
-      const isAiTag = /^@(?:ai|vitara[\s_-]*ai|vitara|assistant)$/i.test(part);
-      return (
-        <span
-          key={`${keyPrefix}-m-${idx}`}
-          className={
-            isAiTag
-              ? "rounded bg-[var(--accent-soft)] px-1 py-0.5 font-semibold text-[var(--accent-text)]"
-              : "rounded bg-indigo-500/10 px-1 py-0.5 font-semibold text-indigo-700 dark:text-indigo-300"
-          }
-        >
-          {part}
-        </span>
-      );
-    }
-    return part;
-  });
-}
-
-function renderMessageMarkdown(text: string): ReactNode[] {
-  const lines = text.split("\n");
-  const out: ReactNode[] = [];
-  lines.forEach((line, li) => {
-    const tokens = line.split(/(\*\*[^*]+\*\*|\*[^*]+\*)/g);
-    tokens.forEach((tok, ti) => {
-      if (tok.startsWith("**") && tok.endsWith("**") && tok.length > 4) {
-        out.push(
-          <strong key={`${li}-${ti}`} className="font-semibold">
-            {renderInlineWithMentions(tok.slice(2, -2), `${li}-${ti}-b`)}
-          </strong>
-        );
-      } else if (tok.startsWith("*") && tok.endsWith("*") && tok.length > 2) {
-        out.push(
-          <em key={`${li}-${ti}`} className="italic opacity-90">
-            {renderInlineWithMentions(tok.slice(1, -1), `${li}-${ti}-i`)}
-          </em>
-        );
-      } else if (tok) {
-        out.push(...renderInlineWithMentions(tok, `${li}-${ti}-t`));
-      }
-    });
-    if (li < lines.length - 1) out.push(<br key={`br-${li}`} />);
-  });
-  return out;
-}
-
 function formatMessageTime(iso: string): string {
   const dt = new Date(iso);
   if (Number.isNaN(dt.getTime())) return formatShortDate(iso);
@@ -170,6 +124,7 @@ export function RequestChatPanel({
   const [pendingFiles, setPendingFiles] = useState<File[]>([]);
   const [sending, setSending] = useState(false);
   const [aiThinking, setAiThinking] = useState(false);
+  const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
 
   const [mentionQuery, setMentionQuery] = useState<{
     start: number;
@@ -251,6 +206,37 @@ export function RequestChatPanel({
     },
     [draftBody, mentionQuery]
   );
+
+  const handleCopyMessage = useCallback(async (msgId: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedMsgId(msgId);
+      window.setTimeout(() => {
+        setCopiedMsgId((prev) => (prev === msgId ? null : prev));
+      }, 1800);
+    } catch {
+      // ignore clipboard errors in restricted browsers
+    }
+  }, []);
+
+  const handleInsertAtTag = useCallback(() => {
+    const el = textareaRef.current;
+    const cursor = el?.selectionStart ?? draftBody.length;
+    const before = draftBody.slice(0, cursor);
+    const after = draftBody.slice(cursor);
+    const needsSpace = before.length > 0 && !/\s$/.test(before);
+    const insert = `${needsSpace ? " " : ""}@`;
+    const nextValue = before + insert + after;
+    const nextCursor = cursor + insert.length;
+    setDraftBody(nextValue);
+    updateMentionState(nextValue, nextCursor);
+    requestAnimationFrame(() => {
+      const target = textareaRef.current;
+      if (!target) return;
+      target.focus();
+      target.setSelectionRange(nextCursor, nextCursor);
+    });
+  }, [draftBody, updateMentionState]);
 
   const loadMessages = useCallback(
     async (silent = false) => {
@@ -572,38 +558,84 @@ export function RequestChatPanel({
             const isAi = msg.senderRole === "ai";
             const isEng = msg.senderRole === "engineering";
             const isMine = msg.senderId === activePersona.id;
-            const bubbleStyle = isAi
+            const bubbleStyle = isEng
               ? {
-                  backgroundColor: "var(--accent-soft)",
-                  borderColor: "var(--accent-border)",
+                  backgroundColor: "var(--bg-surface)",
+                  borderColor: "var(--border-strong)",
                 }
-              : isEng
-                ? {
-                    backgroundColor: "var(--bg-surface)",
-                    borderColor: "var(--border-strong)",
-                  }
-                : {
-                    backgroundColor: "var(--bg-surface)",
-                    borderColor: "var(--border-hairline)",
-                  };
+              : {
+                  backgroundColor: "var(--bg-surface)",
+                  borderColor: "var(--border-hairline)",
+                };
+
+            if (isAi) {
+              return (
+                <div key={msg.id} className="flex items-start gap-2.5">
+                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent)]">
+                    <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                  </div>
+
+                  <div className="w-full max-w-[92%] overflow-hidden rounded-xl border border-[var(--accent-border)] bg-[var(--accent-soft)]/55 shadow-[var(--shadow-card)]">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--accent-border)]/60 bg-[var(--accent-soft)] px-3.5 py-2">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-semibold text-[var(--text-primary)]">
+                          {msg.senderName}
+                        </span>
+                        <span className="inline-flex items-center rounded-full border border-[var(--accent-border)] bg-[var(--bg-surface)]/80 px-2 py-0.5 text-[10px] font-medium text-[var(--accent-text)]">
+                          AI Assistant
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className="text-[10px] tabular-nums text-[var(--text-muted)]">
+                          {formatMessageTime(msg.createdAt)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyMessage(msg.id, msg.body)}
+                          aria-label="Copy AI reply"
+                          title={copiedMsgId === msg.id ? "Copied" : "Copy reply"}
+                          className="inline-flex h-6 items-center gap-1 rounded-md border border-[var(--accent-border)] bg-[var(--bg-surface)]/80 px-2 text-[10px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent-text)]"
+                        >
+                          {copiedMsgId === msg.id ? (
+                            <>
+                              <Check className="h-3 w-3 text-[var(--accent)]" aria-hidden="true" />
+                              <span>Copied</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="h-3 w-3" aria-hidden="true" />
+                              <span>Copy</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="px-3.5 py-3 text-[12.5px] leading-[19.5px] text-[var(--text-primary)]">
+                      <ChatMarkdownMessage
+                        text={msg.body}
+                        variant="ai"
+                        highlightMentions
+                      />
+                    </div>
+                  </div>
+                </div>
+              );
+            }
 
             return (
               <div
                 key={msg.id}
-                className={`flex items-start gap-2.5 ${isMine && !isAi ? "flex-row-reverse" : ""}`}
+                className={`flex items-start gap-2.5 ${isMine ? "flex-row-reverse" : ""}`}
               >
                 <div
                   className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border ${
-                    isAi
-                      ? "border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent)]"
-                      : isEng
-                        ? "border-indigo-500/30 bg-indigo-500/10 text-indigo-600 dark:text-indigo-300"
-                        : "border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)]"
+                    isEng
+                      ? "border-indigo-500/30 bg-indigo-500/10 text-indigo-600 dark:text-indigo-300"
+                      : "border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)]"
                   }`}
                 >
-                  {isAi ? (
-                    <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                  ) : isEng ? (
+                  {isEng ? (
                     <Wrench className="h-3.5 w-3.5" aria-hidden="true" />
                   ) : (
                     <User className="h-3.5 w-3.5" aria-hidden="true" />
@@ -611,7 +643,7 @@ export function RequestChatPanel({
                 </div>
 
                 <div
-                  className={`max-w-[85%] rounded-xl border px-3.5 py-2.5 text-xs leading-[18px] shadow-[var(--shadow-card)]`}
+                  className="max-w-[85%] rounded-xl border px-3.5 py-2.5 text-xs leading-[18px] shadow-[var(--shadow-card)]"
                   style={bubbleStyle}
                 >
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -663,9 +695,13 @@ export function RequestChatPanel({
                     </span>
                   </div>
 
-                  <p className="mt-1.5 whitespace-pre-line text-[var(--text-primary)]">
-                    {renderMessageMarkdown(msg.body)}
-                  </p>
+                  <div className="mt-1.5 text-[var(--text-primary)]">
+                    <ChatMarkdownMessage
+                      text={msg.body}
+                      variant="default"
+                      highlightMentions
+                    />
+                  </div>
 
                   {msg.attachments && msg.attachments.length > 0 && (
                     <ul className="mt-2.5 space-y-1.5">
@@ -877,123 +913,143 @@ export function RequestChatPanel({
               </div>
             )}
 
-            <textarea
-              ref={textareaRef}
-              rows={2}
-              maxLength={4000}
-              value={draftBody}
-              onChange={(e) => {
-                setDraftBody(e.target.value);
-                updateMentionState(e.target.value, e.target.selectionStart);
-              }}
-              onClick={(e) => {
-                updateMentionState(
-                  e.currentTarget.value,
-                  e.currentTarget.selectionStart
-                );
-              }}
-              onKeyUp={(e) => {
-                if (
-                  e.key === "ArrowUp" ||
-                  e.key === "ArrowDown" ||
-                  e.key === "Enter" ||
-                  e.key === "Tab" ||
-                  e.key === "Escape"
-                ) {
-                  return;
+            <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/60 transition-all focus-within:border-[var(--accent)] focus-within:bg-[var(--bg-surface)] focus-within:ring-2 focus-within:ring-[var(--accent-soft)]">
+              <textarea
+                ref={textareaRef}
+                rows={2}
+                maxLength={4000}
+                value={draftBody}
+                onChange={(e) => {
+                  setDraftBody(e.target.value);
+                  updateMentionState(e.target.value, e.target.selectionStart);
+                }}
+                onClick={(e) => {
+                  updateMentionState(
+                    e.currentTarget.value,
+                    e.currentTarget.selectionStart
+                  );
+                }}
+                onKeyUp={(e) => {
+                  if (
+                    e.key === "ArrowUp" ||
+                    e.key === "ArrowDown" ||
+                    e.key === "Enter" ||
+                    e.key === "Tab" ||
+                    e.key === "Escape"
+                  ) {
+                    return;
+                  }
+                  updateMentionState(
+                    e.currentTarget.value,
+                    e.currentTarget.selectionStart
+                  );
+                }}
+                onKeyDown={handleKeyDown}
+                disabled={sending}
+                placeholder={
+                  isProduct
+                    ? "Reply, request a document, or type @ to tag Vitara AI or a person..."
+                    : "Reply, attach docs, or type @ to tag Vitara AI or a teammate..."
                 }
-                updateMentionState(
-                  e.currentTarget.value,
-                  e.currentTarget.selectionStart
-                );
-              }}
-              onKeyDown={handleKeyDown}
-              disabled={sending}
-              placeholder={
-                isProduct
-                  ? "Reply, request a document, or type @ to tag Vitara AI or a person..."
-                  : "Reply, attach docs, or type @ to tag Vitara AI or a teammate..."
-              }
-              aria-label="Message in request group chat"
-              aria-expanded={mentionOpen}
-              aria-haspopup="listbox"
-              className="w-full resize-none rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3 py-2 text-xs leading-[18px] text-[var(--text-primary)] outline-none transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)] focus:bg-[var(--bg-surface)] disabled:opacity-60"
-            />
-          </div>
+                aria-label="Message in request group chat"
+                aria-expanded={mentionOpen}
+                aria-haspopup="listbox"
+                className="w-full resize-none bg-transparent px-3.5 pt-2.5 pb-1.5 text-[12.5px] leading-[19px] text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)] disabled:opacity-60"
+              />
 
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-1.5">
-              {canUploadFiles && (
-                <>
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    multiple
-                    accept={ATTACHMENT_ACCEPT_ATTR}
-                    onChange={(e) => handleFilePick(e.target.files)}
-                    className="hidden"
-                  />
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-hairline)]/70 px-2.5 py-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {canUploadFiles && (
+                    <>
+                      <input
+                        ref={fileInputRef}
+                        type="file"
+                        multiple
+                        accept={ATTACHMENT_ACCEPT_ATTR}
+                        onChange={(e) => handleFilePick(e.target.files)}
+                        className="hidden"
+                      />
+                      <button
+                        type="button"
+                        disabled={sending}
+                        onClick={() => fileInputRef.current?.click()}
+                        className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] disabled:opacity-50"
+                      >
+                        <Paperclip className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Attach doc</span>
+                      </button>
+                    </>
+                  )}
+
                   <button
                     type="button"
                     disabled={sending}
-                    onClick={() => fileInputRef.current?.click()}
-                    className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] disabled:opacity-50"
+                    onClick={handleInsertAtTag}
+                    title="Tag Vitara AI or a teammate"
+                    className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] disabled:opacity-50"
                   >
-                    <Paperclip className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Attach doc</span>
+                    <AtSign className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Tag</span>
                   </button>
-                </>
-              )}
 
-              {isProduct && (
-                <button
-                  type="button"
-                  aria-pressed={actionRequired}
-                  onClick={() => setActionRequired((v) => !v)}
-                  className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 text-[11px] font-medium transition-colors ${
-                    actionRequired
-                      ? "border-[var(--amber-border)] bg-[var(--amber-bg)] font-semibold text-[var(--amber-text)]"
-                      : "border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]"
-                  }`}
-                >
-                  <AlertCircle className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Request follow-up / doc</span>
-                </button>
-              )}
-            </div>
+                  {isProduct && (
+                    <button
+                      type="button"
+                      aria-pressed={actionRequired}
+                      onClick={() => setActionRequired((v) => !v)}
+                      className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2.5 text-[11px] font-medium transition-colors ${
+                        actionRequired
+                          ? "border-[var(--amber-border)] bg-[var(--amber-bg)] font-semibold text-[var(--amber-text)]"
+                          : "border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]"
+                      }`}
+                    >
+                      <AlertCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Request follow-up / doc</span>
+                    </button>
+                  )}
+                </div>
 
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                disabled={sending || aiThinking}
-                onClick={() => void handleSend(true)}
-                className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2.5 text-[11px] font-semibold text-[var(--accent-text)] transition-colors hover:bg-[var(--accent)] hover:text-[var(--accent-fg)] disabled:opacity-50"
-              >
-                {aiThinking ? (
-                  <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
-                ) : (
-                  <Sparkles className="h-3 w-3" aria-hidden="true" />
-                )}
-                <span>{draftBody.trim() ? "Send & Ask AI" : "Ask AI"}</span>
-              </button>
+                <div className="flex items-center gap-1.5">
+                  {AI_MENTION_RE.test(draftBody) && (
+                    <span className="hidden items-center gap-1 rounded-full border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2 py-0.5 text-[10px] font-medium text-[var(--accent-text)] sm:inline-flex">
+                      <Sparkles className="h-2.5 w-2.5" aria-hidden="true" />
+                      <span>Vitara AI tagged</span>
+                    </span>
+                  )}
 
-              <button
-                type="button"
-                disabled={
-                  sending ||
-                  aiThinking ||
-                  (!draftBody.trim() && pendingFiles.length === 0)
-                }
-                onClick={() => void handleSend(false)}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 text-[11px] font-semibold text-[var(--accent-fg)] transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-45"
-              >
-                {sending ? (
-                  <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
-                ) : (
-                  <Send className="h-3 w-3" aria-hidden="true" />
-                )}
-                <span>Send</span>
-              </button>
+                  <button
+                    type="button"
+                    disabled={sending || aiThinking}
+                    onClick={() => void handleSend(true)}
+                    className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2.5 text-[11px] font-semibold text-[var(--accent-text)] transition-colors hover:bg-[var(--accent)] hover:text-[var(--accent-fg)] disabled:opacity-50"
+                  >
+                    {aiThinking ? (
+                      <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Sparkles className="h-3 w-3" aria-hidden="true" />
+                    )}
+                    <span>{draftBody.trim() ? "Send & Ask AI" : "Ask AI"}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={
+                      sending ||
+                      aiThinking ||
+                      (!draftBody.trim() && pendingFiles.length === 0)
+                    }
+                    onClick={() => void handleSend(false)}
+                    className="inline-flex h-7 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 text-[11px] font-semibold text-[var(--accent-fg)] transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-45"
+                  >
+                    {sending ? (
+                      <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Send className="h-3 w-3" aria-hidden="true" />
+                    )}
+                    <span>Send</span>
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
         </div>

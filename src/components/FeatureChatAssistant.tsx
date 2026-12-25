@@ -7,8 +7,8 @@ import {
   useState,
   type FormEvent,
   type KeyboardEvent,
-  type ReactNode,
 } from "react";
+import { ChatMarkdownMessage } from "@/components/ChatMarkdownMessage";
 import {
   AlertTriangle,
   ArrowRight,
@@ -320,37 +320,6 @@ function generateUid(): string {
       24
     );
   }
-}
-
-function renderInlineMarkdown(text: string): ReactNode[] {
-  const lines = text.split("\n");
-  const output: ReactNode[] = [];
-
-  lines.forEach((line, lineIdx) => {
-    const tokens = line.split(/(\*\*[^*]+\*\*|\*[^*]+\*)/g);
-    tokens.forEach((tok, tokIdx) => {
-      if (tok.startsWith("**") && tok.endsWith("**") && tok.length > 4) {
-        output.push(
-          <strong key={`${lineIdx}-${tokIdx}`} className="font-semibold">
-            {tok.slice(2, -2)}
-          </strong>
-        );
-      } else if (tok.startsWith("*") && tok.endsWith("*") && tok.length > 2) {
-        output.push(
-          <em key={`${lineIdx}-${tokIdx}`} className="italic opacity-90">
-            {tok.slice(1, -1)}
-          </em>
-        );
-      } else if (tok) {
-        output.push(tok);
-      }
-    });
-    if (lineIdx < lines.length - 1) {
-      output.push(<br key={`br-${lineIdx}`} />);
-    }
-  });
-
-  return output;
 }
 
 function storageKeyFor(personaId: string): string {
@@ -1195,7 +1164,11 @@ export function FeatureChatAssistant({
                       : "rounded-tl-sm border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)]"
                   }`}
                 >
-                  {renderInlineMarkdown(msg.text)}
+                  <ChatMarkdownMessage
+                    text={msg.text}
+                    variant={isUser ? "user" : "ai"}
+                    highlightMentions={false}
+                  />
                 </div>
                 {isUser && (
                   <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-secondary)]">
