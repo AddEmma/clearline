@@ -518,19 +518,6 @@ function SidebarContent({
                 )}
 
                 <a
-                  href="/api/admin/backup?format=json"
-                  download
-                  onClick={() => {
-                    setAccountOpen(false);
-                    onCloseMobile();
-                  }}
-                  className="flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
-                >
-                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Download backup (JSON)</span>
-                </a>
-
-                <a
                   href="/api/admin/backup?format=csv"
                   download
                   onClick={() => {
