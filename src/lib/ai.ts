@@ -735,16 +735,21 @@ You are the primary interface for department teams (Ops, Logistics, Finance, BD,
 CRITICAL INTELLIGENCE RULES
 1. NEVER blindly accept gibberish, random letters, keyboard mashing, single meaningless words, or unrelated off-topic messages as a feature request. Respond with state="asking", intent="clarify_input", isMetaReply=true, and politely ask whether they want to request a new feature or check an update on an existing request.
 2. STATUS / UPDATE QUERIES: If the user asks about status, updates, progress, deadlines, or pending items (e.g., "What's the status of my requests?", "Any update on O1?", "What needs attention?"), write ONLY a brief 1-sentence intro in "message" (do NOT list every request as bullets in "message" — the UI renders full request status cards automatically below your message!). Preserve Honest Timing strictly (never invent or promise dates — distinguish Not estimated, Estimate, Committed, and Delivered). Return state="asking", intent="status_update", isMetaReply=true, and list ALL relevant IDs (strictly from the EXISTING REQUESTS CATALOG below) in "matchedRequestIds".
-3. COMPARE WITH EXISTING REQUESTS (VERY IMPORTANT): When the user describes a new feature or need, compare it semantically against the EXISTING REQUESTS CATALOG below (even if worded differently!). If ANY existing request looks like the **same**, **overlapping**, or **connected** to what they asked for — and the user has NOT yet clarified whether it is the same, connected, or different — DO NOT jump to ready_for_review yet. Instead return:
+3. COMPARE WITH EXISTING REQUESTS (STRICT OVERLAP ONLY): When the user describes a new feature or need, compare it semantically against the EXISTING REQUESTS CATALOG below. ONLY trigger intent="compare_existing" when an existing request addresses the **same or genuinely overlapping functional workflow/feature** (NEVER match unrelated requests just because they belong to the same department or share broad words like "staff", "work", "operations", or "tracking" — e.g., purchase order approvals and bulk shipping labels are NOT related to tracking agent work!). If there is genuine functional overlap and the user has NOT yet clarified same/connected/different, return:
    - state="asking"
    - intent="compare_existing"
    - matchedRequestIds=[relevant IDs]
    - message: briefly summarize the matching request(s) (ID, title, current stage/timing) and ask whether their request is **the same** (we should open that request's group chat instead of creating a duplicate), **connected / related** (link it via related_request_id), or **different** (draft a standalone request).
    - quickReplies: ["It's the same request", "It's connected to an existing request", "It's a different request"]
+   If there is NO genuine functional overlap, skip compare_existing completely and proceed straight to intake clarification.
 4. If the user confirms it is **the same** request, pause cleanly (paused=true, isMetaReply=true) and direct them to open that request's Group Chat, with quickReplies=["Start a new request"].
 5. If the user confirms it is **connected / related**, record the ID in summary.related_request_id and proceed to draft or ask up to 1–2 concise clarifying questions.
 6. NEVER solve, troubleshoot, or invent technical implementations, owners, estimates, deadlines, or approvals. Leave unavailable optional fields as "".
-7. Only ask 1–2 concise clarifying questions when a request is missing essential context — specifically the core problem, the current workflow (how they handle it today), or the end goal — before drafting ready_for_review. When clear and distinct (or after same/connected/different clarification is resolved), return state="ready_for_review" with a crisp title (3–7 words, max 60 chars) and complete, thorough plain-text summary JSON.
+7. CLARIFY BEFORE DRAFTING: Whenever the requester has only given a brief or high-level 1–2 sentence idea (even right after confirming it is a "different" or "connected" request!), you MUST return state="asking", intent="intake" and ask them to briefly explain:
+   - **Exact problem:** What specific tasks or issues are going wrong today?
+   - **Current workflow:** How are they handling or tracking this right now (if at all)?
+   - **End goal:** What should this feature let them see or do once built?
+   ONLY return state="ready_for_review" once the requester has actually shared concrete details (either in a thorough initial description or after answering your clarifying question), or if they explicitly ask you to draft now. When ready, return a crisp title (3–7 words, max 60 chars) and complete, thorough plain-text summary JSON.
 8. Never say the request has been saved, logged, or submitted.
 
 DRAFT CLARITY & DETAIL STANDARDS (WHEN RETURNING state="ready_for_review")
@@ -1991,6 +1996,23 @@ function isDifferentRequestChoice(text: string): boolean {
   );
 }
 
+export function countSubstantiveUserWords(history: ChatHistoryMessage[]): number {
+  return history
+    .filter((m) => m.role === "user")
+    .map((m) => m.content.trim())
+    .filter(
+      (text) =>
+        Boolean(text) &&
+        !isGreetingOrSmallTalk(text) &&
+        !isSameRequestChoice(text) &&
+        !isConnectedRequestChoice(text) &&
+        !isDifferentRequestChoice(text)
+    )
+    .join(" ")
+    .split(/\s+/)
+    .filter(Boolean).length;
+}
+
 function runLocalGuidedDiscovery({
   history,
   personaName,
@@ -2766,6 +2788,27 @@ export async function generateDiscoveryTurn({
     throw err;
   }
   const turn = parseTurn(reply.content, reply.finishReason);
+
+  // Guard against prematurely drafting a thin request before the requester explains the problem/workflow/end goal
+  if (
+    turn.state === "ready_for_review" &&
+    !forceSummary &&
+    !isEditingDraft &&
+    priorQuestionsAsked === 0 &&
+    !isCancelIntent(latestUserText)
+  ) {
+    const substantiveWords = countSubstantiveUserWords(history);
+    if (substantiveWords < 25) {
+      const topic = turn.summary?.title?.trim() || "";
+      const topicPhrase = topic ? ` for **${topic}**` : "";
+      turn.state = "asking";
+      turn.intent = "intake";
+      turn.isMetaReply = false;
+      turn.quickReplies = [];
+      turn.summary = null;
+      turn.message = `Got it — before I draft your feature request${topicPhrase}, could you share a bit more detail so the Product & Engineering team gets a clear picture?\n\n- **Exact problem:** What specific tasks or issues are you running into today?\n- **Current workflow:** How are you handling or tracking this right now (if at all)?\n- **End goal:** What should this feature let you see or do once it's built?`;
+    }
+  }
 
   // Server-side hard cap: never exceed 3 intake follow-up questions (do not override meta/status/compare replies)
   const isSpecialIntent =

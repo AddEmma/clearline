@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { countSubstantiveUserWords } from "../src/lib/ai.ts";
 import {
   canSubmitRequests,
   canUseCommittedTiming,
@@ -349,5 +350,31 @@ describe("Timing journey (UC2)", () => {
     assert.equal(journey.shiftCount, 1);
     assert.equal(journey.hasCommitmentUpgrade, true);
     assert.ok(journey.milestones.some((m) => m.displacedById === "O6"));
+  });
+});
+
+describe("AI thin-input clarification helper", () => {
+  it("excludes greetings and comparison quick-replies when counting substantive words", () => {
+    const thinCount = countSubstantiveUserWords([
+      { role: "user", content: "Hi" },
+      { role: "assistant", content: "Hi! How can I help?" },
+      {
+        role: "user",
+        content: "Currently there is no feature or a way to keep track on my agents work",
+      },
+      { role: "assistant", content: "Is this the same, connected, or different?" },
+      { role: "user", content: "It's a different request" },
+    ]);
+    assert.equal(thinCount, 15);
+    assert.ok(thinCount < 25);
+
+    const detailedCount = countSubstantiveUserWords([
+      {
+        role: "user",
+        content:
+          "Add a weekly damaged-stock photo log inside the Ops portal so warehouse supervisors can upload photos of spoiled or broken items during shift handover, tag the supplier, and export a summary PDF for claims. Currently we use WhatsApp and lose track of photos.",
+      },
+    ]);
+    assert.ok(detailedCount >= 25);
   });
 });
