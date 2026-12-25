@@ -1028,7 +1028,7 @@ export function RequestTrackerApp({
       <div className="flex min-h-dvh flex-col items-center justify-center bg-[var(--bg-canvas)] px-4 py-10">
         <div className="w-full max-w-[420px] space-y-6">
           <div className="flex flex-col items-center text-center">
-            <BrandLogo size={46} className="shadow-sm" />
+            <BrandLogo size={52} className="shadow-sm" />
             <h1 className="mt-3.5 font-display text-2xl font-bold tracking-tight text-[var(--text-primary)]">
               Welcome, {activePersona.name}
             </h1>

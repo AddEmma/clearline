@@ -231,7 +231,7 @@ export function LoginView({
       <div className="w-full max-w-[420px] space-y-6">
         {/* Brand Header */}
         <div className="flex flex-col items-center text-center">
-          <BrandLogo size={44} className="shadow-sm" />
+          <BrandLogo size={52} className="shadow-sm" />
           <h1 className="mt-3.5 font-display text-2xl font-bold tracking-tight text-[var(--text-primary)]">
             Vitara
           </h1>
