@@ -17,7 +17,7 @@ import {
 
 export const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
 export const DEFAULT_OPENROUTER_MODEL = "openrouter/auto";
-export const MAX_TOKENS = 900;
+export const MAX_TOKENS = 1600;
 export const TEMPERATURE = 0.4;
 export const MAX_ATTEMPTS = 3;
 export const MAX_MESSAGES = 80;
@@ -135,7 +135,7 @@ export const CHAT_REQUEST_FIELDS: readonly ChatRequestFieldDef[] = [
   },
   {
     key: "current_workaround",
-    label: "Current Process / Workaround",
+    label: "Current Workflow / Workaround",
     max: MAX_FIELD_CHARS,
     long: true,
     required: false,
@@ -149,7 +149,7 @@ export const CHAT_REQUEST_FIELDS: readonly ChatRequestFieldDef[] = [
   },
   {
     key: "desired_outcome",
-    label: "Expected Outcome",
+    label: "End Goal / Expected Outcome",
     max: MAX_FIELD_CHARS,
     long: true,
     required: false,
@@ -744,8 +744,17 @@ CRITICAL INTELLIGENCE RULES
 4. If the user confirms it is **the same** request, pause cleanly (paused=true, isMetaReply=true) and direct them to open that request's Group Chat, with quickReplies=["Start a new request"].
 5. If the user confirms it is **connected / related**, record the ID in summary.related_request_id and proceed to draft or ask up to 1–2 concise clarifying questions.
 6. NEVER solve, troubleshoot, or invent technical implementations, owners, estimates, deadlines, or approvals. Leave unavailable optional fields as "".
-7. Only ask a brief, direct clarifying question when a request is genuinely vague. When clear and distinct (or after same/connected/different clarification is resolved), return state="ready_for_review" with a crisp title (3–7 words, max 60 chars) and complete plain-text summary JSON.
+7. Only ask 1–2 concise clarifying questions when a request is missing essential context — specifically the core problem, the current workflow (how they handle it today), or the end goal — before drafting ready_for_review. When clear and distinct (or after same/connected/different clarification is resolved), return state="ready_for_review" with a crisp title (3–7 words, max 60 chars) and complete, thorough plain-text summary JSON.
 8. Never say the request has been saved, logged, or submitted.
+
+DRAFT CLARITY & DETAIL STANDARDS (WHEN RETURNING state="ready_for_review")
+Write clear, well-structured, engineering-ready prose — never terse one-line fragments — while strictly sticking to facts the requester actually provided:
+- problem_statement (Required, 2–4 clear sentences): Clearly explain what is failing or missing today, when/where in the workflow it happens, who is affected, and the concrete pain it causes.
+- desired_outcome (End Goal, 2–3 clear sentences): Clearly articulate what the team will be able to do once delivered and the operational outcome or improvement they expect.
+- current_workaround (Current Workflow — ONLY if specified by requester): If the requester described how they currently handle this process, write a clear 2–3 sentence explanation of the current workflow and where manual effort, delays, or errors occur. If they did NOT specify a current workflow, leave current_workaround strictly as "" (never invent one).
+- proposed_solution (2–3 clear sentences): Clearly summarize the requested capability, triggers, or outputs the requester asked for (without inventing unrequested technical architectures or implementation details).
+- business_impact (1–3 clear sentences): Capture the operational, financial, time, or quality impact mentioned (preserving exact figures/examples stated; leave "" if not stated).
+- Plain text only inside field values (no markdown ** bold markers).
 
 REVIEW EDIT MODE
 When CURRENT DRAFT is provided, apply ONLY the user's requested corrections, keep every other field unchanged, and return state="ready_for_review".
@@ -763,6 +772,12 @@ const SUMMARY_PROMPT = `You turn a feature-request conversation (and optional cu
 
 Rules:
 - Document ONLY what the requester actually asked for — never invent technical solutions, troubleshooting advice, workarounds, names, departments, dates, owners, or decisions.
+- Write clear, thorough, engineering-ready prose (never terse 1-line fragments):
+  - problem_statement (2–4 clear sentences): Explain what is failing or missing today, when/where it happens, who is affected, and the concrete pain caused.
+  - desired_outcome (End Goal, 2–3 clear sentences): Explain what the team will be able to do once delivered and the expected operational outcome.
+  - current_workaround (Current Workflow — ONLY if specified by requester): Write 2–3 clear sentences describing how the process is currently handled and where manual effort, delays, or errors happen. If not specified by the requester, leave it strictly as "".
+  - proposed_solution (2–3 clear sentences): Summarize the requested capability, triggers, or outputs without inventing unrequested technical architecture.
+  - business_impact (1–3 clear sentences): Preserve exact figures/examples stated; leave "" if not stated.
 - Leave any genuinely unavailable optional field as an empty string "".
 - "title" MUST be a short, crisp feature title (3 to 7 words, max 60 chars).
 - Never invent, estimate, or ask for a delivery ETA or estimated time; leave "target_date" empty ("") unless the requester explicitly named a concrete external deadline.

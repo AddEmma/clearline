@@ -2401,9 +2401,9 @@ export function RequestDetailDrawer({
               }> = [
                 { key: "proposed_solution", label: "Proposed solution", value: d.proposed_solution ?? "" },
                 { key: "intended_users", label: "Intended users", value: d.intended_users ?? "" },
-                { key: "current_workaround", label: "Current workaround", value: d.current_workaround ?? "" },
+                { key: "current_workaround", label: "Current workflow / workaround", value: d.current_workaround ?? "" },
                 { key: "business_impact", label: "Business impact", value: d.business_impact ?? "" },
-                { key: "desired_outcome", label: "Desired outcome", value: d.desired_outcome ?? "" },
+                { key: "desired_outcome", label: "End goal / expected outcome", value: d.desired_outcome ?? "" },
                 { key: "urgency", label: "Urgency", value: d.urgency ?? "" },
                 {
                   key: "target_date",
@@ -2450,7 +2450,9 @@ export function RequestDetailDrawer({
                           className={
                             item.value.length > 90 ||
                             item.key === "open_questions" ||
-                            item.key === "proposed_solution"
+                            item.key === "proposed_solution" ||
+                            item.key === "current_workaround" ||
+                            item.key === "desired_outcome"
                               ? "sm:col-span-2"
                               : ""
                           }
