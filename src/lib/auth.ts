@@ -1,13 +1,17 @@
 import crypto from "node:crypto";
 import { cookies } from "next/headers";
 import type { NextResponse } from "next/server";
-import { getDb } from "./db";
+import { getDb, getDemoDb, isDemoUser } from "./db";
 import type { AuthUser, PersonaRole } from "./types";
 
 export const SESSION_COOKIE_NAME = "cl_session";
 export const OAUTH_STATE_COOKIE_NAME = "cl_oauth_state";
 export const OAUTH_NEXT_COOKIE_NAME = "cl_oauth_next";
 export const SESSION_TTL_SECONDS = 60 * 60 * 24 * 14; // 14 days
+
+export function isPasswordAuthEnabled(): boolean {
+  return process.env.ALLOW_PASSWORD_AUTH === "true";
+}
 
 export function sanitizeRelativeNextPath(
   raw: string | null | undefined
@@ -149,18 +153,16 @@ export function createSession(userId: string): {
   token: string;
   expiresAt: string;
 } {
-  const db = getDb();
-  const token = crypto.randomBytes(32).toString("hex");
+  const isDemo = isDemoUser({ id: userId });
+  const db = isDemo ? getDemoDb() : getDb();
+  const token = `${isDemo ? "demo_" : ""}${crypto.randomBytes(32).toString("hex")}`;
   const tokenHash = hashSessionToken(token);
   const now = new Date();
   const expires = new Date(now.getTime() + SESSION_TTL_SECONDS * 1000);
   const nowIso = now.toISOString();
   const expiresIso = expires.toISOString();
 
-  db.prepare("DELETE FROM sessions WHERE user_id = ? AND expires_at <= ?").run(
-    userId,
-    nowIso
-  );
+  db.prepare("DELETE FROM sessions WHERE expires_at <= ?").run(nowIso);
 
   db.prepare(
     `INSERT INTO sessions (token_hash, user_id, expires_at, created_at)
@@ -172,14 +174,14 @@ export function createSession(userId: string): {
 
 export function destroySessionByToken(token: string | undefined): void {
   if (!token) return;
-  const db = getDb();
+  const db = token.startsWith("demo_") ? getDemoDb() : getDb();
   db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(
     hashSessionToken(token)
   );
 }
 
 export function destroyAllUserSessions(userId: string): void {
-  const db = getDb();
+  const db = isDemoUser({ id: userId }) ? getDemoDb() : getDb();
   db.prepare("DELETE FROM sessions WHERE user_id = ?").run(userId);
 }
 
@@ -188,7 +190,8 @@ export async function getCurrentSession(): Promise<AuthUser | null> {
   const rawToken = cookieStore.get(SESSION_COOKIE_NAME)?.value;
   if (!rawToken) return null;
 
-  const db = getDb();
+  const isDemoToken = rawToken.startsWith("demo_");
+  const db = isDemoToken ? getDemoDb() : getDb();
   const tokenHash = hashSessionToken(rawToken);
   const nowIso = new Date().toISOString();
 
@@ -203,6 +206,8 @@ export async function getCurrentSession(): Promise<AuthUser | null> {
     .get(tokenHash, nowIso) as unknown as RawUserRow | undefined;
 
   if (!row) return null;
+  if (isDemoToken && !row.id.startsWith("demo-")) return null;
+  if (!isDemoToken && row.id.startsWith("demo-")) return null;
   return mapUserRowToAuthUser(row);
 }
 

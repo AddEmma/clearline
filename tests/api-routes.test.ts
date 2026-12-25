@@ -9,6 +9,7 @@ const tmpDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "vitara-api-test-"));
 process.env.DATA_DIR = tmpDataDir;
 process.env.ALLOWED_EMAIL_DOMAIN = "vitara.ag";
 delete process.env.SEED_DEMO_DATA;
+delete process.env.ALLOW_PASSWORD_AUTH;
 delete process.env.NOTIFICATION_WEBHOOK_URL;
 delete process.env.RESEND_API_KEY;
 delete process.env.SMTP_USER;
@@ -30,9 +31,14 @@ const chatStartRoute = await import("../src/app/api/chat/start/route.ts");
 const chatSendRoute = await import("../src/app/api/chat/send/route.ts");
 const chatSubmitRoute = await import("../src/app/api/chat/submit/route.ts");
 const userByIdRoute = await import("../src/app/api/users/[id]/route.ts");
+const usersRoute = await import("../src/app/api/users/route.ts");
+const registerRoute = await import("../src/app/api/auth/register/route.ts");
+const loginRoute = await import("../src/app/api/auth/login/route.ts");
+const demoAuthRoute = await import("../src/app/api/auth/demo/route.ts");
 const resetRoute = await import("../src/app/api/reset/route.ts");
 const targetsRoute = await import("../src/app/api/analytics/targets/route.ts");
 const notificationsRoute = await import("../src/app/api/notifications/route.ts");
+const { resetRateLimitsForTests } = await import("../src/lib/rateLimit.ts");
 const { buildNotificationEmail, resolveEmailRecipients } = await import(
   "../src/lib/notifyEmail.ts"
 );
@@ -72,7 +78,15 @@ before(() => {
   insertUser.run("u-ops-2", "ops2@vitara.ag", "Other Ops", "requester", "Ops", now, now);
   insertUser.run("u-pm-1", "pm1@vitara.ag", "Prod PM", "product", "Product", now, now);
   insertUser.run("u-stk-1", "stk1@vitara.ag", "Lead View", "stakeholder", "Leadership", now, now);
-  insertUser.run("demo-pm-1", "demo+pm@vitara.ag", "Demo PM", "product", "Product", now, now);
+
+  const demoDb = getDemoDb();
+  demoDb
+    .prepare(
+      `INSERT INTO users (
+        id, email, name, password_hash, role, team, google_sub, is_active, created_at, updated_at
+      ) VALUES (?, ?, ?, NULL, ?, ?, NULL, 1, ?, ?)`
+    )
+    .run("demo-pm-1", "demo+pm@vitara.ag", "Demo PM", "product", "Product", now, now);
 
   reqOwnerToken = createSession("u-ops-1").token;
   otherOpsToken = createSession("u-ops-2").token;
@@ -570,5 +584,186 @@ describe("API Route Integration Guards", () => {
     setCookieToken(reqOwnerToken);
     const missingKeyRes = await notificationsRoute.POST();
     assert.equal(missingKeyRes.status, 400);
+  });
+
+  it("blocks /api/auth/register and /api/auth/login by default and prevents enumeration when enabled", async () => {
+    delete process.env.ALLOW_PASSWORD_AUTH;
+    resetRateLimitsForTests();
+
+    const regDisabled = await registerRoute.POST(
+      makeJsonRequest("http://localhost/api/auth/register", "POST", {
+        name: "Outside User",
+        email: "attacker@vitara.ag",
+        password: "Password123!",
+        team: "Ops",
+      })
+    );
+    assert.equal(regDisabled.status, 403);
+
+    const loginDisabled = await loginRoute.POST(
+      makeJsonRequest("http://localhost/api/auth/login", "POST", {
+        email: "ops1@vitara.ag",
+        password: "Password123!",
+      })
+    );
+    assert.equal(loginDisabled.status, 403);
+
+    // Enable temporarily to verify generic error & rate limiting
+    process.env.ALLOW_PASSWORD_AUTH = "true";
+    try {
+      // Admin email registration is still blocked
+      const adminReg = await registerRoute.POST(
+        makeJsonRequest("http://localhost/api/auth/register", "POST", {
+          name: "Fake Admin",
+          email: "benjamina@vitara.ag",
+          password: "Password123!",
+          team: "Ops",
+        })
+      );
+      assert.equal(adminReg.status, 403);
+
+      // Existing Google-only account returns identical error to nonexistent account
+      const googleOnlyLogin = await loginRoute.POST(
+        makeJsonRequest("http://localhost/api/auth/login", "POST", {
+          email: "ops1@vitara.ag",
+          password: "Password123!",
+        })
+      );
+      assert.equal(googleOnlyLogin.status, 401);
+      const googleOnlyJson = (await googleOnlyLogin.json()) as { error: string };
+      assert.equal(googleOnlyJson.error, "Invalid email or password.");
+
+      // Rate limit kicks in after 10 attempts (we already made 1)
+      let lastStatus = 0;
+      for (let i = 0; i < 10; i += 1) {
+        const res = await loginRoute.POST(
+          makeJsonRequest("http://localhost/api/auth/login", "POST", {
+            email: "nobody@vitara.ag",
+            password: "Password123!",
+          })
+        );
+        lastStatus = res.status;
+      }
+      assert.equal(lastStatus, 429);
+    } finally {
+      delete process.env.ALLOW_PASSWORD_AUTH;
+      resetRateLimitsForTests();
+    }
+  });
+
+  it("isolates Demo users and sessions strictly inside the Demo DB", async () => {
+    resetRateLimitsForTests();
+    const prodDb = getDb();
+    const beforeUsers = (
+      prodDb.prepare("SELECT COUNT(*) as c FROM users").get() as { c: number }
+    ).c;
+    const beforeSessions = (
+      prodDb.prepare("SELECT COUNT(*) as c FROM sessions").get() as { c: number }
+    ).c;
+
+    const demoRes = await demoAuthRoute.POST(
+      makeJsonRequest("http://localhost/api/auth/demo", "POST", {
+        name: "Sandbox Tester",
+        team: "Product",
+        role: "product",
+      })
+    );
+    assert.equal(demoRes.status, 200);
+    const setCookie = demoRes.headers.get("set-cookie") ?? "";
+    const match = setCookie.match(/cl_session=([^;]+)/);
+    assert.ok(match && match[1].startsWith("demo_"));
+
+    const afterUsers = (
+      prodDb.prepare("SELECT COUNT(*) as c FROM users").get() as { c: number }
+    ).c;
+    const afterSessions = (
+      prodDb.prepare("SELECT COUNT(*) as c FROM sessions").get() as { c: number }
+    ).c;
+    assert.equal(afterUsers, beforeUsers);
+    assert.equal(afterSessions, beforeSessions);
+
+    // Demo session works with /api/requests and /api/users against Demo DB
+    setCookieToken(match[1]);
+    const reqListRes = await requestsRoute.GET();
+    assert.equal(reqListRes.status, 200);
+    const usersRes = await usersRoute.GET();
+    assert.equal(usersRes.status, 200);
+    const usersJson = (await usersRes.json()) as {
+      users: Array<{ id: string }>;
+    };
+    assert.ok(usersJson.users.every((u) => u.id.startsWith("demo-")));
+    resetRateLimitsForTests();
+  });
+
+  it("rejects spoofed attachment content and accepts valid magic bytes", async () => {
+    resetRateLimitsForTests();
+    setCookieToken(reqOwnerToken);
+    const createRes = await requestsRoute.POST(
+      makeJsonRequest("http://localhost/api/requests", "POST", {
+        requestType: "feature",
+        title: "Upload test request",
+        problem: "Verify attachment content magic-byte validation works.",
+        team: "Ops",
+        requesterName: "Ops Owner",
+        requesterId: "u-ops-1",
+      })
+    );
+    assert.equal(createRes.status, 201);
+    const newReq = (await createRes.json()) as { id: string };
+    const ctx = { params: Promise.resolve({ id: newReq.id }) };
+
+    // Spoofed PNG (plain text bytes) -> 400
+    const spoofFd = new FormData();
+    spoofFd.append(
+      "files",
+      new File(["not a real png"], "spoof.png", { type: "image/png" })
+    );
+    const spoofRes = await attachmentsRoute.POST(
+      new Request(`http://localhost/api/requests/${newReq.id}/attachments`, {
+        method: "POST",
+        body: spoofFd,
+      }),
+      ctx
+    );
+    assert.equal(spoofRes.status, 400);
+
+    // HTML disguised as TXT -> 400
+    const htmlFd = new FormData();
+    htmlFd.append(
+      "files",
+      new File(["<!DOCTYPE html><html><body>hi</body></html>"], "note.txt", {
+        type: "text/plain",
+      })
+    );
+    const htmlRes = await attachmentsRoute.POST(
+      new Request(`http://localhost/api/requests/${newReq.id}/attachments`, {
+        method: "POST",
+        body: htmlFd,
+      }),
+      ctx
+    );
+    assert.equal(htmlRes.status, 400);
+
+    // Valid TXT + valid PNG -> 201
+    const validPngBytes = new Uint8Array([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+    ]);
+    const validFd = new FormData();
+    validFd.append(
+      "files",
+      new File(["Valid plain text note"], "valid.txt", { type: "text/plain" })
+    );
+    validFd.append(
+      "files",
+      new File([validPngBytes], "valid.png", { type: "image/png" })
+    );
+    const validRes = await attachmentsRoute.POST(
+      new Request(`http://localhost/api/requests/${newReq.id}/attachments`, {
+        method: "POST",
+        body: validFd,
+      }),
+      ctx
+    );
+    assert.equal(validRes.status, 201);
   });
 });

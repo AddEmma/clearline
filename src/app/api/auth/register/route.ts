@@ -5,13 +5,16 @@ import {
   attachSessionCookie,
   createSession,
   getAllowedEmailDomain,
+  getProductAdminEmails,
   hashPassword,
   isAllowedOrgEmail,
+  isPasswordAuthEnabled,
   mapUserRowToAuthUser,
   normalizeEmail,
   type RawUserRow,
 } from "@/lib/auth";
 import { getDb } from "@/lib/db";
+import { checkRateLimit } from "@/lib/rateLimit";
 import { SIGNUP_TEAMS } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -31,6 +34,28 @@ const registerSchema = z.object({
 });
 
 export async function POST(request: Request) {
+  if (!isPasswordAuthEnabled()) {
+    return NextResponse.json(
+      {
+        error:
+          "Self-service password registration is disabled. Please sign in with Google.",
+      },
+      { status: 403 }
+    );
+  }
+
+  const limit = checkRateLimit(request, {
+    bucket: "auth:register",
+    max: 5,
+    windowMs: 15 * 60 * 1000,
+  });
+  if (!limit.ok) {
+    return NextResponse.json(
+      { error: "Too many registration attempts. Please try again later." },
+      { status: 429, headers: { "Retry-After": String(limit.retryAfterSec) } }
+    );
+  }
+
   try {
     const body = await request.json().catch(() => ({}));
     const parsed = registerSchema.safeParse(body);
@@ -50,6 +75,23 @@ export async function POST(request: Request) {
       return NextResponse.json(
         {
           error: `Only @${domain} organization email addresses can create an account.`,
+        },
+        { status: 403 }
+      );
+    }
+
+    if (email.startsWith("demo.") || email.startsWith("demo+")) {
+      return NextResponse.json(
+        { error: "Reserved demo email prefix cannot be registered." },
+        { status: 400 }
+      );
+    }
+
+    if (getProductAdminEmails().includes(email)) {
+      return NextResponse.json(
+        {
+          error:
+            "This organization account must sign in with Google SSO.",
         },
         { status: 403 }
       );

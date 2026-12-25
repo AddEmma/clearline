@@ -5,12 +5,14 @@ import {
   createSession,
   getAllowedEmailDomain,
   isAllowedOrgEmail,
+  isPasswordAuthEnabled,
   mapUserRowToAuthUser,
   normalizeEmail,
   verifyPassword,
   type RawUserRow,
 } from "@/lib/auth";
 import { getDb } from "@/lib/db";
+import { checkRateLimit } from "@/lib/rateLimit";
 
 export const dynamic = "force-dynamic";
 
@@ -20,6 +22,27 @@ const loginSchema = z.object({
 });
 
 export async function POST(request: Request) {
+  if (!isPasswordAuthEnabled()) {
+    return NextResponse.json(
+      {
+        error: "Password sign-in is disabled. Please sign in with Google.",
+      },
+      { status: 403 }
+    );
+  }
+
+  const limit = checkRateLimit(request, {
+    bucket: "auth:login",
+    max: 10,
+    windowMs: 15 * 60 * 1000,
+  });
+  if (!limit.ok) {
+    return NextResponse.json(
+      { error: "Too many sign-in attempts. Please try again later." },
+      { status: 429, headers: { "Retry-After": String(limit.retryAfterSec) } }
+    );
+  }
+
   try {
     const body = await request.json().catch(() => ({}));
     const parsed = loginSchema.safeParse(body);
@@ -48,11 +71,7 @@ export async function POST(request: Request) {
 
     if (!row || !row.password_hash) {
       return NextResponse.json(
-        {
-          error: row && !row.password_hash
-            ? "This account uses Google Sign-In. Please continue with Google."
-            : "Invalid email or password.",
-        },
+        { error: "Invalid email or password." },
         { status: 401 }
       );
     }

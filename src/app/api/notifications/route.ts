@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getCurrentSession } from "@/lib/auth";
-import { getDb, getDbForUser, isDemoUser } from "@/lib/db";
+import { getDbForUser, isDemoUser } from "@/lib/db";
 import {
   isEmailNotificationConfigured,
   sendTestEmail,
@@ -85,7 +85,7 @@ export async function PATCH(request: Request) {
         );
       }
       const enabled = parsed.data.emailNotificationsEnabled;
-      getDb()
+      db
         .prepare(
           "UPDATE users SET email_notifications_enabled = ?, updated_at = ? WHERE id = ?"
         )

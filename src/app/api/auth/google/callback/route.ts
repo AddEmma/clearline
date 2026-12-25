@@ -108,10 +108,13 @@ export async function GET(request: Request) {
       if (userRow.is_active !== 1) {
         return redirectWithError(baseUrl, "account_disabled");
       }
-      if (!userRow.google_sub && profile.sub) {
+      if (userRow.google_sub && profile.sub && userRow.google_sub !== profile.sub) {
+        return redirectWithError(baseUrl, "google_failed");
+      }
+      if ((!userRow.google_sub && profile.sub) || userRow.password_hash) {
         db.prepare(
-          "UPDATE users SET google_sub = ?, updated_at = ? WHERE id = ?"
-        ).run(profile.sub, nowIso, userRow.id);
+          "UPDATE users SET google_sub = COALESCE(google_sub, ?), password_hash = NULL, updated_at = ? WHERE id = ?"
+        ).run(profile.sub || null, nowIso, userRow.id);
         userRow = db
           .prepare("SELECT * FROM users WHERE id = ? LIMIT 1")
           .get(userRow.id) as unknown as RawUserRow;

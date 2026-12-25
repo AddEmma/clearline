@@ -8,7 +8,8 @@ import {
   normalizeEmail,
   type RawUserRow,
 } from "@/lib/auth";
-import { getDb, getDemoDb } from "@/lib/db";
+import { getDemoDb } from "@/lib/db";
+import { checkRateLimit } from "@/lib/rateLimit";
 
 export const dynamic = "force-dynamic";
 
@@ -24,6 +25,18 @@ const demoSchema = z.object({
 });
 
 export async function POST(request: Request) {
+  const limit = checkRateLimit(request, {
+    bucket: "auth:demo",
+    max: 30,
+    windowMs: 10 * 60 * 1000,
+  });
+  if (!limit.ok) {
+    return NextResponse.json(
+      { error: "Too many demo sign-in requests. Please wait a moment and try again." },
+      { status: 429, headers: { "Retry-After": String(limit.retryAfterSec) } }
+    );
+  }
+
   try {
     const body = await request.json().catch(() => ({}));
     const parsed = demoSchema.safeParse(body);
@@ -73,7 +86,26 @@ export async function POST(request: Request) {
     }
     const nowIso = new Date().toISOString();
 
-    const db = getDb();
+    const db = getDemoDb();
+    db.prepare("DELETE FROM sessions WHERE expires_at <= ?").run(nowIso);
+
+    const demoUserCount = db
+      .prepare("SELECT COUNT(*) as count FROM users WHERE id LIKE 'demo-%'")
+      .get() as { count: number } | undefined;
+    if (demoUserCount && demoUserCount.count > 200) {
+      db.prepare(
+        `DELETE FROM users
+         WHERE id IN (
+           SELECT u.id
+           FROM users u
+           LEFT JOIN sessions s ON s.user_id = u.id AND s.expires_at > ?
+           WHERE u.id LIKE 'demo-%' AND s.token_hash IS NULL
+           ORDER BY u.updated_at ASC
+           LIMIT ?
+         )`
+      ).run(nowIso, demoUserCount.count - 150);
+    }
+
     db.prepare(
       `INSERT INTO users (
         id, email, name, password_hash, role, team, google_sub, is_active, created_at, updated_at
@@ -97,9 +129,6 @@ export async function POST(request: Request) {
         { status: 500 }
       );
     }
-
-    // Pre-initialize the isolated Demo sandbox database with sample PRD requests
-    getDemoDb();
 
     const { token } = createSession(userRow.id);
     const response = NextResponse.json({

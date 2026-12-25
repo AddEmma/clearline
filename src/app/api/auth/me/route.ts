@@ -8,7 +8,7 @@ import {
   mapUserRowToAuthUser,
   type RawUserRow,
 } from "@/lib/auth";
-import { getDb } from "@/lib/db";
+import { getDbForUser } from "@/lib/db";
 import { ONBOARDING_DEPARTMENTS } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -52,7 +52,7 @@ export async function PATCH(request: Request) {
       );
     }
 
-    const db = getDb();
+    const db = getDbForUser(user);
     if (parsed.data.team === "Product") {
       if (!isProductAdminEmail(user.email)) {
         return NextResponse.json(

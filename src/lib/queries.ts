@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
-import { getDb } from "./db";
+import { getDb, getDemoDb } from "./db";
 import { computeNeedsUpdate, getTodayIso } from "./rules";
 import {
   DEV_STAGES,
@@ -398,7 +398,7 @@ export function notifyProductTeam(
   }
 ): void {
   try {
-    const authDb = getDb();
+    const authDb = isDemo ? getDemoDb() : getDb();
     const productUsers = authDb
       .prepare(
         isDemo

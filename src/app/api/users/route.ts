@@ -4,7 +4,7 @@ import {
   mapUserRowToAuthUser,
   type RawUserRow,
 } from "@/lib/auth";
-import { getDb, isDemoUser } from "@/lib/db";
+import { getDbForUser, isDemoUser } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
@@ -23,7 +23,7 @@ export async function GET() {
     );
   }
 
-  const db = getDb();
+  const db = getDbForUser(session);
   const rows = db
     .prepare(
       isDemoUser(session)

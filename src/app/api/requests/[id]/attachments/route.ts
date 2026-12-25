@@ -5,16 +5,37 @@ import { NextResponse } from "next/server";
 import {
   MAX_ATTACHMENTS_PER_REQUEST,
   MAX_ATTACHMENT_BYTES,
+  MAX_DEMO_UPLOADS_BYTES,
   isAllowedAttachment,
+  matchesExpectedMagicBytes,
   resolveSafeMimeType,
   sanitizeFileName,
 } from "@/lib/attachments";
 import { getCurrentSession } from "@/lib/auth";
 import { getDbForUser, getUploadsDir, isDemoUser } from "@/lib/db";
 import { getRequestById } from "@/lib/queries";
+import { checkRateLimit } from "@/lib/rateLimit";
 import { isOpenStatus, isRequestVisibleToPersona } from "@/lib/rules";
 
 export const dynamic = "force-dynamic";
+
+function getDirectorySizeBytes(dirPath: string): number {
+  if (!fs.existsSync(dirPath)) return 0;
+  let total = 0;
+  for (const entry of fs.readdirSync(dirPath, { withFileTypes: true })) {
+    const full = path.join(dirPath, entry.name);
+    if (entry.isDirectory()) {
+      total += getDirectorySizeBytes(full);
+    } else if (entry.isFile()) {
+      try {
+        total += fs.statSync(full).size;
+      } catch {
+        // ignore transient file errors
+      }
+    }
+  }
+  return total;
+}
 
 export async function POST(
   request: Request,
@@ -31,6 +52,17 @@ export async function POST(
     return NextResponse.json(
       { error: "Stakeholder accounts have read-only access." },
       { status: 403 }
+    );
+  }
+  const limit = checkRateLimit(request, {
+    bucket: `attachments:${user.id}`,
+    max: 20,
+    windowMs: 10 * 60 * 1000,
+  });
+  if (!limit.ok) {
+    return NextResponse.json(
+      { error: "Too many attachment uploads. Please wait a moment and try again." },
+      { status: 429, headers: { "Retry-After": String(limit.retryAfterSec) } }
     );
   }
   try {
@@ -94,6 +126,14 @@ export async function POST(
       );
     }
 
+    const preparedFiles: Array<{
+      fileName: string;
+      safeName: string;
+      mimeType: string;
+      buffer: Buffer;
+    }> = [];
+    let totalIncomingBytes = 0;
+
     for (const file of files) {
       if (file.size <= 0) {
         return NextResponse.json(
@@ -117,9 +157,48 @@ export async function POST(
           { status: 400 }
         );
       }
+      const buffer = Buffer.from(await file.arrayBuffer());
+      if (buffer.length <= 0 || buffer.length > MAX_ATTACHMENT_BYTES) {
+        return NextResponse.json(
+          {
+            error: `File "${file.name}" has an invalid size.`,
+          },
+          { status: 400 }
+        );
+      }
+      if (!matchesExpectedMagicBytes(file.name, buffer)) {
+        return NextResponse.json(
+          {
+            error: `File "${file.name}" contents do not match its file extension.`,
+          },
+          { status: 400 }
+        );
+      }
+      const safeName = sanitizeFileName(file.name);
+      preparedFiles.push({
+        fileName: file.name,
+        safeName,
+        mimeType: resolveSafeMimeType(safeName, file.type),
+        buffer,
+      });
+      totalIncomingBytes += buffer.length;
     }
 
-    const uploadsRoot = path.resolve(getUploadsDir(isDemoUser(user)));
+    const demoSession = isDemoUser(user);
+    const uploadsRoot = path.resolve(getUploadsDir(demoSession));
+    if (demoSession) {
+      const currentDemoBytes = getDirectorySizeBytes(uploadsRoot);
+      if (currentDemoBytes + totalIncomingBytes > MAX_DEMO_UPLOADS_BYTES) {
+        return NextResponse.json(
+          {
+            error:
+              "Demo sandbox storage limit reached (50 MB). Please reset demo data to free up space.",
+          },
+          { status: 400 }
+        );
+      }
+    }
+
     const safeRequestFolder = existing.id.replace(/[^a-zA-Z0-9_-]/g, "");
     const reqDir = path.resolve(uploadsRoot, safeRequestFolder);
     if (!reqDir.startsWith(uploadsRoot + path.sep)) {
@@ -137,10 +216,9 @@ export async function POST(
     `);
 
     const nowIso = new Date().toISOString();
-    for (const file of files) {
+    for (const prepared of preparedFiles) {
       const attId = `att-${crypto.randomUUID().slice(0, 12)}`;
-      const safeName = sanitizeFileName(file.name);
-      const diskFileName = `${attId}-${safeName}`;
+      const diskFileName = `${attId}-${prepared.safeName}`;
       const fullPath = path.resolve(reqDir, diskFileName);
       if (!fullPath.startsWith(uploadsRoot + path.sep)) {
         return NextResponse.json(
@@ -148,18 +226,16 @@ export async function POST(
           { status: 400 }
         );
       }
-      const buffer = Buffer.from(await file.arrayBuffer());
-      fs.writeFileSync(fullPath, buffer);
+      fs.writeFileSync(fullPath, prepared.buffer);
 
       const storedPath = `${safeRequestFolder}/${diskFileName}`;
-      const mimeType = resolveSafeMimeType(safeName, file.type);
       insertStmt.run(
         attId,
         existing.id,
-        safeName,
+        prepared.safeName,
         storedPath,
-        mimeType,
-        buffer.length,
+        prepared.mimeType,
+        prepared.buffer.length,
         user.name,
         nowIso
       );

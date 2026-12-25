@@ -16,6 +16,10 @@ const {
   sanitizeRelativeNextPath,
   verifyPassword,
 } = await import("../src/lib/auth.ts");
+const { matchesExpectedMagicBytes } = await import("../src/lib/attachments.ts");
+const { checkRateLimit, resetRateLimitsForTests } = await import(
+  "../src/lib/rateLimit.ts"
+);
 const { generateNextId, getDb, getDemoDb, isDemoUser } = await import(
   "../src/lib/db.ts"
 );
@@ -118,5 +122,69 @@ describe("Auth helpers & DB sandbox isolation", () => {
     assert.equal(sanitizeRelativeNextPath("/?a=1\r\nSet-Cookie:x"), "/");
     assert.equal(sanitizeRelativeNextPath(""), "/");
     assert.equal(sanitizeRelativeNextPath(null), "/");
+  });
+
+  it("validates attachment magic bytes and blocks spoofed extensions", () => {
+    const validPng = Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00,
+    ]);
+    const validPdf = Buffer.from("%PDF-1.7\n1 0 obj\n");
+    const validTxt = Buffer.from("Hello plain text request note");
+    const spoofedPng = Buffer.from("not actually a png");
+    const htmlInTxt = Buffer.from("  <!DOCTYPE html><html><body>xss</body></html>");
+    const svgInTxt = Buffer.from("<svg onload=alert(1)></svg>");
+    const binaryInTxt = Buffer.from([0x61, 0x62, 0x00, 0x63]);
+
+    assert.equal(matchesExpectedMagicBytes("screen.png", validPng), true);
+    assert.equal(matchesExpectedMagicBytes("doc.pdf", validPdf), true);
+    assert.equal(matchesExpectedMagicBytes("note.txt", validTxt), true);
+    assert.equal(matchesExpectedMagicBytes("fake.png", spoofedPng), false);
+    assert.equal(matchesExpectedMagicBytes("evil.txt", htmlInTxt), false);
+    assert.equal(matchesExpectedMagicBytes("evil.csv", svgInTxt), false);
+    assert.equal(matchesExpectedMagicBytes("bin.txt", binaryInTxt), false);
+  });
+
+  it("enforces sliding-window rate limits per bucket and IP", () => {
+    resetRateLimitsForTests();
+    const makeReq = (ip: string) =>
+      new Request("http://localhost/api/test", {
+        headers: { "x-forwarded-for": ip },
+      });
+
+    assert.equal(
+      checkRateLimit(makeReq("1.2.3.4"), {
+        bucket: "unit",
+        max: 2,
+        windowMs: 60_000,
+      }).ok,
+      true
+    );
+    assert.equal(
+      checkRateLimit(makeReq("1.2.3.4"), {
+        bucket: "unit",
+        max: 2,
+        windowMs: 60_000,
+      }).ok,
+      true
+    );
+    const blocked = checkRateLimit(makeReq("1.2.3.4"), {
+      bucket: "unit",
+      max: 2,
+      windowMs: 60_000,
+    });
+    assert.equal(blocked.ok, false);
+    if (!blocked.ok) {
+      assert.ok(blocked.retryAfterSec >= 1);
+    }
+    // Different IP is unaffected
+    assert.equal(
+      checkRateLimit(makeReq("5.6.7.8"), {
+        bucket: "unit",
+        max: 2,
+        windowMs: 60_000,
+      }).ok,
+      true
+    );
+    resetRateLimitsForTests();
   });
 });

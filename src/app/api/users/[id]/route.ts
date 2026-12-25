@@ -6,7 +6,7 @@ import {
   mapUserRowToAuthUser,
   type RawUserRow,
 } from "@/lib/auth";
-import { getDb, isDemoUser } from "@/lib/db";
+import { getDbForUser, isDemoUser } from "@/lib/db";
 import { TEAMS } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -63,7 +63,7 @@ export async function PATCH(
       );
     }
 
-    const db = getDb();
+    const db = getDbForUser(session);
     const existing = db
       .prepare("SELECT * FROM users WHERE id = ? LIMIT 1")
       .get(id) as unknown as RawUserRow | undefined;

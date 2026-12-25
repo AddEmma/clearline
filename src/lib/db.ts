@@ -13,7 +13,7 @@ const globalForDb = globalThis as unknown as {
   __requestTrackerDemoSchemaVersion?: number;
 };
 
-const SCHEMA_VERSION = 15;
+const SCHEMA_VERSION = 16;
 
 const DEMO_SEED_ID_MAP: Record<string, string> = {
   "ops-rashida": "demo-rashida-ops",
@@ -279,6 +279,47 @@ function initSchema(
     );
   }
 
+  // Prune expired sessions on init (v16)
+  db.prepare("DELETE FROM sessions WHERE expires_at <= ?").run(
+    new Date().toISOString()
+  );
+
+  // One-time cleanup on primary DB: clear password hashes on Google-linked accounts
+  // and purge demo sandbox users/sessions previously stored in primary DB (v16)
+  if (!isDemo) {
+    const clearedGooglePw = db
+      .prepare("SELECT value FROM app_meta WHERE key = 'clear_google_password_hash_v1'")
+      .get() as { value: string } | undefined;
+
+    if (!clearedGooglePw) {
+      db.exec(
+        "UPDATE users SET password_hash = NULL WHERE google_sub IS NOT NULL AND password_hash IS NOT NULL;"
+      );
+      db.prepare(
+        "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('clear_google_password_hash_v1', '1')"
+      ).run();
+    }
+
+    const purgedDemoUsers = db
+      .prepare("SELECT value FROM app_meta WHERE key = 'purge_demo_users_from_primary_v1'")
+      .get() as { value: string } | undefined;
+
+    if (!purgedDemoUsers) {
+      db.exec("BEGIN TRANSACTION;");
+      try {
+        db.exec("DELETE FROM sessions WHERE user_id LIKE 'demo-%';");
+        db.exec("DELETE FROM users WHERE id LIKE 'demo-%';");
+        db.prepare(
+          "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('purge_demo_users_from_primary_v1', '1')"
+        ).run();
+        db.exec("COMMIT;");
+      } catch (err) {
+        db.exec("ROLLBACK;");
+        throw err;
+      }
+    }
+  }
+
   // One-time sync ensuring PRODUCT_ADMIN_EMAILS accounts have Product Team (PM) access (v14)
   if (!isDemo) {
     const syncedAdmins = db
@@ -519,8 +560,8 @@ function initSchema(
     }
   }
 
-  // Seed initial @vitara.ag organization accounts for Demo sandbox or local dev
-  if (isDemo || shouldSeedDemoData()) {
+  // Seed initial @vitara.ag organization accounts for local dev only
+  if (!isDemo && shouldSeedDemoData()) {
     const allowedDomain = (
       process.env.ALLOWED_EMAIL_DOMAIN?.trim().toLowerCase() || "vitara.ag"
     ).replace(/^@/, "");
