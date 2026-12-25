@@ -179,6 +179,7 @@ export async function POST(request: Request) {
           ok: true,
           data: {
             state,
+            ...(typeof obj.intent === "string" ? { intent: obj.intent } : {}),
             message: String(storedReply.display_text || obj.message || ""),
             covered: normalizeCovered(obj.covered) ?? [],
             quickReplies: Array.isArray(obj.quickReplies)

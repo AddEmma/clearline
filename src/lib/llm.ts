@@ -48,11 +48,14 @@ interface ResolvedProviderConfig {
 }
 
 const MAX_ATTEMPTS = 3;
-export const DEFAULT_GEMINI_MODEL = "gemini-3.8-flash";
+export const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
 export const GEMINI_FALLBACK_MODELS = [
-  "gemini-3.5-flash-lite",
   "gemini-3.1-flash-lite",
+  "gemini-3.8-flash",
 ] as const;
+
+const GEMINI_COOLDOWN_MS = 60_000;
+const geminiModelCooldownUntil = new Map<string, number>();
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -207,9 +210,17 @@ async function callGeminiInteractions(
     );
 
   const maxTokens = options?.maxTokens ?? 1000;
-  const modelsToTry = Array.from(
+  const now = Date.now();
+  const baseModels = Array.from(
     new Set([cfg.model, ...GEMINI_FALLBACK_MODELS].filter(Boolean))
   );
+  const readyModels = baseModels.filter(
+    (m) => (geminiModelCooldownUntil.get(m) ?? 0) <= now
+  );
+  const cooledModels = baseModels.filter(
+    (m) => (geminiModelCooldownUntil.get(m) ?? 0) > now
+  );
+  const modelsToTry = [...readyModels, ...cooledModels];
   let lastError: LlmError | null = null;
 
   for (const model of modelsToTry) {
@@ -242,7 +253,7 @@ async function callGeminiInteractions(
             store: false,
           },
           {
-            timeout_ms: 12000,
+            timeout_ms: 7000,
             retries: { strategy: "none" },
           }
         );
@@ -259,6 +270,7 @@ async function callGeminiInteractions(
           break;
         }
 
+        geminiModelCooldownUntil.delete(model);
         return {
           content,
           finishReason:
@@ -322,6 +334,9 @@ async function callGeminiInteractions(
             msg
           )
         ) {
+          if (status !== 404) {
+            geminiModelCooldownUntil.set(model, Date.now() + GEMINI_COOLDOWN_MS);
+          }
           lastError = new LlmError(
             status === 429 || /rate|quota|exhausted/i.test(msg)
               ? "AI_RATE_LIMIT"

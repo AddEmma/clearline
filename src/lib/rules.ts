@@ -340,7 +340,9 @@ export function isRequestVisibleToPersona(
   persona: Pick<Persona, "id" | "role" | "team">
 ): boolean {
   if (canViewAllTeams(persona.role)) return true;
-  if (persona.team && request.team === persona.team) return true;
+  if (persona.team && persona.team !== "Not stated") {
+    return request.team === persona.team;
+  }
   if (persona.id && request.requesterId === persona.id) return true;
   return false;
 }

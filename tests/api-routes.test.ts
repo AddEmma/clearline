@@ -948,7 +948,7 @@ describe("API Route Integration Guards", () => {
 
       process.env.GEMINI_API_KEY = "gem-test";
       assert.equal(getLlmProviderInfo().provider, "gemini");
-      assert.equal(getLlmProviderInfo().model, "gemini-3.8-flash");
+      assert.equal(getLlmProviderInfo().model, "gemini-3.5-flash-lite");
       assert.equal(getLlmProviderInfo().configured, true);
     } finally {
       if (prevNeonUrl === undefined) delete process.env.NEON_AI_GATEWAY_BASE_URL;
@@ -998,7 +998,7 @@ describe("API Route Integration Guards", () => {
     assert.equal(gibJson.data.intent, "clarify_input");
     assert.equal(gibJson.data.summary, null);
 
-    // 2. Status lookup should return grounded info for existing request
+    // 2. Status lookup should return grounded info & card metadata for existing request
     const statusRes = await chatSendRoute.POST(
       makeJsonRequest("http://localhost/api/chat/send", "POST", {
         conversationId: convId,
@@ -1016,13 +1016,25 @@ describe("API Route Integration Guards", () => {
         state: string;
         intent?: string;
         message: string;
-        similarRequests?: Array<{ id: string }>;
+        similarRequests?: Array<{
+          id: string;
+          team?: string;
+          latestUpdateSummary?: string;
+        }>;
       };
     };
     assert.equal(statusJson.data.intent, "status_update");
     assert.ok(statusJson.data.message.includes(createdRequestId));
     assert.ok(
-      statusJson.data.similarRequests?.some((m) => m.id === createdRequestId)
+      statusJson.data.similarRequests?.some(
+        (m) =>
+          m.id === createdRequestId &&
+          m.team === "Ops" &&
+          typeof m.latestUpdateSummary === "string"
+      )
+    );
+    assert.ok(
+      statusJson.data.similarRequests?.every((m) => m.team === "Ops")
     );
 
     // 3. Similar new feature idea triggers same / connected / different comparison

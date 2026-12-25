@@ -128,6 +128,9 @@ export async function GET(
             role: m.role === "user" ? "user" : "assistant",
             text: m.display_text || m.content,
             clientMessageId: m.client_message_id || "",
+            ...(obj && typeof obj.intent === "string"
+              ? { intent: obj.intent }
+              : {}),
             ...(obj && Array.isArray(obj.quickReplies)
               ? { quickReplies: obj.quickReplies }
               : {}),

@@ -4,7 +4,7 @@ import {
   getLlmProviderInfo,
   isLlmConfigured,
 } from "./llm";
-import { formatTimingSummary, getRequesterStage } from "./rules";
+import { formatTimingSummary, getRequesterStage, sortRequests } from "./rules";
 import {
   PRIORITIES,
   TEAMS,
@@ -58,6 +58,9 @@ export interface SimilarRequestMatch {
   releasedAt: string | null;
   timingSummary?: string;
   comparisonNote?: string;
+  latestUpdateSummary?: string;
+  pendingFollowUpCount?: number;
+  team?: TeamName;
 }
 
 export interface ChatRequestFieldDef {
@@ -706,6 +709,9 @@ export function findSimilarRequests(
           status: req.status,
           releasedAt: req.releasedAt,
           timingSummary: formatTimingSummary(req),
+          latestUpdateSummary: req.latestUpdateSummary,
+          pendingFollowUpCount: req.pendingFollowUpCount ?? 0,
+          team: req.team,
         },
       });
     }
@@ -728,7 +734,7 @@ You are the primary interface for department teams (Ops, Logistics, Finance, BD,
 
 CRITICAL INTELLIGENCE RULES
 1. NEVER blindly accept gibberish, random letters, keyboard mashing, single meaningless words, or unrelated off-topic messages as a feature request. Respond with state="asking", intent="clarify_input", isMetaReply=true, and politely ask whether they want to request a new feature or check an update on an existing request.
-2. STATUS / UPDATE QUERIES: If the user asks about status, updates, progress, deadlines, or pending items (e.g., "What's the status of my requests?", "Any update on O1?", "What needs attention?"), answer accurately using ONLY the EXISTING REQUESTS CATALOG below. Preserve Honest Timing strictly (never invent or promise dates — distinguish Not estimated, Estimate, Committed, and Delivered). Return state="asking", intent="status_update", isMetaReply=true, and list relevant IDs in "matchedRequestIds".
+2. STATUS / UPDATE QUERIES: If the user asks about status, updates, progress, deadlines, or pending items (e.g., "What's the status of my requests?", "Any update on O1?", "What needs attention?"), write ONLY a brief 1-sentence intro in "message" (do NOT list every request as bullets in "message" — the UI renders full request status cards automatically below your message!). Preserve Honest Timing strictly (never invent or promise dates — distinguish Not estimated, Estimate, Committed, and Delivered). Return state="asking", intent="status_update", isMetaReply=true, and list ALL relevant IDs (strictly from the EXISTING REQUESTS CATALOG below) in "matchedRequestIds".
 3. COMPARE WITH EXISTING REQUESTS (VERY IMPORTANT): When the user describes a new feature or need, compare it semantically against the EXISTING REQUESTS CATALOG below (even if worded differently!). If ANY existing request looks like the **same**, **overlapping**, or **connected** to what they asked for — and the user has NOT yet clarified whether it is the same, connected, or different — DO NOT jump to ready_for_review yet. Instead return:
    - state="asking"
    - intent="compare_existing"
@@ -781,7 +787,7 @@ export function formatRequestCatalogForAi(requests: RequestRecord[]): string {
 export function resolveMatchedRequestsByIds(
   ids: unknown,
   candidates: RequestRecord[],
-  maxMatches = 4
+  maxMatches = 10
 ): SimilarRequestMatch[] {
   if (!Array.isArray(ids) || !ids.length || !candidates.length) return [];
   const lookup = new Map<string, RequestRecord>();
@@ -803,6 +809,9 @@ export function resolveMatchedRequestsByIds(
       status: req.status,
       releasedAt: req.releasedAt,
       timingSummary: formatTimingSummary(req),
+      latestUpdateSummary: req.latestUpdateSummary,
+      pendingFollowUpCount: req.pendingFollowUpCount ?? 0,
+      team: req.team,
     });
     if (out.length >= maxMatches) break;
   }
@@ -1876,7 +1885,7 @@ function isStatusOrUpdateQuery(
   ) {
     return true;
   }
-  // Direct reference to an existing request ID like "O1?" or "Tell me about L14"
+  // Direct reference to an existing request ID like "O1?" or "Tell me about O9"
   const idHit = clean.match(/\b([LOFBHR]\d+)\b/i);
   if (idHit && clean.split(/\s+/).length <= 10) {
     const idLower = idHit[1].toLowerCase();
@@ -1889,12 +1898,13 @@ function isStatusOrUpdateQuery(
 
 function buildLocalStatusUpdateReply(
   text: string,
-  scopedRequests: RequestRecord[]
+  scopedRequests: RequestRecord[],
+  personaTeam?: string
 ): { message: string; matches: SimilarRequestMatch[] } {
   if (scopedRequests.length === 0) {
     return {
       message:
-        "There are no requests logged in your workspace yet. Tell me what feature you need and I'll help draft your first request.",
+        "There are no requests logged for your department yet. Tell me what feature you need and I'll help draft your first request.",
       matches: [],
     };
   }
@@ -1909,29 +1919,19 @@ function buildLocalStatusUpdateReply(
   }
 
   if (targetRequests.length === 0 && /\b(?:attention|needs?\s+update|overdue|follow[- ]?up)\b/i.test(text)) {
-    targetRequests = scopedRequests.filter(
-      (r) => r.needsUpdate || (r.pendingFollowUpCount ?? 0) > 0
-    );
+    targetRequests = sortRequests(
+      scopedRequests.filter(
+        (r) => r.needsUpdate || (r.pendingFollowUpCount ?? 0) > 0
+      ),
+      "active"
+    ).slice(0, 10);
   }
 
   if (targetRequests.length === 0) {
-    const open = scopedRequests.filter(
-      (r) => r.status !== "Done" && r.status !== "Declined" && r.status !== "Withdrawn"
-    );
-    targetRequests = (open.length > 0 ? open : scopedRequests).slice(0, 4);
+    targetRequests = sortRequests(scopedRequests, "active").slice(0, 10);
   } else {
-    targetRequests = targetRequests.slice(0, 4);
+    targetRequests = sortRequests(targetRequests, "active").slice(0, 10);
   }
-
-  const lines = targetRequests.map((r) => {
-    const stage = getRequesterStage(r);
-    const timing = formatTimingSummary(r);
-    const followUpNote =
-      (r.pendingFollowUpCount ?? 0) > 0
-        ? ` · ${r.pendingFollowUpCount} follow-up awaiting your reply`
-        : "";
-    return `• **${r.id}** (${r.title}) — **${stage}**, ${timing}${followUpNote}`;
-  });
 
   const matches: SimilarRequestMatch[] = targetRequests.map((r) => ({
     id: r.id,
@@ -1940,12 +1940,20 @@ function buildLocalStatusUpdateReply(
     status: r.status,
     releasedAt: r.releasedAt,
     timingSummary: formatTimingSummary(r),
+    latestUpdateSummary: r.latestUpdateSummary,
+    pendingFollowUpCount: r.pendingFollowUpCount ?? 0,
+    team: r.team,
   }));
 
+  const deptPhrase =
+    personaTeam && personaTeam !== "Not stated" && personaTeam !== "Product" && personaTeam !== "Leadership"
+      ? `your **${personaTeam}** requests`
+      : "the requests in your workspace";
+
   const message =
-    targetRequests.length === 1
-      ? `Here is the latest update on **${targetRequests[0].id}**:\n${lines[0]}\n*Latest note:* ${targetRequests[0].latestUpdateSummary}`
-      : `Here's the current status of ${targetRequests.length} request${targetRequests.length === 1 ? "" : "s"} in your workspace:\n${lines.join("\n")}\n\nOpen any card below to inspect details or reply in the group chat.`;
+    matches.length === 1
+      ? `Here is the latest update on **${matches[0].id}** — ${matches[0].title}:`
+      : `Here are the latest updates on ${deptPhrase} (${matches.length} request${matches.length === 1 ? "" : "s"}). Click **Details** or **Open Chat** on any card below to inspect history or reply.`;
 
   return { message, matches };
 }
@@ -2164,7 +2172,11 @@ function runLocalGuidedDiscovery({
     !hasCollectedRequest &&
     isStatusOrUpdateQuery(latestUserText, scopedRequests)
   ) {
-    const statusReply = buildLocalStatusUpdateReply(latestUserText, scopedRequests);
+    const statusReply = buildLocalStatusUpdateReply(
+      latestUserText,
+      scopedRequests,
+      personaTeam
+    );
     return {
       state: "asking",
       intent: "status_update",
@@ -2640,6 +2652,42 @@ export async function generateDiscoveryTurn({
     };
   }
 
+  // Fast-path instant status / update queries (<50ms, no LLM timeout, card-first UI)
+  if (
+    !forceSummary &&
+    !isEditingDraft &&
+    priorQuestionsAsked === 0 &&
+    isStatusOrUpdateQuery(latestUserText, scopedRequests)
+  ) {
+    const statusReply = buildLocalStatusUpdateReply(
+      latestUserText,
+      scopedRequests,
+      personaTeam
+    );
+    return {
+      state: "asking",
+      intent: "status_update",
+      message: statusReply.message,
+      covered: [],
+      quickReplies: [],
+      similarRequests: statusReply.matches.length ? statusReply.matches : undefined,
+      questionsAsked: 0,
+      maxQuestions: MAX_FOLLOW_UP_QUESTIONS,
+      askedBundles: [],
+      pendingBundle: "",
+      isMetaReply: true,
+      summary: null,
+      collected: {
+        requester_name: personaName?.trim() || "",
+        department:
+          personaTeam && TEAMS.includes(personaTeam as TeamName)
+            ? personaTeam
+            : "",
+      },
+      pendingGap: "",
+    };
+  }
+
   if (!isOpenRouterConfigured()) {
     return runLocalGuidedDiscovery({
       history,
@@ -2675,13 +2723,33 @@ export async function generateDiscoveryTurn({
     ? "\n\nThe user asked to generate the structured feature request NOW with what they have already shared. Return state='ready_for_review' immediately."
     : "";
 
-  const reply = await callOpenRouter([
-    {
-      role: "system",
-      content: DISCOVERY_PROMPT + personaContext + catalogContext + budgetNote + forceNote,
-    },
-    ...history,
-  ]);
+  let reply: { content: string; finishReason: string; model: string };
+  try {
+    reply = await callOpenRouter([
+      {
+        role: "system",
+        content: DISCOVERY_PROMPT + personaContext + catalogContext + budgetNote + forceNote,
+      },
+      ...history,
+    ]);
+  } catch (err) {
+    if (err instanceof AiAppError && err.retryable) {
+      console.warn(
+        `[ai] LLM transient failure (${err.code}), falling back to grounded assistant: ${err.message}`
+      );
+      return runLocalGuidedDiscovery({
+        history,
+        personaName,
+        personaTeam,
+        personaRole,
+        forceSummary,
+        similarRequests,
+        scopedRequests,
+        currentDraft,
+      });
+    }
+    throw err;
+  }
   const turn = parseTurn(reply.content, reply.finishReason);
 
   // Server-side hard cap: never exceed 3 intake follow-up questions (do not override meta/status/compare replies)
@@ -2739,7 +2807,7 @@ export async function generateDiscoveryTurn({
   const llmResolvedMatches = resolveMatchedRequestsByIds(
     turn.matchedRequestIds,
     scopedRequests,
-    4
+    turn.intent === "status_update" ? 10 : 4
   );
   if (llmResolvedMatches.length > 0) {
     turn.similarRequests = llmResolvedMatches;

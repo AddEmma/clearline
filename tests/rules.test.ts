@@ -237,6 +237,15 @@ describe("Status mapping & role permissions (PRD §3, §5.2)", () => {
       }),
       false
     );
+    // Even if requesterId matches, a department requester must NOT see another department's request
+    assert.equal(
+      isRequestVisibleToPersona(financeReq, {
+        id: "u-fin",
+        role: "requester",
+        team: "Ops",
+      }),
+      false
+    );
     assert.equal(
       isRequestVisibleToPersona(financeReq, {
         id: "u-fin",

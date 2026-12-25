@@ -360,7 +360,7 @@ export const SEED_REQUESTS: SeedRequest[] = [
     ],
   },
   {
-    id: "L14",
+    id: "O9",
     title: "Auto-match weekly stock counts with finance spreadsheets",
     problem:
       "Staff spend about 6 hours every week matching warehouse stock counts with finance spreadsheets by hand. Small differences in dates or quantities create constant back-and-forth between Operations and Finance.",
@@ -370,7 +370,7 @@ export const SEED_REQUESTS: SeedRequest[] = [
     source: "Team request form",
     status: "Planned",
     priority: "High",
-    roadmapLink: "L14 · Automatic weekly stock matching",
+    roadmapLink: "O9 · Automatic weekly stock matching",
     timingType: "estimate",
     timingLabel: "18 Jan 2027 – 29 Jan 2027",
     timingEndDate: "2027-01-29",
@@ -806,9 +806,9 @@ export const SEED_REQUESTS: SeedRequest[] = [
 
 export const SEED_NOTIFICATIONS: SeedNotification[] = [
   {
-    requestId: "L14",
+    requestId: "O9",
     recipientId: "ops-rashida",
-    title: "L14 moved to late January",
+    title: "O9 moved to late January",
     message:
       "Sarah Chen updated the estimate to 18 Jan 2027 – 29 Jan 2027 so the urgent daily delivery alert (O6) could ship first.",
     isRead: 0,

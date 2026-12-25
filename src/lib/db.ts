@@ -366,10 +366,55 @@ export async function initSchema(
   `);
 
   if (isDemo) {
+    // Migrate legacy Ops demo request "L14" (misleading Logistics prefix) to "O9" safely with FKs intact
+    const legacyL14 = await db.queryOne<{ id: string }>(
+      "SELECT id FROM requests WHERE id = 'L14'"
+    );
+    const existingO9 = await db.queryOne<{ id: string }>(
+      "SELECT id FROM requests WHERE id = 'O9'"
+    );
+    if (legacyL14 && !existingO9) {
+      await db.transaction(async (tx) => {
+        await tx.execute(`
+          INSERT INTO requests (
+            id, title, problem, team, requester_name, requester_id, source,
+            status, priority, roadmap_link, timing_type, timing_label, timing_end_date,
+            next_review_label, next_review_date, compliance_status, compliance_note,
+            compliance_screened_by, compliance_screened_at, latest_update_summary,
+            latest_update_at, submitted_at, updated_at, conversation_id, submission_token,
+            discovery_details_json, dev_stage, released_at, release_note, displaced_by_id,
+            related_request_id, request_type, request_details_json
+          )
+          SELECT
+            'O9', title, problem, team, requester_name, requester_id, source,
+            status, priority,
+            CASE WHEN roadmap_link LIKE 'L14%' THEN 'O9 · Automatic weekly stock matching' ELSE roadmap_link END,
+            timing_type, timing_label, timing_end_date,
+            next_review_label, next_review_date, compliance_status, compliance_note,
+            compliance_screened_by, compliance_screened_at, latest_update_summary,
+            latest_update_at, submitted_at, updated_at, conversation_id, submission_token,
+            discovery_details_json, dev_stage, released_at, release_note, displaced_by_id,
+            related_request_id, request_type, request_details_json
+          FROM requests
+          WHERE id = 'L14'
+        `);
+        await tx.execute("UPDATE request_updates SET request_id = 'O9' WHERE request_id = 'L14'");
+        await tx.execute("UPDATE request_attachments SET request_id = 'O9' WHERE request_id = 'L14'");
+        await tx.execute("UPDATE request_messages SET request_id = 'O9' WHERE request_id = 'L14'");
+        await tx.execute("UPDATE notifications SET request_id = 'O9' WHERE request_id = 'L14'");
+        await tx.execute(
+          "UPDATE notifications SET title = 'O9 moved to late January' WHERE request_id = 'O9' AND title = 'L14 moved to late January'"
+        );
+        await tx.execute("UPDATE requests SET related_request_id = 'O9' WHERE related_request_id = 'L14'");
+        await tx.execute("UPDATE requests SET displaced_by_id = 'O9' WHERE displaced_by_id = 'L14'");
+        await tx.execute("DELETE FROM requests WHERE id = 'L14'");
+      });
+    }
+
     await db.execRaw(`
       UPDATE requests
         SET displaced_by_id = 'O6'
-        WHERE id = 'L14'
+        WHERE id = 'O9'
           AND (displaced_by_id IS NULL OR displaced_by_id = '')
           AND EXISTS (SELECT 1 FROM requests WHERE id = 'O6');
     `);

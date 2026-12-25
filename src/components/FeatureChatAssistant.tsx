@@ -271,14 +271,58 @@ interface SimilarMatch {
   status: string;
   releasedAt?: string | null;
   timingSummary?: string;
+  latestUpdateSummary?: string;
+  pendingFollowUpCount?: number;
+  team?: string;
 }
 
 interface ChatMsg {
   role: "user" | "assistant";
   text: string;
+  intent?: string;
   clientMessageId?: string;
   quickReplies?: string[];
   similarRequests?: SimilarMatch[];
+}
+
+function stageBadgeStyleFor(stage: string): {
+  backgroundColor: string;
+  borderColor: string;
+  color: string;
+} {
+  if (stage === "Live") {
+    return {
+      backgroundColor: "var(--committed-bg)",
+      borderColor: "var(--committed-border)",
+      color: "var(--committed-text)",
+    };
+  }
+  if (stage === "In Development" || stage === "Testing") {
+    return {
+      backgroundColor: "var(--progress-bg)",
+      borderColor: "var(--progress-border)",
+      color: "var(--progress-text)",
+    };
+  }
+  if (stage === "Planned") {
+    return {
+      backgroundColor: "var(--planned-bg)",
+      borderColor: "var(--planned-border)",
+      color: "var(--planned-text)",
+    };
+  }
+  if (stage === "Under review") {
+    return {
+      backgroundColor: "var(--amber-bg)",
+      borderColor: "var(--amber-border)",
+      color: "var(--amber-text)",
+    };
+  }
+  return {
+    backgroundColor: "var(--bg-subtle)",
+    borderColor: "var(--border-hairline)",
+    color: "var(--text-secondary)",
+  };
 }
 
 interface OutboxItem {
@@ -725,6 +769,7 @@ export function FeatureChatAssistant({
           {
             role: "assistant",
             text: turn.message,
+            intent: typeof turn.intent === "string" ? turn.intent : undefined,
             quickReplies: Array.isArray(turn.quickReplies)
               ? turn.quickReplies
               : [],
@@ -1177,81 +1222,102 @@ export function FeatureChatAssistant({
                 )}
               </div>
 
-              {/* Related / Similar Existing Requests Card */}
+              {/* Related / Similar Existing Requests & Status Cards */}
               {!isUser &&
                 msg.similarRequests &&
-                msg.similarRequests.length > 0 && (
-                  <div className="pl-9">
-                    <div className="max-w-xl overflow-hidden rounded-xl border border-[var(--accent-border)] bg-[var(--accent-soft)]/50">
-                      <div className="flex items-center justify-between border-b border-[var(--accent-border)]/60 px-3.5 py-2 text-[11px] font-semibold text-[var(--accent-text)]">
-                        <span>Related requests already in Vitara</span>
-                        <span className="font-mono text-[10px] opacity-80">
-                          {msg.similarRequests.length} match
-                          {msg.similarRequests.length === 1 ? "" : "es"}
-                        </span>
-                      </div>
-                      <div className="divide-y divide-[var(--border-hairline)] bg-[var(--bg-surface)]">
-                        {msg.similarRequests.map((match) => (
-                          <div
-                            key={match.id}
-                            className="flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5 transition-colors hover:bg-[var(--bg-row-hover)]"
-                          >
-                            <div className="min-w-0 flex-1">
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="font-mono text-[11px] font-semibold text-[var(--accent-text)]">
-                                  {match.id}
-                                </span>
-                                <span
-                                  className="rounded-full border px-2 py-0.5 text-[10px] font-medium"
-                                  style={
-                                    match.stage === "Live"
-                                      ? {
-                                          backgroundColor: "var(--committed-bg)",
-                                          borderColor: "var(--committed-border)",
-                                          color: "var(--committed-text)",
-                                        }
-                                      : {
-                                          backgroundColor: "var(--bg-subtle)",
-                                          borderColor: "var(--border-hairline)",
-                                          color: "var(--text-secondary)",
-                                        }
-                                  }
-                                >
-                                  {match.stage}
-                                </span>
-                                {match.timingSummary && (
-                                  <span className="text-[10px] text-[var(--text-muted)]">
-                                    {match.timingSummary}
+                msg.similarRequests.length > 0 && (() => {
+                  const isStatusList = msg.intent === "status_update";
+                  const isAllTeams =
+                    activePersona.role === "product" ||
+                    activePersona.role === "stakeholder";
+                  const headerTitle = isStatusList
+                    ? isAllTeams
+                      ? "Requests in Vitara"
+                      : activePersona.team && activePersona.team !== "Not stated"
+                        ? `${activePersona.team} requests in Vitara`
+                        : "Your requests in Vitara"
+                    : "Related requests already in Vitara";
+                  const countLabel = isStatusList
+                    ? `${msg.similarRequests.length} request${msg.similarRequests.length === 1 ? "" : "s"}`
+                    : `${msg.similarRequests.length} match${msg.similarRequests.length === 1 ? "" : "es"}`;
+
+                  return (
+                    <div className="pl-9">
+                      <div className="max-w-2xl overflow-hidden rounded-xl border border-[var(--accent-border)] bg-[var(--accent-soft)]/50">
+                        <div className="flex items-center justify-between border-b border-[var(--accent-border)]/60 px-3.5 py-2 text-[11px] font-semibold text-[var(--accent-text)]">
+                          <span>{headerTitle}</span>
+                          <span className="font-mono text-[10px] opacity-80">
+                            {countLabel}
+                          </span>
+                        </div>
+                        <div className="divide-y divide-[var(--border-hairline)] bg-[var(--bg-surface)]">
+                          {msg.similarRequests.map((match) => (
+                            <div
+                              key={match.id}
+                              className="flex flex-wrap items-start justify-between gap-2.5 px-3.5 py-2.5 transition-colors hover:bg-[var(--bg-row-hover)] sm:flex-nowrap sm:items-center"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="font-mono text-[11px] font-semibold text-[var(--accent-text)]">
+                                    {match.id}
                                   </span>
+                                  <span
+                                    className="rounded-full border px-2 py-0.5 text-[10px] font-medium"
+                                    style={stageBadgeStyleFor(match.stage)}
+                                  >
+                                    {match.stage}
+                                  </span>
+                                  {match.timingSummary && (
+                                    <span className="text-[10.5px] text-[var(--text-muted)]">
+                                      {match.timingSummary}
+                                    </span>
+                                  )}
+                                  {(match.pendingFollowUpCount ?? 0) > 0 && (
+                                    <span
+                                      className="rounded-full border px-1.5 py-0.5 text-[10px] font-semibold"
+                                      style={{
+                                        backgroundColor: "var(--amber-bg)",
+                                        borderColor: "var(--amber-border)",
+                                        color: "var(--amber-text)",
+                                      }}
+                                    >
+                                      Follow-up needed
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="mt-1 text-xs font-semibold text-[var(--text-primary)]">
+                                  {match.title}
+                                </div>
+                                {match.latestUpdateSummary && (
+                                  <p className="mt-0.5 line-clamp-2 text-[11px] leading-[16px] text-[var(--text-secondary)]">
+                                    {match.latestUpdateSummary}
+                                  </p>
                                 )}
                               </div>
-                              <div className="mt-0.5 truncate text-xs font-medium text-[var(--text-primary)]">
-                                {match.title}
+                              <div className="flex shrink-0 items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenRequest(match.id, "overview")}
+                                  className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2 text-[11px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent-border)] hover:text-[var(--accent-text)]"
+                                >
+                                  <span>Details</span>
+                                  <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenRequest(match.id, "chat")}
+                                  className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2 text-[11px] font-semibold text-[var(--accent-text)] transition-colors hover:bg-[var(--accent)] hover:text-[var(--accent-fg)]"
+                                >
+                                  <span>Open Chat</span>
+                                </button>
                               </div>
                             </div>
-                            <div className="flex shrink-0 items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => onOpenRequest(match.id, "overview")}
-                                className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2 text-[11px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent-border)] hover:text-[var(--accent-text)]"
-                              >
-                                <span>Details</span>
-                                <ExternalLink className="h-3 w-3" aria-hidden="true" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => onOpenRequest(match.id, "chat")}
-                                className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2 text-[11px] font-semibold text-[var(--accent-text)] transition-colors hover:bg-[var(--accent)] hover:text-[var(--accent-fg)]"
-                              >
-                                <span>Open Chat</span>
-                              </button>
-                            </div>
-                          </div>
-                        ))}
+                          ))}
+                        </div>
                       </div>
                     </div>
-                  </div>
-                )}
+                  );
+                })()}
 
               {/* Quick reply chips (comparison decisions, restart, and starter prompts) */}
               {isLatestAssistant &&
