@@ -57,6 +57,7 @@ type StatusFilter =
   | "Unscheduled"
   | "NeedsAttention"
   | "Compliance"
+  | "ActiveChats"
   | RequestStatus
   | RequesterDisplayStatus;
 
@@ -138,6 +139,7 @@ export function RequestTrackerApp({
   const [drawerMode, setDrawerMode] = useState<"overview" | "triage">(
     "overview"
   );
+  const [drawerTab, setDrawerTab] = useState<"overview" | "chat">("overview");
   const [withdrawingRequest, setWithdrawingRequest] =
     useState<RequestRecord | null>(null);
 
@@ -147,11 +149,18 @@ export function RequestTrackerApp({
     useState(false);
   const [emailNotificationsConfigured, setEmailNotificationsConfigured] =
     useState(false);
+  const [emailProviderName, setEmailProviderName] = useState<string | null>(
+    null
+  );
   const [emailNotificationsEnabled, setEmailNotificationsEnabled] = useState(
     currentUser.emailNotificationsEnabled !== false
   );
   const [savingEmailPref, setSavingEmailPref] = useState(false);
   const [sendingTestEmail, setSendingTestEmail] = useState(false);
+  const [testEmailStatus, setTestEmailStatus] = useState<{
+    kind: "success" | "error";
+    message: string;
+  } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [hydrated, setHydrated] = useState(false);
   const [loadedScopeKey, setLoadedScopeKey] = useState<string | null>(null);
@@ -252,6 +261,7 @@ export function RequestTrackerApp({
       "Unscheduled",
       "NeedsAttention",
       "Compliance",
+      "ActiveChats",
       ...REQUEST_STATUSES,
       ...REQUESTER_STAGES,
     ];
@@ -295,6 +305,7 @@ export function RequestTrackerApp({
       }
       setActiveRequestId(reqParam);
       setDrawerMode("overview");
+      setDrawerTab(params.get("tab") === "chat" ? "chat" : "overview");
     }
 
     const themeParam = params.get("theme");
@@ -334,6 +345,10 @@ export function RequestTrackerApp({
       setOrDelete("sort", sortBy !== "active" ? sortBy : null);
       setOrDelete("q", searchQuery.trim() ? searchQuery.trim() : null);
       setOrDelete("request", activeRequestId);
+      setOrDelete(
+        "tab",
+        activeRequestId && drawerTab === "chat" ? "chat" : null
+      );
 
       window.history.replaceState({}, "", url.toString());
     } catch {
@@ -349,6 +364,7 @@ export function RequestTrackerApp({
     sortBy,
     searchQuery,
     activeRequestId,
+    drawerTab,
   ]);
 
   const toggleSidebar = useCallback(() => {
@@ -466,6 +482,9 @@ export function RequestTrackerApp({
       if (typeof data.emailConfigured === "boolean") {
         setEmailNotificationsConfigured(data.emailConfigured);
       }
+      if (typeof data.emailProvider === "string" || data.emailProvider === null) {
+        setEmailProviderName(data.emailProvider);
+      }
       if (typeof data.emailNotificationsEnabled === "boolean") {
         setEmailNotificationsEnabled(data.emailNotificationsEnabled);
       }
@@ -517,11 +536,16 @@ export function RequestTrackerApp({
   }, [activePersona.role, activeNav, selectedTeam]);
 
   const openRequest = useCallback(
-    (req: RequestRecord, openTriage = false) => {
+    (
+      req: RequestRecord,
+      openTriage = false,
+      tab: "overview" | "chat" = "overview"
+    ) => {
       setActiveRequestId(req.id);
       setDrawerMode(
         openTriage && activePersona.role === "product" ? "triage" : "overview"
       );
+      setDrawerTab(openTriage ? "overview" : tab);
     },
     [activePersona.role]
   );
@@ -529,6 +553,7 @@ export function RequestTrackerApp({
   const closeRequest = useCallback(() => {
     setActiveRequestId(null);
     setDrawerMode("overview");
+    setDrawerTab("overview");
   }, []);
 
   const clearFilters = useCallback(() => {
@@ -551,6 +576,10 @@ export function RequestTrackerApp({
       setActiveNav(defaultRequestsNav);
       setActiveRequestId(notification.requestId);
       setDrawerMode("overview");
+      const isChatNotif = /follow-up|replied|group chat|document/i.test(
+        notification.title
+      );
+      setDrawerTab(isChatNotif ? "chat" : "overview");
     },
     [defaultRequestsNav, refreshNotifications]
   );
@@ -615,20 +644,31 @@ export function RequestTrackerApp({
 
   const handleSendTestEmail = useCallback(async () => {
     setSendingTestEmail(true);
+    setTestEmailStatus(null);
     try {
       const res = await fetch("/api/notifications", {
         method: "POST",
       });
       const data = await res.json().catch(() => null);
       if (!res.ok) {
-        showToast(data?.error || "Could not send test email.");
+        const msg = data?.error || "Could not send test email.";
+        setTestEmailStatus({ kind: "error", message: msg });
+        showToast(msg);
         return;
       }
-      showToast(
-        `Test email sent to ${activePersona.email} — check your inbox.`
-      );
+      const providerLabel =
+        data?.provider === "resend"
+          ? "Resend HTTPS"
+          : data?.provider === "smtp"
+            ? "SMTP"
+            : null;
+      const msg = `Test email sent to ${activePersona.email}${providerLabel ? ` via ${providerLabel}` : ""} — check inbox/spam.`;
+      setTestEmailStatus({ kind: "success", message: msg });
+      showToast(msg);
     } catch {
-      showToast("Network error while sending test email.");
+      const msg = "Network error while sending test email.";
+      setTestEmailStatus({ kind: "error", message: msg });
+      showToast(msg);
     } finally {
       setSendingTestEmail(false);
     }
@@ -798,13 +838,14 @@ export function RequestTrackerApp({
   );
 
   const handleOpenChatRequest = useCallback(
-    (requestId: string) => {
+    (requestId: string, tab: "overview" | "chat" = "overview") => {
       setActiveNav(defaultRequestsNav);
       setStatusFilter("All");
       setSelectedTeam("All");
       setSearchQuery("");
       setActiveRequestId(requestId);
       setDrawerMode("overview");
+      setDrawerTab(tab);
     },
     [defaultRequestsNav]
   );
@@ -822,6 +863,11 @@ export function RequestTrackerApp({
 
   const scopedCounts = useMemo(
     () => computeRequestCounts(scopedRequests),
+    [scopedRequests]
+  );
+
+  const activeChatCount = useMemo(
+    () => scopedRequests.filter((r) => (r.messageCount ?? 0) > 0).length,
     [scopedRequests]
   );
 
@@ -869,6 +915,9 @@ export function RequestTrackerApp({
       ) {
         return false;
       }
+      if (statusFilter === "ActiveChats" && (r.messageCount ?? 0) === 0) {
+        return false;
+      }
       if (statusFilter === "Unscheduled") {
         if (canSeeAllTeams) {
           if (
@@ -890,7 +939,8 @@ export function RequestTrackerApp({
         statusFilter !== "Open" &&
         statusFilter !== "Unscheduled" &&
         statusFilter !== "NeedsAttention" &&
-        statusFilter !== "Compliance"
+        statusFilter !== "Compliance" &&
+        statusFilter !== "ActiveChats"
       ) {
         if (!canSeeAllTeams) {
           if (getRequesterStage(r) !== statusFilter) return false;
@@ -1228,8 +1278,11 @@ export function RequestTrackerApp({
           notificationWebhookConfigured={notificationWebhookConfigured}
           emailNotificationsConfigured={emailNotificationsConfigured}
           emailNotificationsEnabled={emailNotificationsEnabled}
+          emailProviderName={emailProviderName}
           savingEmailPref={savingEmailPref}
           sendingTestEmail={sendingTestEmail}
+          testEmailStatus={testEmailStatus}
+          onClearTestEmailStatus={() => setTestEmailStatus(null)}
           onToggleEmailNotifications={(enabled) =>
             void handleToggleEmailNotifications(enabled)
           }
@@ -1337,7 +1390,9 @@ export function RequestTrackerApp({
               }
               today={today}
               activePersona={activePersona}
-              onOpenRequest={(req) => openRequest(req, false)}
+              selectedTeam={selectedTeam}
+              onOpenRequest={(req) => openRequest(req, false, "overview")}
+              onOpenRequestChat={(req) => openRequest(req, false, "chat")}
               onNavigateAttention={() => {
                 setActiveNav(defaultRequestsNav);
                 setStatusFilter("NeedsAttention");
@@ -1416,6 +1471,9 @@ export function RequestTrackerApp({
                       </option>
                       <option value="Compliance">
                         Compliance check ({scopedCounts.compliance})
+                      </option>
+                      <option value="ActiveChats">
+                        Active chats ({activeChatCount})
                       </option>
                       <option value="Unscheduled">
                         Status: Not scheduled yet
@@ -1581,6 +1639,7 @@ export function RequestTrackerApp({
         request={activeRequest}
         allRequests={scopedRequests}
         initialMode={drawerMode}
+        initialTab={drawerTab}
         activePersona={activePersona}
         onClose={closeRequest}
         onUpdated={handleUpdated}

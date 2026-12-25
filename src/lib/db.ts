@@ -22,7 +22,7 @@ const globalForDb = globalThis as unknown as {
   __requestTrackerDemoSchemaVersion?: number;
 };
 
-const SCHEMA_VERSION = 17;
+const SCHEMA_VERSION = 18;
 
 const DEMO_SEED_ID_MAP: Record<string, string> = {
   "ops-rashida": "demo-rashida-ops",
@@ -147,6 +147,7 @@ export async function initSchema(
       released_at TEXT,
       release_note TEXT,
       displaced_by_id TEXT,
+      related_request_id TEXT,
       request_type TEXT NOT NULL DEFAULT 'feature',
       request_details_json TEXT
     );
@@ -247,6 +248,25 @@ export async function initSchema(
 
     CREATE INDEX IF NOT EXISTS idx_request_attachments_request_id
       ON request_attachments(request_id);
+
+    CREATE TABLE IF NOT EXISTS request_messages (
+      id TEXT PRIMARY KEY,
+      request_id TEXT NOT NULL,
+      sender_id TEXT NOT NULL,
+      sender_name TEXT NOT NULL,
+      sender_role TEXT NOT NULL,
+      sender_label TEXT NOT NULL,
+      body TEXT NOT NULL,
+      message_type TEXT NOT NULL DEFAULT 'message',
+      action_required INTEGER NOT NULL DEFAULT 0,
+      resolved_at TEXT,
+      attachment_ids_json TEXT NOT NULL DEFAULT '[]',
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (request_id) REFERENCES requests(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_request_messages_request_id
+      ON request_messages(request_id);
   `);
 
   // Idempotent column migrations for existing databases
@@ -262,6 +282,7 @@ export async function initSchema(
     ["compliance_screened_at", "TEXT"],
     ["request_type", "TEXT NOT NULL DEFAULT 'feature'"],
     ["request_details_json", "TEXT"],
+    ["related_request_id", "TEXT"],
   ];
 
   if (isPg) {
@@ -781,6 +802,52 @@ async function seedData(
         ]
       );
     }
+
+    if (isDemo) {
+      const sampleReq = SEED_REQUESTS.find((r) => r.team === "Ops" && r.status !== "Done" && r.status !== "Declined" && r.status !== "Withdrawn") ?? SEED_REQUESTS[0];
+      if (sampleReq) {
+        const msgTime1 = new Date(Date.now() - 1000 * 60 * 60 * 24).toISOString();
+        const msgTime2 = new Date(Date.now() - 1000 * 60 * 60 * 23).toISOString();
+        await tx.execute(
+          `INSERT INTO request_messages (
+            id, request_id, sender_id, sender_name, sender_role, sender_label,
+            body, message_type, action_required, resolved_at, attachment_ids_json, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, '[]', ?)
+          ON CONFLICT(id) DO NOTHING`,
+          [
+            `demo-msg-${sampleReq.id}-1`,
+            sampleReq.id,
+            resolveSeedUserId("product-sarah", true),
+            "Sarah Chen",
+            "engineering",
+            "Engineering / Product",
+            "Thanks for submitting this! Before we scope it for the next sprint, could you upload a sample template or screenshot of the current workflow you're replacing?",
+            "follow_up_request",
+            1,
+            msgTime1,
+          ]
+        );
+        await tx.execute(
+          `INSERT INTO request_messages (
+            id, request_id, sender_id, sender_name, sender_role, sender_label,
+            body, message_type, action_required, resolved_at, attachment_ids_json, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, '[]', ?)
+          ON CONFLICT(id) DO NOTHING`,
+          [
+            `demo-msg-${sampleReq.id}-2`,
+            sampleReq.id,
+            "vitara-ai",
+            "Vitara AI",
+            "ai",
+            "AI Assistant",
+            `Summary for ${sampleReq.id}: Current stage is **${sampleReq.status}**. There is 1 open follow-up from Engineering asking for a sample template/screenshot. Reply here with the file attached and I can summarize the updated scope for the team.`,
+            "ai_summary",
+            0,
+            msgTime2,
+          ]
+        );
+      }
+    }
   });
 }
 
@@ -919,6 +986,7 @@ export async function resetDatabase(options?: {
   const db = isDemo ? await getDemoDb() : await getDb();
 
   await db.transaction(async (tx) => {
+    await tx.execRaw("DELETE FROM request_messages;");
     await tx.execRaw("DELETE FROM conversation_messages;");
     await tx.execRaw("DELETE FROM notifications;");
     await tx.execRaw("DELETE FROM request_attachments;");

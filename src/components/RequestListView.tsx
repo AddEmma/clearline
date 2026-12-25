@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { ChevronLeft, ChevronRight, Edit3, Paperclip, SearchX } from "lucide-react";
+import { ChevronLeft, ChevronRight, Edit3, MessageSquare, Paperclip, SearchX } from "lucide-react";
 import { canViewAllTeams, formatShortDate } from "@/lib/rules";
 import type { Persona, RequestRecord } from "@/lib/types";
 import {
@@ -20,7 +20,11 @@ interface RequestListViewProps {
   requests: RequestRecord[];
   selectedId: string | null;
   activePersona: Persona;
-  onSelectRequest: (req: RequestRecord, openTriage?: boolean) => void;
+  onSelectRequest: (
+    req: RequestRecord,
+    openTriage?: boolean,
+    tab?: "overview" | "chat"
+  ) => void;
   hasActiveFilters: boolean;
   onClearFilters: () => void;
 }
@@ -230,6 +234,38 @@ export function RequestListView({
                     />
                   )}
                   <div className="flex flex-wrap items-center gap-1">
+                    {(req.messageCount ?? 0) > 0 && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onSelectRequest(req, false, "chat");
+                        }}
+                        title={
+                          (req.pendingFollowUpCount ?? 0) > 0
+                            ? "Open group chat — follow-up awaiting response"
+                            : `Open group chat (${req.messageCount} ${req.messageCount === 1 ? "message" : "messages"})`
+                        }
+                        className={`inline-flex h-5 cursor-pointer items-center gap-1 rounded-full border px-2 text-[10px] font-semibold leading-none transition-colors ${
+                          (req.pendingFollowUpCount ?? 0) > 0
+                            ? "border-[var(--amber-border)] bg-[var(--amber-bg)] text-[var(--amber-text)] hover:brightness-95"
+                            : "border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-text)] hover:border-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--accent-fg)]"
+                        }`}
+                      >
+                        {(req.pendingFollowUpCount ?? 0) > 0 && (
+                          <span
+                            className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-amber-500"
+                            aria-hidden="true"
+                          />
+                        )}
+                        <MessageSquare className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                        <span className="whitespace-nowrap">
+                          {(req.pendingFollowUpCount ?? 0) > 0
+                            ? `Follow-up · ${req.messageCount}`
+                            : `Chat · ${req.messageCount}`}
+                        </span>
+                      </button>
+                    )}
                     {req.needsUpdate && <UpdateNeededBadge compact />}
                     <ComplianceBadge status={req.complianceStatus} />
                   </div>
@@ -347,6 +383,38 @@ export function RequestListView({
                       size="xs"
                     />
                   )}
+                  {(req.messageCount ?? 0) > 0 && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSelectRequest(req, false, "chat");
+                      }}
+                      title={
+                        (req.pendingFollowUpCount ?? 0) > 0
+                          ? "Open group chat — follow-up awaiting response"
+                          : `Open group chat (${req.messageCount} ${req.messageCount === 1 ? "message" : "messages"})`
+                      }
+                      className={`inline-flex h-5 cursor-pointer items-center gap-1 rounded-full border px-2 text-[10px] font-semibold leading-none transition-colors ${
+                        (req.pendingFollowUpCount ?? 0) > 0
+                          ? "border-[var(--amber-border)] bg-[var(--amber-bg)] text-[var(--amber-text)] hover:brightness-95"
+                          : "border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-text)] hover:border-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--accent-fg)]"
+                      }`}
+                    >
+                      {(req.pendingFollowUpCount ?? 0) > 0 && (
+                        <span
+                          className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-amber-500"
+                          aria-hidden="true"
+                        />
+                      )}
+                      <MessageSquare className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                      <span className="whitespace-nowrap">
+                        {(req.pendingFollowUpCount ?? 0) > 0
+                          ? `Follow-up · ${req.messageCount}`
+                          : `Chat · ${req.messageCount}`}
+                      </span>
+                    </button>
+                  )}
                   {req.needsUpdate && <UpdateNeededBadge compact />}
                   <ComplianceBadge status={req.complianceStatus} />
                 </div>
@@ -446,6 +514,38 @@ export function RequestListView({
                       releasedAt={req.releasedAt}
                       size="xs"
                     />
+                  )}
+                  {(req.messageCount ?? 0) > 0 && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSelectRequest(req, false, "chat");
+                      }}
+                      title={
+                        (req.pendingFollowUpCount ?? 0) > 0
+                          ? "Open group chat — follow-up awaiting response"
+                          : `Open group chat (${req.messageCount} ${req.messageCount === 1 ? "message" : "messages"})`
+                      }
+                      className={`inline-flex h-5 cursor-pointer items-center gap-1 rounded-full border px-2 text-[10px] font-semibold leading-none transition-colors ${
+                        (req.pendingFollowUpCount ?? 0) > 0
+                          ? "border-[var(--amber-border)] bg-[var(--amber-bg)] text-[var(--amber-text)] hover:brightness-95"
+                          : "border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-text)] hover:border-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--accent-fg)]"
+                      }`}
+                    >
+                      {(req.pendingFollowUpCount ?? 0) > 0 && (
+                        <span
+                          className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-amber-500"
+                          aria-hidden="true"
+                        />
+                      )}
+                      <MessageSquare className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                      <span className="whitespace-nowrap">
+                        {(req.pendingFollowUpCount ?? 0) > 0
+                          ? `Follow-up · ${req.messageCount}`
+                          : `Chat · ${req.messageCount}`}
+                      </span>
+                    </button>
                   )}
                   {req.needsUpdate && <UpdateNeededBadge compact />}
                   <ComplianceBadge status={req.complianceStatus} />

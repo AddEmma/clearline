@@ -15,6 +15,8 @@ import {
   Edit3,
   FileText,
   GitBranch,
+  Loader2,
+  MessageSquare,
   Paperclip,
   Rocket,
   ShieldAlert,
@@ -24,8 +26,12 @@ import {
   X,
 } from "lucide-react";
 import {
+  ATTACHMENT_ACCEPT_ATTR,
   INLINE_SAFE_MIME_TYPES,
+  MAX_ATTACHMENTS_PER_REQUEST,
+  MAX_ATTACHMENT_BYTES,
   formatFileSize,
+  isAllowedAttachment,
 } from "@/lib/attachments";
 import {
   COMPLIANCE_STATUS_META,
@@ -63,6 +69,7 @@ import {
   TimingBadge,
 } from "./StatusBadges";
 import { TimingJourneyStrip } from "./TimingJourneyStrip";
+import { RequestChatPanel } from "./RequestChatPanel";
 
 export interface RequestDetailTourState {
   embedded?: boolean;
@@ -89,6 +96,7 @@ interface RequestDetailDrawerProps {
   request: RequestRecord | null;
   allRequests: RequestRecord[];
   initialMode?: "overview" | "triage";
+  initialTab?: "overview" | "chat";
   presetDecline?: boolean;
   activePersona: Persona;
   onClose: () => void;
@@ -164,6 +172,7 @@ export function RequestDetailDrawer({
   request,
   allRequests,
   initialMode = "overview",
+  initialTab = "overview",
   presetDecline = false,
   activePersona,
   onClose,
@@ -173,6 +182,10 @@ export function RequestDetailDrawer({
   tourState,
 }: RequestDetailDrawerProps) {
   const [mode, setMode] = useState<"overview" | "triage">("overview");
+  const [activeTab, setActiveTab] = useState<"overview" | "chat">(initialTab);
+  const [uploadingFile, setUploadingFile] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const overviewFileInputRef = useRef<HTMLInputElement | null>(null);
   const [copied, setCopied] = useState(false);
   const [discoveryOpen, setDiscoveryOpen] = useState(true);
   const [historyOpen, setHistoryOpen] = useState(true);
@@ -214,6 +227,8 @@ export function RequestDetailDrawer({
     const current = latestRequestRef.current;
     if (!current || !requestId) return;
     setMode(isProduct && initialMode === "triage" ? "triage" : "overview");
+    setActiveTab(initialTab);
+    setUploadError(null);
     setDiscoveryOpen(true);
     setHistoryOpen(true);
     const nextStatus = presetDecline ? "Declined" : current.status;
@@ -250,7 +265,7 @@ export function RequestDetailDrawer({
     setError(null);
     leftScrollRef.current?.scrollTo({ top: 0 });
     rightScrollRef.current?.scrollTo({ top: 0 });
-  }, [requestId, initialMode, presetDecline, isProduct]);
+  }, [requestId, initialMode, initialTab, presetDecline, isProduct]);
 
   useEffect(() => {
     if (!isProduct && mode === "triage") {
@@ -299,6 +314,48 @@ export function RequestDetailDrawer({
   const open = isOpenStatus(request.status);
   const isOwner = request.requesterId === activePersona.id;
   const canWithdraw = open && isOwner && activePersona.role === "requester";
+  const canUploadOverview =
+    open && (isProduct || (isOwner && activePersona.role === "requester"));
+
+  async function handleOverviewFileUpload(fileList: FileList | null) {
+    if (!request || !fileList || fileList.length === 0) return;
+    setUploadError(null);
+    const files = Array.from(fileList);
+    if (request.attachments.length + files.length > MAX_ATTACHMENTS_PER_REQUEST) {
+      setUploadError(`Maximum ${MAX_ATTACHMENTS_PER_REQUEST} files allowed per request.`);
+      return;
+    }
+    for (const f of files) {
+      if (f.size > MAX_ATTACHMENT_BYTES) {
+        setUploadError(`"${f.name}" exceeds the 5 MB limit.`);
+        return;
+      }
+      if (!isAllowedAttachment(f.name, f.type)) {
+        setUploadError(`File type not allowed for "${f.name}".`);
+        return;
+      }
+    }
+    setUploadingFile(true);
+    try {
+      const fd = new FormData();
+      for (const f of files) fd.append("files", f);
+      const res = await fetch(
+        `/api/requests/${encodeURIComponent(request.id)}/attachments`,
+        { method: "POST", body: fd }
+      );
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.request) {
+        setUploadError(data?.error || "Could not upload file(s).");
+        return;
+      }
+      onUpdated(data.request as RequestRecord);
+    } catch {
+      setUploadError("Network error while uploading file(s).");
+    } finally {
+      setUploadingFile(false);
+      if (overviewFileInputRef.current) overviewFileInputRef.current.value = "";
+    }
+  }
 
   const isClosedTarget =
     status === "Done" || status === "Declined" || status === "Withdrawn";
@@ -1687,6 +1744,77 @@ export function RequestDetailDrawer({
               {request.title}
             </h2>
 
+            {/* Connected Request Link */}
+            {request.relatedRequestId && (
+              <div className="-mt-3 flex flex-wrap items-center gap-2 text-xs">
+                <button
+                  type="button"
+                  onClick={() => onNavigateRequest(request.relatedRequestId!)}
+                  className="inline-flex items-center gap-1 rounded-md border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2 py-0.5 font-medium text-[var(--accent-text)] transition-colors hover:brightness-95"
+                >
+                  <GitBranch className="h-3 w-3" aria-hidden="true" />
+                  <span>Connected to {request.relatedRequestId}</span>
+                  <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
+                </button>
+              </div>
+            )}
+
+            {/* Overview / Group Chat Tab Bar */}
+            <div
+              role="tablist"
+              aria-label="Request detail tabs"
+              className="inline-flex items-center gap-1 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)] p-1"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === "overview"}
+                onClick={() => setActiveTab("overview")}
+                className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3.5 text-xs font-medium transition-colors ${
+                  activeTab === "overview"
+                    ? "bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                <span>Overview</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === "chat"}
+                onClick={() => setActiveTab("chat")}
+                className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3.5 text-xs font-medium transition-colors ${
+                  activeTab === "chat"
+                    ? "bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Group Chat</span>
+                {(request.messageCount ?? 0) > 0 && (
+                  <span className="rounded-full bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-[var(--text-secondary)]">
+                    {request.messageCount}
+                  </span>
+                )}
+                {(request.pendingFollowUpCount ?? 0) > 0 && (
+                  <span
+                    className="h-2 w-2 rounded-full bg-amber-500"
+                    title={`${request.pendingFollowUpCount} follow-up awaiting response`}
+                    aria-label={`${request.pendingFollowUpCount} pending follow-up`}
+                  />
+                )}
+              </button>
+            </div>
+
+            {activeTab === "chat" ? (
+              <RequestChatPanel
+                request={request}
+                activePersona={activePersona}
+                onRequestMutated={onUpdated}
+              />
+            ) : (
+            <div className="space-y-6">
+
             {/* First design's numbered circle-node Lifecycle Stepper */}
             <LifecycleStepper
               status={request.status}
@@ -2161,12 +2289,45 @@ export function RequestDetailDrawer({
             })()}
 
             {/* Attachments Section */}
-            {request.attachments && request.attachments.length > 0 && (
+            {((request.attachments && request.attachments.length > 0) || canUploadOverview) && (
               <div className="space-y-2.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)] p-4">
-                <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-muted)]">
-                  <Paperclip className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Attachments ({request.attachments.length})</span>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-muted)]">
+                    <Paperclip className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Attachments ({request.attachments?.length ?? 0})</span>
+                  </div>
+                  {canUploadOverview && (
+                    <>
+                      <input
+                        ref={overviewFileInputRef}
+                        type="file"
+                        multiple
+                        accept={ATTACHMENT_ACCEPT_ATTR}
+                        onChange={(e) => void handleOverviewFileUpload(e.target.files)}
+                        className="hidden"
+                      />
+                      <button
+                        type="button"
+                        disabled={uploadingFile}
+                        onClick={() => overviewFileInputRef.current?.click()}
+                        className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[11px] font-semibold text-[var(--text-primary)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent-text)] disabled:opacity-50"
+                      >
+                        {uploadingFile ? (
+                          <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                        ) : (
+                          <Paperclip className="h-3 w-3" aria-hidden="true" />
+                        )}
+                        <span>{uploadingFile ? "Uploading..." : "Upload file"}</span>
+                      </button>
+                    </>
+                  )}
                 </div>
+                {uploadError && (
+                  <p className="text-[11px]" style={{ color: "var(--rose-text)" }}>
+                    {uploadError}
+                  </p>
+                )}
+                {request.attachments && request.attachments.length > 0 ? (
                 <ul className="space-y-2">
                   {request.attachments.map((att) => {
                     const baseHref = `/api/requests/${encodeURIComponent(request.id)}/attachments/${encodeURIComponent(att.id)}`;
@@ -2221,6 +2382,11 @@ export function RequestDetailDrawer({
                     );
                   })}
                 </ul>
+                ) : (
+                  <p className="text-[11px] text-[var(--text-muted)]">
+                    No files uploaded yet. Attach screenshots, PDFs, or spreadsheets here or in the Group Chat tab.
+                  </p>
+                )}
               </div>
             )}
 
@@ -2307,6 +2473,8 @@ export function RequestDetailDrawer({
                 </section>
               );
             })()}
+            </div>
+            )}
 
           </main>
         </div>

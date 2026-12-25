@@ -3,6 +3,7 @@ import { z } from "zod";
 import { getCurrentSession } from "@/lib/auth";
 import { getDbForUser, isDemoUser } from "@/lib/db";
 import {
+  getActiveEmailProviderName,
   isEmailNotificationConfigured,
   sendTestEmail,
 } from "@/lib/notifyEmail";
@@ -42,6 +43,8 @@ export async function GET() {
       webhookConfigured: isNotificationWebhookConfigured(),
       emailConfigured:
         user.role === "requester" && isEmailNotificationConfigured(),
+      emailProvider:
+        user.role === "requester" ? getActiveEmailProviderName() : null,
       emailNotificationsEnabled:
         user.role === "requester"
           ? user.emailNotificationsEnabled !== false
@@ -166,8 +169,15 @@ export async function POST() {
     });
 
     if (!result.ok) {
+      console.warn(
+        `[email] Test email failed (${result.provider ?? "none"} -> ${user.email}):`,
+        result.error
+      );
       return NextResponse.json(
-        { error: result.error || "Could not send test email." },
+        {
+          error: result.error || "Could not send test email.",
+          provider: result.provider ?? null,
+        },
         { status: 502 }
       );
     }
@@ -176,6 +186,7 @@ export async function POST() {
       ok: true,
       to: user.email,
       id: result.id ?? null,
+      provider: result.provider ?? null,
     });
   } catch (err) {
     console.error("POST /api/notifications failed:", err);

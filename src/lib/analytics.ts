@@ -1,5 +1,11 @@
-import { isOpenStatus } from "./rules";
-import { TEAMS, type RequestRecord, type TeamName } from "./types";
+import { REQUESTER_STAGE_META, getRequesterStage, isOpenStatus } from "./rules";
+import {
+  REQUESTER_STAGES,
+  TEAMS,
+  type RequestRecord,
+  type RequesterDisplayStatus,
+  type TeamName,
+} from "./types";
 
 export interface TeamBreakdownRow {
   team: TeamName;
@@ -9,6 +15,13 @@ export interface TeamBreakdownRow {
   done: number;
   closedOther: number;
   total: number;
+}
+
+export interface StageBreakdownRow {
+  stage: RequesterDisplayStatus;
+  count: number;
+  pct: number;
+  color: string;
 }
 
 export interface TimingShiftItem {
@@ -67,6 +80,8 @@ export interface WorkspaceAnalytics {
     needsUpdate: number;
   };
   teamBreakdown: TeamBreakdownRow[];
+  stageBreakdown: StageBreakdownRow[];
+  pendingFollowUpCount: number;
   medianTriageDays: number | null;
   recentShifts: TimingShiftItem[];
   upcomingReviews: UpcomingReviewItem[];
@@ -254,6 +269,39 @@ export function computeWorkspaceAnalytics(
     });
   }
 
+  const stageCounts = new Map<RequesterDisplayStatus, number>();
+  for (const r of requests) {
+    const st = getRequesterStage(r);
+    stageCounts.set(st, (stageCounts.get(st) ?? 0) + 1);
+  }
+  const orderedStages: RequesterDisplayStatus[] = [
+    ...REQUESTER_STAGES,
+    "Declined",
+    "Withdrawn",
+  ];
+  const stageBreakdown: StageBreakdownRow[] = orderedStages
+    .map((stage) => {
+      const count = stageCounts.get(stage) ?? 0;
+      const color =
+        stage === "Declined"
+          ? "#f43f5e"
+          : stage === "Withdrawn"
+            ? "#94a3b8"
+            : REQUESTER_STAGE_META[stage].dotColor;
+      return {
+        stage,
+        count,
+        pct: totalCount > 0 ? Math.round((count / totalCount) * 100) : 0,
+        color,
+      };
+    })
+    .filter((row) => row.count > 0 || (row.stage !== "Declined" && row.stage !== "Withdrawn"));
+
+  const pendingFollowUpCount = requests.reduce(
+    (sum, r) => sum + (r.pendingFollowUpCount ?? 0),
+    0
+  );
+
   const recentShifts = shiftItems
     .sort((a, b) => b.date.localeCompare(a.date))
     .slice(0, 10);
@@ -289,6 +337,8 @@ export function computeWorkspaceAnalytics(
     totalDecisionUpdates,
     timingBreakdown,
     teamBreakdown,
+    stageBreakdown,
+    pendingFollowUpCount,
     medianTriageDays,
     recentShifts,
     upcomingReviews,

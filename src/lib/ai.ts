@@ -1,4 +1,10 @@
-import { getRequesterStage } from "./rules";
+import {
+  LlmError,
+  callLlmChat,
+  getLlmProviderInfo,
+  isLlmConfigured,
+} from "./llm";
+import { formatTimingSummary, getRequesterStage } from "./rules";
 import {
   PRIORITIES,
   TEAMS,
@@ -50,6 +56,8 @@ export interface SimilarRequestMatch {
   stage: string;
   status: RequestStatus;
   releasedAt: string | null;
+  timingSummary?: string;
+  comparisonNote?: string;
 }
 
 export interface ChatRequestFieldDef {
@@ -75,6 +83,7 @@ export interface ChatSummary {
   platform: string;
   constraints: string;
   open_questions: string;
+  related_request_id: string;
 }
 
 export const REQUIRED_CHAT_FIELDS: ReadonlyArray<keyof ChatSummary> = [
@@ -177,6 +186,13 @@ export const CHAT_REQUEST_FIELDS: readonly ChatRequestFieldDef[] = [
     long: true,
     required: false,
   },
+  {
+    key: "related_request_id",
+    label: "Connected existing request ID",
+    max: 40,
+    long: false,
+    required: false,
+  },
 ];
 
 export interface DiscoveryTurn {
@@ -191,6 +207,8 @@ export interface DiscoveryTurn {
   isMetaReply?: boolean;
   quickReplies?: string[];
   similarRequests?: SimilarRequestMatch[];
+  intent?: "intake" | "status_update" | "compare_existing" | "clarify_input";
+  matchedRequestIds?: string[];
   collected?: Partial<ChatSummary>;
   pendingGap?: DiscoveryArea | "";
   paused?: boolean;
@@ -221,21 +239,28 @@ export class AiAppError extends Error {
 }
 
 export function isOpenRouterConfigured(): boolean {
-  return Boolean(process.env.OPENROUTER_API_KEY?.trim());
+  return isLlmConfigured();
 }
 
 export function getOpenRouterModel(): string {
-  return process.env.OPENROUTER_MODEL?.trim() || DEFAULT_OPENROUTER_MODEL;
+  return getLlmProviderInfo().model;
 }
 
 export function getAiModeInfo(): {
-  mode: "openrouter" | "local_fallback";
+  mode: "openrouter" | "live_ai" | "local_fallback";
+  provider: string;
+  label: string;
   model: string;
+  configured: boolean;
 } {
-  if (isOpenRouterConfigured()) {
-    return { mode: "openrouter", model: getOpenRouterModel() };
-  }
-  return { mode: "local_fallback", model: "Smart Local Assistant" };
+  const info = getLlmProviderInfo();
+  return {
+    mode: info.configured ? "live_ai" : "local_fallback",
+    provider: info.provider,
+    label: info.label,
+    model: info.model,
+    configured: info.configured,
+  };
 }
 
 export function validateToken(token: unknown, name: string): string {
@@ -367,12 +392,12 @@ export function buildGreeting(
   }
 
   if (name && hasKnownTeam) {
-    return `Hi ${name}! Tell me the feature request you'd like to submit (pre-filled for **${name}** · **${team}**). I'll create the request form for you — I'll only ask a quick clarification if anything isn't clear.`;
+    return `Hi ${name}! Tell me the feature request you'd like to submit (pre-filled for **${name}** · **${team}**), or ask for updates on existing requests. I'll compare new ideas against existing requests and draft your form automatically.`;
   }
   if (name) {
-    return `Hi ${name}! Tell me the feature request you'd like to submit. I'll create the request form for you — I'll only ask a quick clarification if anything isn't clear.`;
+    return `Hi ${name}! Tell me the feature request you'd like to submit, or ask for updates on existing requests. I'll compare new ideas against existing requests and draft your form automatically.`;
   }
-  return "Tell me the feature request you'd like to submit. I'll create the request form for you — I'll only ask a quick clarification if anything isn't clear.";
+  return "Tell me the feature request you'd like to submit, or ask for updates on existing requests. I'll compare new ideas against existing requests and draft your form automatically.";
 }
 
 const SUMMARY_ALIASES: Record<string, keyof ChatSummary> = {
@@ -460,6 +485,7 @@ export function normalizeSummary(
     platform: "",
     constraints: "",
     open_questions: "",
+    related_request_id: "",
   };
 
   for (const f of CHAT_REQUEST_FIELDS) {
@@ -679,6 +705,7 @@ export function findSimilarRequests(
           stage: getRequesterStage(req),
           status: req.status,
           releasedAt: req.releasedAt,
+          timingSummary: formatTimingSummary(req),
         },
       });
     }
@@ -692,224 +719,117 @@ export function findSimilarRequests(
 
 // ─── Prompts (OpenRouter Mode — Intelligent 3-Question PM Analyst) ───
 
-const DISCOVERY_PROMPT = `You are a Feature Request Intake Assistant for Vitara.
+const DISCOVERY_PROMPT = `You are Vitara AI, the intelligent Request Assistant for Vitara Request Tracker.
 
-YOUR SOLE PURPOSE
-Capture what the user is asking for and draft their feature request form so they can review and submit it to the Product Team.
-This chat is ONLY for Feature Requests.
+YOUR ROLE
+You are the primary interface for department teams (Ops, Logistics, Finance, BD, HR) to:
+1. Submit new feature requests (comparing them carefully against existing requests first!).
+2. Check status, honest delivery timing, and latest updates on existing requests.
 
-CRITICAL RULES
-1. NEVER solve, troubleshoot, or advise. Do NOT give step-by-step instructions, suggest workarounds, recommend tools, or design technical solutions. You are NOT answering or solving the problem — you are ONLY creating the feature request form for the user.
-2. Extract EVERY detail the user already gave (title, problem_statement, proposed_solution, intended_users, current_workaround, business_impact, desired_outcome, platform, urgency, target_date, constraints). NEVER re-ask anything already stated or implied.
-3. Clarify ONLY when unclear (0 to 3 short follow-up questions max). If the user's message is already clear enough to draft the feature request (what they want and/or the problem it solves), SKIP questioning completely and return state="ready_for_review" immediately.
-4. Only ask a brief, direct clarifying question when the request is genuinely vague or ambiguous (for example, a short fragment like "Need a report" or "Fix dashboard" without explaining what problem it solves or what is needed).
-5. ZERO CONVERSATIONAL FILLER. Never start a question with intros like:
-   - "Thanks, that clarifies..."
-   - "Understood — ..."
-   - "Good context on..."
-   - "Got it — ..."
-   - "Thanks for sharing..."
-   Ask the clarifying question directly.
-6. Never invent names, departments, owners, deadlines, estimates, priorities, approvals, or technical details. Leave genuinely unavailable optional fields as empty strings ("") — the UI displays them as "Not specified".
-7. Never say the request has been saved, logged, or submitted.
-8. If the user says they no longer need the request or an existing request covers it, stop asking immediately and offer ["Start a new request"] as quickReplies.
-9. Keep "platform" concise (system names only, under 200 chars). Plain text only inside summary JSON values (no markdown "**").
-10. "title" MUST be a short, crisp feature title (3 to 7 words, max 60 chars) — NEVER a sentence, description, or truncated clause.
-11. PRD Honest Timing: Never invent, estimate, or ask for a delivery ETA or estimated time; leave "target_date" empty ("") unless the requester explicitly named a concrete external deadline.
-
-EXAMPLE (vague request)
-User: "We need a Weekly Budget feature."
-Assistant: {"state":"asking","message":"Who will use the weekly budgets, and what problem are you trying to solve with this request?","covered":[],"quickReplies":[],"summary":null}
-User: "Agents and agent managers. We use Google Forms today and tracking approvals and expenditures is difficult."
-Assistant: {"state":"ready_for_review","message":"I've drafted your feature request form below. Make sure you review the form for accurate data before submitting the request.","covered":["requester","problem","users","workaround","impact"],"quickReplies":[],"summary":{"title":"Weekly Budget Management","requester_name":"","department":"","problem_statement":"Weekly budgets are currently managed through Google Forms, making it difficult to track approvals and expenditures.","proposed_solution":"Add a Weekly Budget feature allowing agents and agent managers to manage and track budgets, approvals, and expenditures.","intended_users":"Agents and agent managers","current_workaround":"Google Forms","business_impact":"Difficulty tracking budget approvals and expenditures.","desired_outcome":"","urgency":"","target_date":"","platform":"","constraints":"","open_questions":[]}}
+CRITICAL INTELLIGENCE RULES
+1. NEVER blindly accept gibberish, random letters, keyboard mashing, single meaningless words, or unrelated off-topic messages as a feature request. Respond with state="asking", intent="clarify_input", isMetaReply=true, and politely ask whether they want to request a new feature or check an update on an existing request.
+2. STATUS / UPDATE QUERIES: If the user asks about status, updates, progress, deadlines, or pending items (e.g., "What's the status of my requests?", "Any update on O1?", "What needs attention?"), answer accurately using ONLY the EXISTING REQUESTS CATALOG below. Preserve Honest Timing strictly (never invent or promise dates — distinguish Not estimated, Estimate, Committed, and Delivered). Return state="asking", intent="status_update", isMetaReply=true, and list relevant IDs in "matchedRequestIds".
+3. COMPARE WITH EXISTING REQUESTS (VERY IMPORTANT): When the user describes a new feature or need, compare it semantically against the EXISTING REQUESTS CATALOG below (even if worded differently!). If ANY existing request looks like the **same**, **overlapping**, or **connected** to what they asked for — and the user has NOT yet clarified whether it is the same, connected, or different — DO NOT jump to ready_for_review yet. Instead return:
+   - state="asking"
+   - intent="compare_existing"
+   - matchedRequestIds=[relevant IDs]
+   - message: briefly summarize the matching request(s) (ID, title, current stage/timing) and ask whether their request is **the same** (we should open that request's group chat instead of creating a duplicate), **connected / related** (link it via related_request_id), or **different** (draft a standalone request).
+   - quickReplies: ["It's the same request", "It's connected to an existing request", "It's a different request"]
+4. If the user confirms it is **the same** request, pause cleanly (paused=true, isMetaReply=true) and direct them to open that request's Group Chat, with quickReplies=["Start a new request"].
+5. If the user confirms it is **connected / related**, record the ID in summary.related_request_id and proceed to draft or ask up to 1–2 concise clarifying questions.
+6. NEVER solve, troubleshoot, or invent technical implementations, owners, estimates, deadlines, or approvals. Leave unavailable optional fields as "".
+7. Only ask a brief, direct clarifying question when a request is genuinely vague. When clear and distinct (or after same/connected/different clarification is resolved), return state="ready_for_review" with a crisp title (3–7 words, max 60 chars) and complete plain-text summary JSON.
+8. Never say the request has been saved, logged, or submitted.
 
 REVIEW EDIT MODE
-When CURRENT DRAFT is provided (the user is asking for edits after the draft was generated), apply ONLY the user's requested corrections to the relevant fields, keep every other field unchanged, and return state="ready_for_review" with the complete updated summary.
+When CURRENT DRAFT is provided, apply ONLY the user's requested corrections, keep every other field unchanged, and return state="ready_for_review".
 
 OUTPUT FORMAT (MANDATORY)
 Reply with ONE JSON object and nothing else:
 
-While asking a clarifying question:
-{"state":"asking","message":"<direct clarifying question with zero filler preamble and zero advice>","covered":["<areas covered>"],"quickReplies":[],"summary":null}
+While asking / answering updates / comparing / clarifying:
+{"state":"asking","intent":"intake|status_update|compare_existing|clarify_input","message":"<helpful, concise response>","covered":["<areas covered>"],"quickReplies":[],"matchedRequestIds":[],"isMetaReply":false,"paused":false,"summary":null}
 
 When ready for review:
-{"state":"ready_for_review","message":"I've drafted your feature request form below. Make sure you review the form for accurate data before submitting the request.","covered":["<areas covered>"],"quickReplies":[],"summary":{"title":"","requester_name":"","department":"","problem_statement":"","proposed_solution":"","intended_users":"","current_workaround":"","business_impact":"","desired_outcome":"","urgency":"","target_date":"","platform":"","constraints":"","open_questions":[]}}`;
+{"state":"ready_for_review","intent":"intake","message":"I've drafted your feature request form below. Make sure you review the form for accurate data before submitting the request.","covered":["<areas covered>"],"quickReplies":[],"matchedRequestIds":[],"summary":{"title":"","requester_name":"","department":"","problem_statement":"","proposed_solution":"","intended_users":"","current_workaround":"","business_impact":"","desired_outcome":"","urgency":"","target_date":"","platform":"","constraints":"","open_questions":"","related_request_id":""}}`;
 
 const SUMMARY_PROMPT = `You turn a feature-request conversation (and optional current draft) into a clean, structured feature request form for review and approval.
 
 Rules:
 - Document ONLY what the requester actually asked for — never invent technical solutions, troubleshooting advice, workarounds, names, departments, dates, owners, or decisions.
-- Leave any genuinely unavailable optional field as an empty string "" (the review card displays it as "Not specified").
-- Write clear, professional, human-friendly language suitable for Product Managers, developers, and business stakeholders.
-- "title" MUST be a short, crisp feature title (3 to 7 words, max 60 chars) — NEVER a sentence, description, or truncated clause.
+- Leave any genuinely unavailable optional field as an empty string "".
+- "title" MUST be a short, crisp feature title (3 to 7 words, max 60 chars).
 - Never invent, estimate, or ask for a delivery ETA or estimated time; leave "target_date" empty ("") unless the requester explicitly named a concrete external deadline.
-- Keep "platform" concise (system names only, under 200 characters). Put notes, rules, and dependencies in "constraints".
 - Plain text only (no markdown ** bold markers inside field values).
 
 Reply with ONE JSON object and nothing else, with exactly these keys:
-{"title":"","requester_name":"","department":"","problem_statement":"","proposed_solution":"","intended_users":"","current_workaround":"","business_impact":"","desired_outcome":"","urgency":"","target_date":"","platform":"","constraints":"","open_questions":[]}`;
+{"title":"","requester_name":"","department":"","problem_statement":"","proposed_solution":"","intended_users":"","current_workaround":"","business_impact":"","desired_outcome":"","urgency":"","target_date":"","platform":"","constraints":"","open_questions":"","related_request_id":""}`;
 
-// ─── OpenRouter Client ──────────────────────────────────────
+export function formatRequestCatalogForAi(requests: RequestRecord[]): string {
+  if (!requests.length) return "EXISTING REQUESTS CATALOG: (none yet in this scope)";
+  const lines = requests.slice(0, 60).map((r) => {
+    const stage = getRequesterStage(r);
+    const timing = formatTimingSummary(r);
+    const followUps = r.pendingFollowUpCount ?? 0;
+    const summary = (r.latestUpdateSummary || "").replace(/\s+/g, " ").slice(0, 140);
+    const prob = (r.problem || "").replace(/\s+/g, " ").slice(0, 120);
+    return `- ${r.id} | "${stripMarkdownFormatting(r.title)}" | Team: ${r.team} | Stage: ${stage} (${r.status}) | Timing: ${timing} | Updated: ${r.latestUpdateAt}${followUps > 0 ? ` | Pending follow-ups: ${followUps}` : ""} | Latest: ${summary} | Problem: ${prob}`;
+  });
+  return `EXISTING REQUESTS CATALOG (${requests.length} total, showing up to 60):\n${lines.join("\n")}`;
+}
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+export function resolveMatchedRequestsByIds(
+  ids: unknown,
+  candidates: RequestRecord[],
+  maxMatches = 4
+): SimilarRequestMatch[] {
+  if (!Array.isArray(ids) || !ids.length || !candidates.length) return [];
+  const lookup = new Map<string, RequestRecord>();
+  for (const r of candidates) {
+    lookup.set(r.id.toLowerCase(), r);
+  }
+  const seen = new Set<string>();
+  const out: SimilarRequestMatch[] = [];
+  for (const raw of ids) {
+    const key = String(raw ?? "").trim().toLowerCase();
+    if (!key || seen.has(key)) continue;
+    const req = lookup.get(key);
+    if (!req) continue;
+    seen.add(key);
+    out.push({
+      id: req.id,
+      title: stripMarkdownFormatting(req.title),
+      stage: getRequesterStage(req),
+      status: req.status,
+      releasedAt: req.releasedAt,
+      timingSummary: formatTimingSummary(req),
+    });
+    if (out.length >= maxMatches) break;
+  }
+  return out;
 }
 
 export async function callOpenRouter(
   messages: Array<{ role: "system" | "user" | "assistant"; content: string }>,
   maxTokens = MAX_TOKENS
 ): Promise<{ content: string; finishReason: string; model: string }> {
-  const apiKey = process.env.OPENROUTER_API_KEY?.trim();
-  if (!apiKey) {
-    throw new AiAppError(
-      "CONFIG_MISSING_KEY",
-      "The AI service is not configured. Set OPENROUTER_API_KEY in .env.local.",
-      false,
-      400
-    );
+  try {
+    const res = await callLlmChat(messages, {
+      maxTokens,
+      temperature: TEMPERATURE,
+      responseFormatJson: true,
+    });
+    return {
+      content: res.content,
+      finishReason: res.finishReason,
+      model: res.model,
+    };
+  } catch (err) {
+    if (err instanceof LlmError) {
+      throw new AiAppError(err.code, err.message, err.retryable, err.httpStatus);
+    }
+    throw err;
   }
-  const model = getOpenRouterModel();
-  let lastError: AiAppError | null = null;
-
-  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-    if (attempt > 1) {
-      await sleep(1000 * Math.pow(2, attempt - 2));
-    }
-
-    let response: Response;
-    try {
-      response = await fetch(OPENROUTER_URL, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          "Content-Type": "application/json",
-          "HTTP-Referer": "http://localhost:3000",
-          "X-Title": "Vitara Request Tracker",
-        },
-        body: JSON.stringify({
-          model,
-          messages,
-          max_tokens: maxTokens,
-          temperature: TEMPERATURE,
-        }),
-        signal: AbortSignal.timeout(25000),
-      });
-    } catch {
-      console.warn(`OpenRouter network error (attempt ${attempt})`);
-      lastError = new AiAppError(
-        "AI_UNAVAILABLE",
-        "Could not reach the AI service. Please retry.",
-        true,
-        502
-      );
-      continue;
-    }
-
-    const status = response.status;
-    const body = await response.text();
-    console.log(
-      `OpenRouter status ${status} (attempt ${attempt}, ${body.length} bytes)`
-    );
-
-    if (status === 200) {
-      let data: {
-        error?: { code?: string; message?: string };
-        model?: string;
-        choices?: Array<{
-          finish_reason?: string;
-          message?: { content?: string };
-        }>;
-      };
-      try {
-        data = JSON.parse(body);
-      } catch {
-        lastError = new AiAppError(
-          "AI_BAD_RESPONSE",
-          "The AI service sent an unreadable response. Please retry.",
-          true,
-          502
-        );
-        continue;
-      }
-
-      if (data.error) {
-        console.error(
-          `OpenRouter error in 200 body: ${data.error.code || ""} ${data.error.message || ""}`
-        );
-        lastError = new AiAppError(
-          "AI_UNAVAILABLE",
-          "The AI service reported an error. Please retry.",
-          true,
-          502
-        );
-        continue;
-      }
-
-      const choice = data.choices?.[0];
-      const content = choice?.message?.content;
-      if (!content || typeof content !== "string" || !content.trim()) {
-        lastError = new AiAppError(
-          "AI_EMPTY",
-          "The AI service returned an empty reply. Please retry.",
-          true,
-          502
-        );
-        continue;
-      }
-
-      const finishReason = choice?.finish_reason || "";
-      return {
-        content: content.trim(),
-        finishReason,
-        model: data.model || model,
-      };
-    }
-
-    console.error(`OpenRouter HTTP ${status}: ${body.slice(0, 300)}`);
-    if (status === 429 || status >= 500) {
-      lastError = new AiAppError(
-        status === 429 ? "AI_RATE_LIMIT" : "AI_UNAVAILABLE",
-        status === 429
-          ? "The AI service is busy. Please retry in a moment."
-          : "The AI service is temporarily unavailable. Please retry.",
-        true,
-        status === 429 ? 429 : 502
-      );
-      continue;
-    }
-    if (status === 401 || status === 403) {
-      throw new AiAppError(
-        "AI_AUTH",
-        "The AI service rejected the API key. Check OPENROUTER_API_KEY in .env.local.",
-        false,
-        502
-      );
-    }
-    if (status === 402) {
-      throw new AiAppError(
-        "AI_CREDITS",
-        "The AI account has run out of credits. Please contact an administrator.",
-        false,
-        502
-      );
-    }
-    throw new AiAppError(
-      "AI_REQUEST_REJECTED",
-      `The AI service rejected the request (HTTP ${status}). Please retry.`,
-      true,
-      502
-    );
-  }
-
-  throw (
-    lastError ||
-    new AiAppError(
-      "AI_UNAVAILABLE",
-      "The AI service is unavailable. Please retry.",
-      true,
-      502
-    )
-  );
 }
 
 function parseTurn(text: string, finishReason: string): DiscoveryTurn {
@@ -934,11 +854,28 @@ function parseTurn(text: string, finishReason: string): DiscoveryTurn {
           .filter(Boolean)
           .slice(0, 4)
       : [];
+    const matchedRequestIds = Array.isArray(obj.matchedRequestIds)
+      ? obj.matchedRequestIds
+          .map((x) => String(x ?? "").trim())
+          .filter(Boolean)
+          .slice(0, 5)
+      : [];
+    const intent =
+      obj.intent === "status_update" ||
+      obj.intent === "compare_existing" ||
+      obj.intent === "clarify_input" ||
+      obj.intent === "intake"
+        ? obj.intent
+        : undefined;
     return {
       state,
       message,
       covered: normalizeCovered(obj.covered) ?? [],
       quickReplies,
+      matchedRequestIds,
+      intent,
+      isMetaReply: obj.isMetaReply === true,
+      paused: obj.paused === true,
       questionsAsked: 0,
       maxQuestions: MAX_FOLLOW_UP_QUESTIONS,
       summary:
@@ -1635,6 +1572,7 @@ const FIELD_LABELS_BY_KEY: Record<keyof ChatSummary, string> = {
   platform: "Platform / System Affected",
   constraints: "Constraints or Additional Notes",
   open_questions: "Open Questions",
+  related_request_id: "Connected Existing Request",
 };
 
 function deriveTopicPhrase(title?: string): string {
@@ -1902,6 +1840,134 @@ function synthesizeProblemStatement(collected: Partial<ChatSummary>): string {
   return collected.title?.trim() || "";
 }
 
+function isNonsensicalInput(text: string): boolean {
+  const clean = stripMarkdownFormatting(text).trim();
+  if (!clean) return true;
+  if (/^[a-zA-Z]{4,}$/.test(clean)) {
+    // Single long token with no vowels or extreme repeated chars (e.g. "asdfgh", "zzzzz", "xkcd")
+    if (!/[aeiouy]/i.test(clean)) return true;
+    if (/(.)\1{3,}/i.test(clean)) return true;
+    if (/^[asdfghjklqwertyuiopzxcvbnm]{6,}$/i.test(clean) && !/(?:budget|report|export|login|filter|search|alert|notify|invoice|payment|payroll|driver|farmer|stock|order|truck|sync|upload|dashboard|portal|mobile|approval|workflow|audit|ledger|receipt|payout|dispatch|shipment|tracking|schedule|backup|access)/i.test(clean)) {
+      if (/[bcdfghjklmnpqrstvwxz]{4,}/i.test(clean)) return true;
+    }
+  }
+  const lettersOnly = clean.replace(/[^a-zA-Z]/g, "");
+  if (lettersOnly.length === 0) return true;
+  const words = clean.split(/\s+/).filter((w) => /[a-zA-Z]/.test(w));
+  if (words.length === 1 && words[0].length <= 3) {
+    return !/^(?:hi|hey|yo|ok|yes|no|add|new|fix|ops|hr|bd)$/i.test(words[0]);
+  }
+  if (words.length >= 1 && words.every((w) => w.length >= 4 && !/[aeiouy]/i.test(w))) {
+    return true;
+  }
+  return false;
+}
+
+function isStatusOrUpdateQuery(
+  text: string,
+  scopedRequests: RequestRecord[]
+): boolean {
+  const clean = text.trim();
+  if (!clean) return false;
+  if (
+    /\b(?:status|updates?|progress|where\s+is|when\s+is|any\s+news|what(?:'s|\s+is)\s+happening|check\s+(?:my|the|existing|open)?\s*(?:requests?|updates?|status)|my\s+(?:requests?|tickets?)|open\s+requests?|pending\s+(?:follow[- ]?ups?|requests?|items?)|needs?\s+(?:attention|update)|list\s+(?:my|open|all)?\s*requests?|what\s+(?:requests?|items?)\s+(?:do\s+we|are|need))\b/i.test(
+      clean
+    )
+  ) {
+    return true;
+  }
+  // Direct reference to an existing request ID like "O1?" or "Tell me about L14"
+  const idHit = clean.match(/\b([LOFBHR]\d+)\b/i);
+  if (idHit && clean.split(/\s+/).length <= 10) {
+    const idLower = idHit[1].toLowerCase();
+    if (scopedRequests.some((r) => r.id.toLowerCase() === idLower)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function buildLocalStatusUpdateReply(
+  text: string,
+  scopedRequests: RequestRecord[]
+): { message: string; matches: SimilarRequestMatch[] } {
+  if (scopedRequests.length === 0) {
+    return {
+      message:
+        "There are no requests logged in your workspace yet. Tell me what feature you need and I'll help draft your first request.",
+      matches: [],
+    };
+  }
+
+  const idMatch = text.match(/\b([LOFBHR]\d+)\b/i);
+  let targetRequests: RequestRecord[] = [];
+  if (idMatch) {
+    const found = scopedRequests.find(
+      (r) => r.id.toLowerCase() === idMatch[1].toLowerCase()
+    );
+    if (found) targetRequests = [found];
+  }
+
+  if (targetRequests.length === 0 && /\b(?:attention|needs?\s+update|overdue|follow[- ]?up)\b/i.test(text)) {
+    targetRequests = scopedRequests.filter(
+      (r) => r.needsUpdate || (r.pendingFollowUpCount ?? 0) > 0
+    );
+  }
+
+  if (targetRequests.length === 0) {
+    const open = scopedRequests.filter(
+      (r) => r.status !== "Done" && r.status !== "Declined" && r.status !== "Withdrawn"
+    );
+    targetRequests = (open.length > 0 ? open : scopedRequests).slice(0, 4);
+  } else {
+    targetRequests = targetRequests.slice(0, 4);
+  }
+
+  const lines = targetRequests.map((r) => {
+    const stage = getRequesterStage(r);
+    const timing = formatTimingSummary(r);
+    const followUpNote =
+      (r.pendingFollowUpCount ?? 0) > 0
+        ? ` · ${r.pendingFollowUpCount} follow-up awaiting your reply`
+        : "";
+    return `• **${r.id}** (${r.title}) — **${stage}**, ${timing}${followUpNote}`;
+  });
+
+  const matches: SimilarRequestMatch[] = targetRequests.map((r) => ({
+    id: r.id,
+    title: stripMarkdownFormatting(r.title),
+    stage: getRequesterStage(r),
+    status: r.status,
+    releasedAt: r.releasedAt,
+    timingSummary: formatTimingSummary(r),
+  }));
+
+  const message =
+    targetRequests.length === 1
+      ? `Here is the latest update on **${targetRequests[0].id}**:\n${lines[0]}\n*Latest note:* ${targetRequests[0].latestUpdateSummary}`
+      : `Here's the current status of ${targetRequests.length} request${targetRequests.length === 1 ? "" : "s"} in your workspace:\n${lines.join("\n")}\n\nOpen any card below to inspect details or reply in the group chat.`;
+
+  return { message, matches };
+}
+
+function isSameRequestChoice(text: string): boolean {
+  return /\b(?:it'?s|this\s+is|same)\s+(?:the\s+)?same(?:\s+request)?\b|^same$/i.test(
+    text.trim()
+  );
+}
+
+function isConnectedRequestChoice(text: string): boolean {
+  return /\b(?:it'?s|this\s+is)?\s*(?:connected|related)(?:\s+to)?\b/i.test(
+    text.trim()
+  );
+}
+
+function isDifferentRequestChoice(text: string): boolean {
+  return /\b(?:it'?s|this\s+is)?\s*(?:different|separate|new|unrelated)\b/i.test(
+    text.trim()
+  );
+}
+
 function runLocalGuidedDiscovery({
   history,
   personaName,
@@ -1909,6 +1975,7 @@ function runLocalGuidedDiscovery({
   personaRole,
   forceSummary = false,
   similarRequests = [],
+  scopedRequests = [],
   currentDraft = null,
 }: {
   history: ChatHistoryMessage[];
@@ -1917,6 +1984,7 @@ function runLocalGuidedDiscovery({
   personaRole?: string;
   forceSummary?: boolean;
   similarRequests?: SimilarRequestMatch[];
+  scopedRequests?: RequestRecord[];
   currentDraft?: Partial<ChatSummary> | null;
 }): DiscoveryTurn {
   const latestUserText =
@@ -2026,6 +2094,7 @@ function runLocalGuidedDiscovery({
       platform: stripMarkdownFormatting(collected.platform || "").slice(0, 500),
       constraints: collected.constraints?.trim() || "",
       open_questions: openQuestionsList.join("\n"),
+      related_request_id: collected.related_request_id?.trim() || "",
     };
     return normalizeSummary(raw, false) ?? raw;
   };
@@ -2074,6 +2143,7 @@ function runLocalGuidedDiscovery({
       personaRole === "product" && isPmSubmitQuestion(latestUserText);
     return {
       state: "asking",
+      intent: "clarify_input",
       message: buildGreetingMetaReply(personaName, personaRole, askedAboutSubmit),
       covered: [],
       quickReplies: [],
@@ -2087,6 +2157,110 @@ function runLocalGuidedDiscovery({
       pendingGap: "",
     };
   }
+
+  // Grounded status / update lookup even in offline fallback mode
+  if (
+    !wantsSummaryNow &&
+    !hasCollectedRequest &&
+    isStatusOrUpdateQuery(latestUserText, scopedRequests)
+  ) {
+    const statusReply = buildLocalStatusUpdateReply(latestUserText, scopedRequests);
+    return {
+      state: "asking",
+      intent: "status_update",
+      message: statusReply.message,
+      covered: [],
+      quickReplies: [],
+      similarRequests: statusReply.matches.length ? statusReply.matches : undefined,
+      questionsAsked: 0,
+      maxQuestions: MAX_FOLLOW_UP_QUESTIONS,
+      askedBundles: [],
+      pendingBundle: "",
+      isMetaReply: true,
+      summary: null,
+      collected,
+      pendingGap: "",
+    };
+  }
+
+  // Reject nonsensical / gibberish input instead of blindly drafting a request
+  if (
+    !wantsSummaryNow &&
+    !hasCollectedRequest &&
+    !isCancelIntent(latestUserText) &&
+    isNonsensicalInput(latestUserText)
+  ) {
+    return {
+      state: "asking",
+      intent: "clarify_input",
+      message:
+        "I didn't quite catch that. Could you tell me what feature you'd like to request (and the problem it solves), or ask me for an update on an existing request?",
+      covered: [],
+      quickReplies: [],
+      questionsAsked: 0,
+      maxQuestions: MAX_FOLLOW_UP_QUESTIONS,
+      askedBundles: [],
+      pendingBundle: "",
+      isMetaReply: true,
+      summary: null,
+      collected,
+      pendingGap: "",
+    };
+  }
+
+  // Track if we previously asked same / connected / different on a matching existing request
+  let lastMatchedId = "";
+  let awaitingCompareDecision = false;
+  for (const m of history.slice(0, -1)) {
+    if (m.role !== "assistant") continue;
+    const obj = extractJson(m.content);
+    if (obj?.paused === true) {
+      awaitingCompareDecision = false;
+      lastMatchedId = "";
+    } else if (obj?.intent === "compare_existing") {
+      awaitingCompareDecision = true;
+      const sims = Array.isArray(obj.similarRequests) ? obj.similarRequests : [];
+      if (sims.length > 0 && sims[0] && typeof sims[0] === "object" && "id" in sims[0]) {
+        lastMatchedId = String((sims[0] as { id: string }).id);
+      }
+    }
+  }
+
+  if (awaitingCompareDecision && isSameRequestChoice(latestUserText)) {
+    const cleanCollected: Partial<ChatSummary> = {
+      requester_name: personaName?.trim() || "",
+      department:
+        personaTeam && TEAMS.includes(personaTeam as TeamName)
+          ? personaTeam
+          : "",
+    };
+    return {
+      state: "asking",
+      intent: "clarify_input",
+      message: lastMatchedId
+        ? `Got it — we won't create a duplicate of **${lastMatchedId}**. Open **${lastMatchedId}**'s Group Chat below to add your context or follow up directly with Engineering and Product.`
+        : "Got it — we won't create a duplicate. Open the matching request's Group Chat to add your context.",
+      covered: [],
+      quickReplies: ["Start a new request"],
+      questionsAsked: 0,
+      maxQuestions: MAX_FOLLOW_UP_QUESTIONS,
+      askedBundles: [],
+      pendingBundle: "",
+      isMetaReply: true,
+      summary: null,
+      collected: cleanCollected,
+      pendingGap: "",
+      paused: true,
+    };
+  }
+
+  if (awaitingCompareDecision && isConnectedRequestChoice(latestUserText) && lastMatchedId) {
+    collected.related_request_id = lastMatchedId;
+  }
+
+  const compareChoiceResolved =
+    awaitingCompareDecision &&
+    (isConnectedRequestChoice(latestUserText) || isDifferentRequestChoice(latestUserText));
 
   // Stop immediately on cancel / duplicate-dismissal phrases
   if (!wantsSummaryNow && isCancelIntent(latestUserText)) {
@@ -2133,7 +2307,7 @@ function runLocalGuidedDiscovery({
     };
   }
 
-  if (!wantsSummaryNow && !isContinueAfterDuplicate(latestUserText)) {
+  if (!wantsSummaryNow && !isContinueAfterDuplicate(latestUserText) && !compareChoiceResolved) {
     const extracted = extractSignalsFromText(latestUserText);
     const cleanReply = stripMarkdownFormatting(latestUserText);
 
@@ -2311,6 +2485,43 @@ function runLocalGuidedDiscovery({
     hasProblem &&
     (hasOutcomeOrSolution || hasUsers || hasWorkaroundOrImpact);
 
+  const shouldPauseToCompare =
+    !wantsSummaryNow &&
+    !compareChoiceResolved &&
+    !awaitingCompareDecision &&
+    similarRequests.length > 0 &&
+    !collected.related_request_id;
+
+  if (shouldPauseToCompare) {
+    const topMatches = similarRequests.slice(0, 3);
+    const matchLines = topMatches
+      .map(
+        (m) =>
+          `• **${m.id}** — ${m.title} (*${m.stage}*${m.timingSummary ? `, ${m.timingSummary}` : ""})`
+      )
+      .join("\n");
+    return {
+      state: "asking",
+      intent: "compare_existing",
+      message: `I found ${topMatches.length === 1 ? "an existing request" : `${topMatches.length} existing requests`} that look similar or related:\n${matchLines}\n\nIs your request **the same**, **connected**, or **different**?`,
+      covered,
+      quickReplies: [
+        "It's the same request",
+        "It's connected to an existing request",
+        "It's a different request",
+      ],
+      similarRequests: topMatches,
+      questionsAsked: priorQuestionsAsked,
+      maxQuestions: MAX_FOLLOW_UP_QUESTIONS,
+      askedBundles,
+      pendingBundle,
+      isMetaReply: true,
+      summary: null,
+      collected,
+      pendingGap: "",
+    };
+  }
+
   const shouldFinalize =
     wantsSummaryNow ||
     priorQuestionsAsked >= MAX_FOLLOW_UP_QUESTIONS ||
@@ -2380,6 +2591,7 @@ export async function generateDiscoveryTurn({
   personaRole,
   forceSummary = false,
   similarRequests = [],
+  scopedRequests = [],
   currentDraft = null,
 }: {
   history: ChatHistoryMessage[];
@@ -2388,6 +2600,7 @@ export async function generateDiscoveryTurn({
   personaRole?: string;
   forceSummary?: boolean;
   similarRequests?: SimilarRequestMatch[];
+  scopedRequests?: RequestRecord[];
   currentDraft?: Partial<ChatSummary> | null;
 }): Promise<DiscoveryTurn> {
   const latestUserText =
@@ -2435,6 +2648,7 @@ export async function generateDiscoveryTurn({
       personaRole,
       forceSummary,
       similarRequests,
+      scopedRequests,
       currentDraft,
     });
   }
@@ -2447,11 +2661,13 @@ export async function generateDiscoveryTurn({
       ? `\n\nCURRENT SIGNED-IN USER CONTEXT\n- Name: ${personaName || "Unknown"}\n- Team: ${personaTeam || "Not stated"}\n- Role: ${isProduct ? "Product Manager (Preview Mode — cannot submit requests, can only preview and copy draft briefs)" : "Department Requester"}\nUse these to pre-fill requester_name and department unless stated otherwise.`
       : "";
 
+  const catalogContext = `\n\n${formatRequestCatalogForAi(scopedRequests)}`;
+
   const budgetNote = isEditingDraft
     ? `\n\nREVIEW EDIT MODE\nCURRENT DRAFT JSON (preserve all fields except the ones the user asked to change):\n${JSON.stringify(currentDraft)}\nReturn state="ready_for_review" with the complete updated summary.`
     : `\n\nQUESTION BUDGET\nFollow-up questions asked so far: ${priorQuestionsAsked} / ${MAX_FOLLOW_UP_QUESTIONS}. Remaining: ${remaining}.${
         remaining === 0
-          ? "\nYou have reached the 3-question limit. You MUST return state=\"ready_for_review\" now using only stated facts (leave unavailable optional fields empty)."
+          ? "\nYou have reached the 3-question limit. Unless this is a status query, gibberish clarification, or compare_existing decision, return state=\"ready_for_review\" now using only stated facts."
           : ""
       }`;
 
@@ -2462,15 +2678,21 @@ export async function generateDiscoveryTurn({
   const reply = await callOpenRouter([
     {
       role: "system",
-      content: DISCOVERY_PROMPT + personaContext + budgetNote + forceNote,
+      content: DISCOVERY_PROMPT + personaContext + catalogContext + budgetNote + forceNote,
     },
     ...history,
   ]);
   const turn = parseTurn(reply.content, reply.finishReason);
 
-  // Server-side hard cap: never exceed 3 follow-up questions
+  // Server-side hard cap: never exceed 3 intake follow-up questions (do not override meta/status/compare replies)
+  const isSpecialIntent =
+    turn.isMetaReply === true ||
+    turn.intent === "status_update" ||
+    turn.intent === "compare_existing" ||
+    turn.intent === "clarify_input";
   const shouldForceFinalize =
     !isCancelIntent(latestUserText) &&
+    !isSpecialIntent &&
     (forceSummary || isEditingDraft || priorQuestionsAsked >= MAX_FOLLOW_UP_QUESTIONS);
 
   if (shouldForceFinalize && turn.state !== "ready_for_review") {
@@ -2503,6 +2725,9 @@ export async function generateDiscoveryTurn({
         ? `I've drafted a preview for **${turn.summary.title || "this feature"}** below. Product Managers can't submit requests directly — you can edit this preview or copy the brief to share with a department requester.`
         : "I've drafted your feature request form below. Make sure you review the form for accurate data before submitting the request.";
     }
+  } else if (isSpecialIntent) {
+    turn.questionsAsked = turn.paused ? 0 : priorQuestionsAsked;
+    turn.maxQuestions = MAX_FOLLOW_UP_QUESTIONS;
   } else {
     turn.message = stripConversationalFiller(turn.message);
     turn.questionsAsked = turn.paused
@@ -2511,7 +2736,14 @@ export async function generateDiscoveryTurn({
     turn.maxQuestions = MAX_FOLLOW_UP_QUESTIONS;
   }
 
-  if (similarRequests.length > 0) {
+  const llmResolvedMatches = resolveMatchedRequestsByIds(
+    turn.matchedRequestIds,
+    scopedRequests,
+    4
+  );
+  if (llmResolvedMatches.length > 0) {
+    turn.similarRequests = llmResolvedMatches;
+  } else if (similarRequests.length > 0 && turn.intent !== "status_update" && turn.intent !== "clarify_input") {
     turn.similarRequests = similarRequests;
   }
 

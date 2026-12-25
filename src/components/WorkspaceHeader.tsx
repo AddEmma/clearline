@@ -35,8 +35,11 @@ interface WorkspaceHeaderProps {
   notificationWebhookConfigured?: boolean;
   emailNotificationsConfigured?: boolean;
   emailNotificationsEnabled?: boolean;
+  emailProviderName?: string | null;
   savingEmailPref?: boolean;
   sendingTestEmail?: boolean;
+  testEmailStatus?: { kind: "success" | "error"; message: string } | null;
+  onClearTestEmailStatus?: () => void;
   onToggleEmailNotifications?: (enabled: boolean) => void;
   onSendTestEmail?: () => void;
   onOpenNotification: (n: NotificationRecord) => void;
@@ -78,8 +81,11 @@ export function WorkspaceHeader({
   notificationWebhookConfigured = false,
   emailNotificationsConfigured = false,
   emailNotificationsEnabled = true,
+  emailProviderName = null,
   savingEmailPref = false,
   sendingTestEmail = false,
+  testEmailStatus = null,
+  onClearTestEmailStatus,
   onToggleEmailNotifications,
   onSendTestEmail,
   onOpenNotification,
@@ -108,6 +114,7 @@ export function WorkspaceHeader({
     function handleOutside(e: MouseEvent) {
       if (notifRef.current && !notifRef.current.contains(e.target as Node)) {
         setNotifOpen(false);
+        onClearTestEmailStatus?.();
       }
       if (
         demoMenuRef.current &&
@@ -118,7 +125,7 @@ export function WorkspaceHeader({
     }
     document.addEventListener("mousedown", handleOutside);
     return () => document.removeEventListener("mousedown", handleOutside);
-  }, []);
+  }, [onClearTestEmailStatus]);
 
   const crumb =
     activeNav === "all" && !canViewAllTeams(activePersona.role)
@@ -389,13 +396,13 @@ export function WorkspaceHeader({
                     className="shrink-0 whitespace-nowrap rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[9.5px] font-medium text-[var(--text-muted)]"
                     title={
                       emailActiveForUser && notificationWebhookConfigured
-                        ? "In-app, email (Resend), and external webhook alerts enabled"
+                        ? `In-app, email (${emailProviderName || "Resend / SMTP"}), and external webhook alerts enabled`
                         : emailActiveForUser
-                          ? "In-app and email (Resend) notifications enabled"
+                          ? `In-app and email (${emailProviderName || "Resend / SMTP"}) notifications enabled`
                           : notificationWebhookConfigured
                             ? "In-app notifications plus external webhook alerts enabled"
                             : activePersona.role === "requester"
-                              ? "In-app notifications active (set RESEND_API_KEY for email alerts)"
+                              ? "In-app notifications active (set RESEND_API_KEY or SMTP for email alerts)"
                               : "In-app notifications active"
                     }
                   >
@@ -472,7 +479,7 @@ export function WorkspaceHeader({
                     emailNotificationsConfigured &&
                     emailNotificationsEnabled &&
                     onSendTestEmail && (
-                      <div className="mt-2 pl-[22px]">
+                      <div className="mt-2 space-y-1.5 pl-[22px]">
                         <button
                           type="button"
                           disabled={sendingTestEmail}
@@ -491,6 +498,31 @@ export function WorkspaceHeader({
                               : "Send test email"}
                           </span>
                         </button>
+                        {testEmailStatus && (
+                          <div
+                            role={
+                              testEmailStatus.kind === "error"
+                                ? "alert"
+                                : "status"
+                            }
+                            className="rounded-md border px-2 py-1.5 text-[10.5px] leading-[15px]"
+                            style={
+                              testEmailStatus.kind === "error"
+                                ? {
+                                    backgroundColor: "var(--rose-bg)",
+                                    borderColor: "var(--rose-border)",
+                                    color: "var(--rose-text)",
+                                  }
+                                : {
+                                    backgroundColor: "var(--committed-bg)",
+                                    borderColor: "var(--committed-border)",
+                                    color: "var(--committed-text)",
+                                  }
+                            }
+                          >
+                            {testEmailStatus.message}
+                          </div>
+                        )}
                       </div>
                     )}
                 </div>

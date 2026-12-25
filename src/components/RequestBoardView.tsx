@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Edit3,
   Info,
+  MessageSquare,
   Paperclip,
   Rocket,
   SearchX,
@@ -41,7 +42,11 @@ interface RequestBoardViewProps {
   requests: RequestRecord[];
   selectedId: string | null;
   activePersona: Persona;
-  onSelectRequest: (req: RequestRecord, openTriage?: boolean) => void;
+  onSelectRequest: (
+    req: RequestRecord,
+    openTriage?: boolean,
+    tab?: "overview" | "chat"
+  ) => void;
   hasActiveFilters: boolean;
   onClearFilters: () => void;
   tourScrollLeft?: number;
@@ -512,14 +517,16 @@ export function RequestBoardView({
                               onSelectRequest(req, false);
                             }
                           }}
-                          className={`group flex h-[244px] shrink-0 cursor-pointer flex-col rounded-lg border p-3 text-left transition-all duration-150 ${
+                          className={`group flex min-h-[244px] shrink-0 cursor-pointer flex-col rounded-lg border p-3 text-left transition-all duration-150 ${
                           isSelected
                             ? "border-[var(--accent)] bg-[var(--bg-row-active)] shadow-[var(--shadow-card)]"
-                            : "border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-[var(--shadow-card)] hover:-translate-y-0.5 hover:border-[var(--accent-border)] hover:shadow-[var(--shadow-card-hover)] active:translate-y-0"
+                            : (req.pendingFollowUpCount ?? 0) > 0
+                              ? "border-[var(--amber-border)] bg-[var(--bg-surface)] ring-1 ring-[var(--amber-border)] shadow-[var(--shadow-card)] hover:-translate-y-0.5 hover:shadow-[var(--shadow-card-hover)] active:translate-y-0"
+                              : "border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-[var(--shadow-card)] hover:-translate-y-0.5 hover:border-[var(--accent-border)] hover:shadow-[var(--shadow-card-hover)] active:translate-y-0"
                         }`}
                       >
                         <div className="flex shrink-0 items-center justify-between gap-2">
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                             <span className="font-mono text-[11px] font-semibold text-[var(--text-muted)] transition-colors group-hover:text-[var(--accent-text)]">
                               {req.id}
                             </span>
@@ -537,7 +544,7 @@ export function RequestBoardView({
                               }}
                               aria-label={`Review ${req.id}`}
                               title={`Review ${req.id}`}
-                              className="inline-flex h-6 w-6 items-center justify-center rounded-md text-[var(--accent-text)] opacity-70 transition-colors hover:bg-[var(--accent-soft)] hover:opacity-100"
+                              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--accent-text)] opacity-70 transition-colors hover:bg-[var(--accent-soft)] hover:opacity-100"
                             >
                               <Edit3 className="h-3 w-3" />
                             </button>
@@ -548,7 +555,7 @@ export function RequestBoardView({
                           {req.title}
                         </h4>
 
-                        <div className="mt-2.5 flex min-h-0 flex-1 flex-col gap-1.5 overflow-hidden">
+                        <div className="mt-2.5 flex min-h-0 flex-1 flex-col gap-1.5">
                           {isProduct && req.devStage !== "none" && (
                             <DevStageBadge
                               devStage={req.devStage}
@@ -599,8 +606,48 @@ export function RequestBoardView({
                           )}
                         </div>
 
+                        {(req.messageCount ?? 0) > 0 && (
+                          <div className="mt-2.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onSelectRequest(req, false, "chat");
+                              }}
+                              aria-label={
+                                (req.pendingFollowUpCount ?? 0) > 0
+                                  ? `Open group chat for ${req.id} — follow-up awaiting response (${req.messageCount} messages)`
+                                  : `Open group chat for ${req.id} (${req.messageCount} messages)`
+                              }
+                              title={
+                                (req.pendingFollowUpCount ?? 0) > 0
+                                  ? "Open group chat — follow-up awaiting response"
+                                  : `Open group chat (${req.messageCount} ${req.messageCount === 1 ? "message" : "messages"})`
+                              }
+                              className={`inline-flex h-6 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-[10.5px] font-semibold leading-none transition-colors ${
+                                (req.pendingFollowUpCount ?? 0) > 0
+                                  ? "border-[var(--amber-border)] bg-[var(--amber-bg)] text-[var(--amber-text)] hover:brightness-95"
+                                  : "border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-text)] hover:border-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--accent-fg)]"
+                              }`}
+                            >
+                              {(req.pendingFollowUpCount ?? 0) > 0 && (
+                                <span
+                                  className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-amber-500"
+                                  aria-hidden="true"
+                                />
+                              )}
+                              <MessageSquare className="h-3 w-3 shrink-0" aria-hidden="true" />
+                              <span className="whitespace-nowrap">
+                                {(req.pendingFollowUpCount ?? 0) > 0
+                                  ? `Follow-up · ${req.messageCount}`
+                                  : `Chat · ${req.messageCount}`}
+                              </span>
+                            </button>
+                          </div>
+                        )}
+
                         <div
-                          className="mt-auto flex shrink-0 items-center justify-between gap-2 border-t pt-2.5 text-[10px]"
+                          className="mt-2.5 flex shrink-0 items-center justify-between gap-2 border-t pt-2.5 text-[10px]"
                           style={{
                             borderColor: "var(--border-hairline)",
                             color: "var(--text-muted)",

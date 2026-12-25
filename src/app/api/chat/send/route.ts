@@ -248,28 +248,29 @@ export async function POST(request: Request) {
       throw new AiAppError("INVALID_INPUT", "Nothing to answer yet.", false, 400);
     }
 
-    // Check for similar / already-live requests within the persona's team scope (first 2 user turns since last pause)
-    let turnsSincePause = 0;
+    // Always load scoped existing requests so AI can check updates AND compare semantically
+    const { requests: allRequests } = await getAllRequestsData(db);
+    const scopedCandidates = allRequests.filter((r) =>
+      isRequestVisibleToPersona(r, {
+        id: input.personaId,
+        role: input.personaRole as PersonaRole,
+        team: input.personaTeam || "",
+      })
+    );
+
+    // Check for similar / already-live requests until a draft is finalized or the user already answered the comparison
+    let alreadyComparedSincePause = false;
     for (const m of history) {
-      if (m.role === "user") {
-        turnsSincePause += 1;
-      } else if (m.role === "assistant") {
-        const obj = extractJson(m.content);
-        if (obj?.paused === true) {
-          turnsSincePause = 0;
-        }
+      if (m.role !== "assistant") continue;
+      const obj = extractJson(m.content);
+      if (obj?.paused === true) {
+        alreadyComparedSincePause = false;
+      } else if (obj?.intent === "compare_existing") {
+        alreadyComparedSincePause = true;
       }
     }
     let similarRequests: SimilarRequestMatch[] = [];
-    if (turnsSincePause <= 2 && !input.forceSummary) {
-      const { requests: allRequests } = await getAllRequestsData(db);
-      const scopedCandidates = allRequests.filter((r) =>
-        isRequestVisibleToPersona(r, {
-          id: input.personaId,
-          role: input.personaRole as PersonaRole,
-          team: input.personaTeam || "",
-        })
-      );
+    if (!input.forceSummary && !input.currentDraft && !alreadyComparedSincePause) {
       similarRequests = findSimilarRequests(text, scopedCandidates, 3);
     }
 
@@ -284,11 +285,13 @@ export async function POST(request: Request) {
       personaRole: input.personaRole,
       forceSummary: input.forceSummary,
       similarRequests,
+      scopedRequests: scopedCandidates,
       currentDraft,
     });
 
     const assistantPayload = JSON.stringify({
       state: turn.state,
+      ...(turn.intent ? { intent: turn.intent } : {}),
       message: turn.message,
       covered: turn.covered,
       summary: turn.summary,
@@ -330,6 +333,7 @@ export async function POST(request: Request) {
       ok: true,
       data: {
         state: turn.state,
+        ...(turn.intent ? { intent: turn.intent } : {}),
         message: turn.message,
         covered: turn.covered,
         quickReplies: turn.quickReplies ?? [],

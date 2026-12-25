@@ -31,6 +31,9 @@ const attachmentsRoute = await import(
 const attachmentByIdRoute = await import(
   "../src/app/api/requests/[id]/attachments/[attachmentId]/route.ts"
 );
+const messagesRoute = await import(
+  "../src/app/api/requests/[id]/messages/route.ts"
+);
 const adminBackupRoute = await import("../src/app/api/admin/backup/route.ts");
 const chatStartRoute = await import("../src/app/api/chat/start/route.ts");
 const chatSendRoute = await import("../src/app/api/chat/send/route.ts");
@@ -44,9 +47,12 @@ const resetRoute = await import("../src/app/api/reset/route.ts");
 const targetsRoute = await import("../src/app/api/analytics/targets/route.ts");
 const notificationsRoute = await import("../src/app/api/notifications/route.ts");
 const { resetRateLimitsForTests } = await import("../src/lib/rateLimit.ts");
-const { buildNotificationEmail, resolveEmailRecipients } = await import(
-  "../src/lib/notifyEmail.ts"
-);
+const {
+  buildNotificationEmail,
+  getEmailProviderOrder,
+  resolveEmailRecipients,
+} = await import("../src/lib/notifyEmail.ts");
+const { getLlmProviderInfo } = await import("../src/lib/llm.ts");
 const { getRequestById } = await import("../src/lib/queries.ts");
 
 function setCookieToken(token: string | null) {
@@ -866,5 +872,292 @@ describe("API Route Integration Guards", () => {
     const csvText = await csvRes.text();
     assert.ok(csvText.includes("'=SUM(A1:A10)"));
     assert.ok(!csvText.includes(",=SUM(A1:A10)"));
+  });
+
+  it("prefers Resend HTTPS first in auto email mode and links follow-up emails to chat tab", async () => {
+    const prevResend = process.env.RESEND_API_KEY;
+    const prevUser = process.env.SMTP_USER;
+    const prevPass = process.env.SMTP_PASS;
+    const prevMode = process.env.EMAIL_PROVIDER;
+    try {
+      delete process.env.EMAIL_PROVIDER;
+      process.env.RESEND_API_KEY = "re_test_key";
+      process.env.SMTP_USER = "ops@vitara.ag";
+      process.env.SMTP_PASS = "app-pass";
+      assert.deepEqual(getEmailProviderOrder(), ["resend", "smtp"]);
+
+      process.env.EMAIL_PROVIDER = "smtp";
+      assert.deepEqual(getEmailProviderOrder(), ["smtp", "resend"]);
+
+      process.env.EMAIL_PROVIDER = "resend";
+      assert.deepEqual(getEmailProviderOrder(), ["resend"]);
+
+      const reqRecord = await getRequestById(createdRequestId);
+      assert.ok(reqRecord);
+      const email = buildNotificationEmail({
+        eventType: "followup",
+        request: reqRecord,
+        actorName: "Prod PM",
+        summary: "Please attach the current label template.",
+        recipientName: "Ops Owner",
+        appBaseUrl: "https://tracker.vitara.ag",
+      });
+      assert.ok(email.html.includes(`/?request=${createdRequestId}&amp;tab=chat`));
+      assert.ok(email.text.includes(`/?request=${createdRequestId}&tab=chat`));
+      assert.ok(email.subject.includes("Follow-up on"));
+    } finally {
+      if (prevResend === undefined) delete process.env.RESEND_API_KEY;
+      else process.env.RESEND_API_KEY = prevResend;
+      if (prevUser === undefined) delete process.env.SMTP_USER;
+      else process.env.SMTP_USER = prevUser;
+      if (prevPass === undefined) delete process.env.SMTP_PASS;
+      else process.env.SMTP_PASS = prevPass;
+      if (prevMode === undefined) delete process.env.EMAIL_PROVIDER;
+      else process.env.EMAIL_PROVIDER = prevMode;
+    }
+  });
+
+  it("detects multi-provider LLM configuration cleanly", () => {
+    const prevNeonUrl = process.env.NEON_AI_GATEWAY_BASE_URL;
+    const prevNeonTok = process.env.NEON_AI_GATEWAY_TOKEN;
+    const prevGemini = process.env.GEMINI_API_KEY;
+    const prevOpenRouter = process.env.OPENROUTER_API_KEY;
+    const prevOpenAi = process.env.OPENAI_API_KEY;
+    const prevProv = process.env.AI_PROVIDER;
+    try {
+      delete process.env.AI_PROVIDER;
+      delete process.env.NEON_AI_GATEWAY_BASE_URL;
+      delete process.env.NEON_AI_GATEWAY_TOKEN;
+      delete process.env.GEMINI_API_KEY;
+      delete process.env.OPENROUTER_API_KEY;
+      delete process.env.OPENAI_API_KEY;
+      assert.equal(getLlmProviderInfo().configured, false);
+      assert.equal(getLlmProviderInfo().provider, "local_fallback");
+
+      process.env.OPENAI_API_KEY = "sk-test";
+      assert.equal(getLlmProviderInfo().provider, "openai");
+
+      process.env.OPENROUTER_API_KEY = "or-test";
+      assert.equal(getLlmProviderInfo().provider, "openrouter");
+
+      process.env.NEON_AI_GATEWAY_BASE_URL = "https://gw.neon.tech";
+      process.env.NEON_AI_GATEWAY_TOKEN = "nt_test";
+      assert.equal(getLlmProviderInfo().provider, "neon");
+      assert.equal(getLlmProviderInfo().configured, true);
+
+      process.env.GEMINI_API_KEY = "gem-test";
+      assert.equal(getLlmProviderInfo().provider, "gemini");
+      assert.equal(getLlmProviderInfo().model, "gemini-3.8-flash");
+      assert.equal(getLlmProviderInfo().configured, true);
+    } finally {
+      if (prevNeonUrl === undefined) delete process.env.NEON_AI_GATEWAY_BASE_URL;
+      else process.env.NEON_AI_GATEWAY_BASE_URL = prevNeonUrl;
+      if (prevNeonTok === undefined) delete process.env.NEON_AI_GATEWAY_TOKEN;
+      else process.env.NEON_AI_GATEWAY_TOKEN = prevNeonTok;
+      if (prevGemini === undefined) delete process.env.GEMINI_API_KEY;
+      else process.env.GEMINI_API_KEY = prevGemini;
+      if (prevOpenRouter === undefined) delete process.env.OPENROUTER_API_KEY;
+      else process.env.OPENROUTER_API_KEY = prevOpenRouter;
+      if (prevOpenAi === undefined) delete process.env.OPENAI_API_KEY;
+      else process.env.OPENAI_API_KEY = prevOpenAi;
+      if (prevProv === undefined) delete process.env.AI_PROVIDER;
+      else process.env.AI_PROVIDER = prevProv;
+    }
+  });
+
+  it("handles gibberish, status lookups, and existing-request comparison in AI Assistant", async () => {
+    resetRateLimitsForTests();
+    setCookieToken(reqOwnerToken);
+
+    const startRes = await chatStartRoute.POST();
+    assert.equal(startRes.status, 201);
+    const startJson = (await startRes.json()) as {
+      ok: boolean;
+      data: { conversationId: string };
+    };
+    const convId = startJson.data.conversationId;
+
+    // 1. Gibberish input should ask for clarification, NOT draft a request
+    const gibRes = await chatSendRoute.POST(
+      makeJsonRequest("http://localhost/api/chat/send", "POST", {
+        conversationId: convId,
+        clientMessageId: "gibmsg001",
+        text: "zzzzqxvbnm",
+        personaId: "u-ops-1",
+        personaName: "Ops Owner",
+        personaTeam: "Ops",
+        personaRole: "requester",
+      })
+    );
+    assert.equal(gibRes.status, 200);
+    const gibJson = (await gibRes.json()) as {
+      data: { state: string; intent?: string; summary: unknown };
+    };
+    assert.equal(gibJson.data.state, "asking");
+    assert.equal(gibJson.data.intent, "clarify_input");
+    assert.equal(gibJson.data.summary, null);
+
+    // 2. Status lookup should return grounded info for existing request
+    const statusRes = await chatSendRoute.POST(
+      makeJsonRequest("http://localhost/api/chat/send", "POST", {
+        conversationId: convId,
+        clientMessageId: "statmsg01",
+        text: `What is the status of ${createdRequestId}?`,
+        personaId: "u-ops-1",
+        personaName: "Ops Owner",
+        personaTeam: "Ops",
+        personaRole: "requester",
+      })
+    );
+    assert.equal(statusRes.status, 200);
+    const statusJson = (await statusRes.json()) as {
+      data: {
+        state: string;
+        intent?: string;
+        message: string;
+        similarRequests?: Array<{ id: string }>;
+      };
+    };
+    assert.equal(statusJson.data.intent, "status_update");
+    assert.ok(statusJson.data.message.includes(createdRequestId));
+    assert.ok(
+      statusJson.data.similarRequests?.some((m) => m.id === createdRequestId)
+    );
+
+    // 3. Similar new feature idea triggers same / connected / different comparison
+    const cmpRes = await chatSendRoute.POST(
+      makeJsonRequest("http://localhost/api/chat/send", "POST", {
+        conversationId: convId,
+        clientMessageId: "cmpmsg001",
+        text: "We need to batch print warehouse labels faster every Monday morning because manual printing takes hours.",
+        personaId: "u-ops-1",
+        personaName: "Ops Owner",
+        personaTeam: "Ops",
+        personaRole: "requester",
+      })
+    );
+    assert.equal(cmpRes.status, 200);
+    const cmpJson = (await cmpRes.json()) as {
+      data: {
+        state: string;
+        intent?: string;
+        quickReplies?: string[];
+        similarRequests?: Array<{ id: string }>;
+      };
+    };
+    assert.equal(cmpJson.data.state, "asking");
+    assert.equal(cmpJson.data.intent, "compare_existing");
+    assert.ok(cmpJson.data.quickReplies?.includes("It's the same request"));
+    assert.ok(
+      cmpJson.data.quickReplies?.includes("It's connected to an existing request")
+    );
+    assert.ok(
+      cmpJson.data.similarRequests?.some((m) => m.id === createdRequestId)
+    );
+
+    // 4. Confirming "connected" links related_request_id on the drafted summary
+    const connRes = await chatSendRoute.POST(
+      makeJsonRequest("http://localhost/api/chat/send", "POST", {
+        conversationId: convId,
+        clientMessageId: "connmsg01",
+        text: "It's connected to an existing request",
+        personaId: "u-ops-1",
+        personaName: "Ops Owner",
+        personaTeam: "Ops",
+        personaRole: "requester",
+      })
+    );
+    assert.equal(connRes.status, 200);
+    const connJson = (await connRes.json()) as {
+      data: {
+        state: string;
+        summary?: { related_request_id?: string };
+      };
+    };
+    assert.equal(connJson.data.state, "ready_for_review");
+    assert.equal(connJson.data.summary?.related_request_id, createdRequestId);
+  });
+
+  it("supports tripartite group chat follow-ups, doc uploads, auto-resolution, and AI replies", async () => {
+    resetRateLimitsForTests();
+    setCookieToken(reqOwnerToken);
+    const createRes = await requestsRoute.POST(
+      makeJsonRequest("http://localhost/api/requests", "POST", {
+        requestType: "feature",
+        title: "Group chat workflow test",
+        problem: "Verify tripartite chat with requester, engineering, and AI.",
+        team: "Ops",
+        requesterName: "Ops Owner",
+        requesterId: "u-ops-1",
+      })
+    );
+    assert.equal(createRes.status, 201);
+    const reqObj = (await createRes.json()) as { id: string };
+    const ctx = { params: Promise.resolve({ id: reqObj.id }) };
+
+    // Stakeholder cannot post
+    setCookieToken(stakeholderToken);
+    const stkPost = await messagesRoute.POST(
+      makeJsonRequest(`http://localhost/api/requests/${reqObj.id}/messages`, "POST", {
+        body: "Trying to post as stakeholder",
+      }),
+      ctx
+    );
+    assert.equal(stkPost.status, 403);
+
+    // Engineering/Product posts follow-up requesting a document
+    setCookieToken(pmProdToken);
+    const followUpRes = await messagesRoute.POST(
+      makeJsonRequest(`http://localhost/api/requests/${reqObj.id}/messages`, "POST", {
+        body: "Please share a sample spec sheet before we start scoping.",
+        actionRequired: true,
+      }),
+      ctx
+    );
+    assert.equal(followUpRes.status, 201);
+    const followUpJson = (await followUpRes.json()) as {
+      createdMessage: { actionRequired: boolean; senderRole: string };
+      request: { pendingFollowUpCount: number; messageCount: number };
+    };
+    assert.equal(followUpJson.createdMessage.senderRole, "engineering");
+    assert.equal(followUpJson.createdMessage.actionRequired, true);
+    assert.equal(followUpJson.request.pendingFollowUpCount, 1);
+
+    // Requester replies with a document attachment + @ai mention -> resolves follow-up AND triggers AI reply
+    setCookieToken(reqOwnerToken);
+    const fd = new FormData();
+    fd.append("body", "Attached the sample spec sheet. @ai please summarize.");
+    fd.append(
+      "files",
+      new File(["Sample spec document contents"], "spec-sheet.txt", {
+        type: "text/plain",
+      })
+    );
+    const replyRes = await messagesRoute.POST(
+      new Request(`http://localhost/api/requests/${reqObj.id}/messages`, {
+        method: "POST",
+        body: fd,
+      }),
+      ctx
+    );
+    assert.equal(replyRes.status, 201);
+    const replyJson = (await replyRes.json()) as {
+      createdMessage: {
+        senderRole: string;
+        messageType: string;
+        attachments: Array<{ fileName: string }>;
+      };
+      aiMessage: { senderRole: string; senderName: string; body: string } | null;
+      request: { pendingFollowUpCount: number; messageCount: number };
+    };
+    assert.equal(replyJson.createdMessage.senderRole, "requester");
+    assert.equal(replyJson.createdMessage.messageType, "follow_up_response");
+    assert.equal(replyJson.createdMessage.attachments[0]?.fileName, "spec-sheet.txt");
+    assert.ok(replyJson.aiMessage);
+    assert.equal(replyJson.aiMessage?.senderRole, "ai");
+    assert.equal(replyJson.aiMessage?.senderName, "Vitara AI");
+    assert.ok(replyJson.aiMessage?.body.includes(reqObj.id));
+    assert.equal(replyJson.request.pendingFollowUpCount, 0);
+    assert.equal(replyJson.request.messageCount, 3);
   });
 });

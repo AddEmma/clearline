@@ -7,7 +7,8 @@ export type NotificationEventType =
   | "updated"
   | "declined"
   | "withdrawn"
-  | "live";
+  | "live"
+  | "followup";
 
 const EVENT_HEADLINES: Record<NotificationEventType, string> = {
   submitted: "New request submitted",
@@ -15,6 +16,7 @@ const EVENT_HEADLINES: Record<NotificationEventType, string> = {
   declined: "Request declined",
   withdrawn: "Request withdrawn",
   live: "Request is now Live",
+  followup: "Follow-up requested",
 };
 
 export function isNotificationWebhookConfigured(): boolean {

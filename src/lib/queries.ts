@@ -11,6 +11,9 @@ import {
   type RequestAttachmentRecord,
   type RequestCounts,
   type RequestIntakeDetails,
+  type RequestMessageRecord,
+  type RequestMessageSenderRole,
+  type RequestMessageType,
   type RequestRecord,
   type RequestStatus,
   type RequestType,
@@ -50,8 +53,24 @@ interface RawRequestRow {
   released_at: string | null;
   release_note: string | null;
   displaced_by_id: string | null;
+  related_request_id?: string | null;
   request_type?: string | null;
   request_details_json?: string | null;
+}
+
+interface RawMessageRow {
+  id: string;
+  request_id: string;
+  sender_id: string;
+  sender_name: string;
+  sender_role: string;
+  sender_label: string;
+  body: string;
+  message_type: string;
+  action_required: number;
+  resolved_at: string | null;
+  attachment_ids_json: string;
+  created_at: string;
 }
 
 interface RawUpdateRow {
@@ -184,7 +203,11 @@ function mapRequestRow(
   row: RawRequestRow,
   updates: RequestUpdateRecord[],
   todayIso: string,
-  attachments: RequestAttachmentRecord[] = []
+  attachments: RequestAttachmentRecord[] = [],
+  messageStats: { count: number; pendingFollowUp: number } = {
+    count: 0,
+    pendingFollowUp: 0,
+  }
 ): RequestRecord {
   const status = row.status as RequestStatus;
   const timingType = row.timing_type as TimingType;
@@ -239,6 +262,9 @@ function mapRequestRow(
     releasedAt: row.released_at ?? null,
     releaseNote: row.release_note ?? null,
     displacedById: row.displaced_by_id ?? null,
+    relatedRequestId: row.related_request_id ?? null,
+    messageCount: messageStats.count,
+    pendingFollowUpCount: messageStats.pendingFollowUp,
     needsUpdate: needsUpdate,
     needsUpdateReason: reason,
     updates,
@@ -308,12 +334,32 @@ export async function getAllRequestsData(dbOverride?: DbClient): Promise<{
     attachmentsByReq.set(a.request_id, list);
   }
 
+  const msgCountRows = await db.queryAll<{
+    request_id: string;
+    total: number | string;
+    pending: number | string;
+  }>(
+    `SELECT request_id,
+            COUNT(*) AS total,
+            SUM(CASE WHEN action_required = 1 AND resolved_at IS NULL THEN 1 ELSE 0 END) AS pending
+     FROM request_messages
+     GROUP BY request_id`
+  );
+  const msgStatsByReq = new Map<string, { count: number; pendingFollowUp: number }>();
+  for (const m of msgCountRows) {
+    msgStatsByReq.set(m.request_id, {
+      count: Number(m.total ?? 0),
+      pendingFollowUp: Number(m.pending ?? 0),
+    });
+  }
+
   const requests = reqRows.map((row) =>
     mapRequestRow(
       row,
       updatesByReq.get(row.id) ?? [],
       today,
-      attachmentsByReq.get(row.id) ?? []
+      attachmentsByReq.get(row.id) ?? [],
+      msgStatsByReq.get(row.id) ?? { count: 0, pendingFollowUp: 0 }
     )
   );
 
@@ -351,12 +397,91 @@ export async function getRequestById(
     [id]
   );
 
+  const msgStatsRow = await db.queryOne<{
+    total: number | string;
+    pending: number | string;
+  }>(
+    `SELECT COUNT(*) AS total,
+            SUM(CASE WHEN action_required = 1 AND resolved_at IS NULL THEN 1 ELSE 0 END) AS pending
+     FROM request_messages
+     WHERE request_id = ?`,
+    [id]
+  );
+
   return mapRequestRow(
     row,
     updateRows.map(mapUpdateRow),
     today,
-    attachmentRows.map(mapAttachmentRow)
+    attachmentRows.map(mapAttachmentRow),
+    {
+      count: Number(msgStatsRow?.total ?? 0),
+      pendingFollowUp: Number(msgStatsRow?.pending ?? 0),
+    }
   );
+}
+
+export async function getRequestMessages(
+  requestId: string,
+  dbOverride?: DbClient
+): Promise<RequestMessageRecord[]> {
+  const db = dbOverride ?? (await getDb());
+  const rows = await db.queryAll<RawMessageRow>(
+    `SELECT * FROM request_messages
+     WHERE request_id = ?
+     ORDER BY created_at ASC, id ASC`,
+    [requestId]
+  );
+  if (rows.length === 0) return [];
+
+  const attachmentRows = await db.queryAll<RawAttachmentRow>(
+    `SELECT id, request_id, file_name, stored_path, mime_type, size_bytes, uploaded_by, created_at
+     FROM request_attachments
+     WHERE request_id = ?`,
+    [requestId]
+  );
+  const attMap = new Map<string, RequestAttachmentRecord>();
+  for (const a of attachmentRows) {
+    attMap.set(a.id, mapAttachmentRow(a));
+  }
+
+  return rows.map((row) => {
+    let attIds: string[] = [];
+    try {
+      const parsed = JSON.parse(row.attachment_ids_json || "[]");
+      if (Array.isArray(parsed)) {
+        attIds = parsed.map((x) => String(x));
+      }
+    } catch {
+      attIds = [];
+    }
+    const attachments = attIds
+      .map((aid) => attMap.get(aid))
+      .filter((a): a is RequestAttachmentRecord => Boolean(a));
+    const senderRole: RequestMessageSenderRole =
+      row.sender_role === "engineering" || row.sender_role === "ai"
+        ? row.sender_role
+        : "requester";
+    const messageType: RequestMessageType =
+      row.message_type === "follow_up_request" ||
+      row.message_type === "follow_up_response" ||
+      row.message_type === "ai_summary"
+        ? row.message_type
+        : "message";
+    return {
+      id: row.id,
+      requestId: row.request_id,
+      senderId: row.sender_id,
+      senderName: row.sender_name,
+      senderRole,
+      senderLabel: row.sender_label,
+      body: row.body,
+      messageType,
+      actionRequired: row.action_required === 1,
+      resolvedAt: row.resolved_at ?? null,
+      attachments,
+      createdAt: row.created_at,
+    };
+  });
 }
 
 export async function getNotificationsForRecipient(

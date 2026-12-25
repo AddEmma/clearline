@@ -12,6 +12,7 @@ const EVENT_HEADLINES: Record<NotificationEventType, string> = {
   declined: "Request declined",
   withdrawn: "Request withdrawn",
   live: "Request is now Live",
+  followup: "Follow-up requested",
 };
 
 const EVENT_SUBJECT_PREFIX: Record<NotificationEventType, string> = {
@@ -20,6 +21,7 @@ const EVENT_SUBJECT_PREFIX: Record<NotificationEventType, string> = {
   declined: "Declined:",
   withdrawn: "Withdrawn:",
   live: "Now Live:",
+  followup: "Follow-up on",
 };
 
 const EVENT_BADGE_COLORS: Record<
@@ -31,6 +33,7 @@ const EVENT_BADGE_COLORS: Record<
   declined: { bg: "#fff1f2", border: "#fecdd3", text: "#be123c" },
   withdrawn: { bg: "#f8fafc", border: "#cbd5e1", text: "#334155" },
   live: { bg: "#ecfdf5", border: "#a7f3d0", text: "#047857" },
+  followup: { bg: "#fffbeb", border: "#fde68a", text: "#b45309" },
 };
 
 function escapeHtml(value: string): string {
@@ -41,6 +44,8 @@ function escapeHtml(value: string): string {
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
 }
+
+export type EmailProviderId = "resend" | "smtp";
 
 export function isSmtpConfigured(): boolean {
   return Boolean(
@@ -53,21 +58,164 @@ export function isResendConfigured(): boolean {
 }
 
 export function isEmailNotificationConfigured(): boolean {
-  return isSmtpConfigured() || isResendConfigured();
+  return isResendConfigured() || isSmtpConfigured();
 }
 
-export function getEmailFromAddress(): string {
+export function getEmailProviderOrder(): EmailProviderId[] {
+  const mode = (process.env.EMAIL_PROVIDER?.trim().toLowerCase() || "auto");
+  const hasResend = isResendConfigured();
+  const hasSmtp = isSmtpConfigured();
+  const order: EmailProviderId[] = [];
+
+  if (mode === "smtp") {
+    if (hasSmtp) order.push("smtp");
+    if (hasResend) order.push("resend");
+  } else if (mode === "resend") {
+    if (hasResend) order.push("resend");
+  } else {
+    // "auto": prefer Resend HTTPS (port 443, never blocked by Railway Hobby), then fall back to SMTP
+    if (hasResend) order.push("resend");
+    if (hasSmtp) order.push("smtp");
+  }
+
+  return order;
+}
+
+export function getActiveEmailProviderName(): "Resend (HTTPS)" | "SMTP" | null {
+  const order = getEmailProviderOrder();
+  if (order[0] === "resend") return "Resend (HTTPS)";
+  if (order[0] === "smtp") return "SMTP";
+  return null;
+}
+
+export function getEmailFromAddress(provider?: EmailProviderId): string {
+  const effectiveProvider = provider ?? getEmailProviderOrder()[0];
+  const resendFrom = process.env.RESEND_FROM?.trim();
   const configured = process.env.EMAIL_FROM?.trim();
-  if (isSmtpConfigured()) {
+
+  if (effectiveProvider === "smtp") {
     if (
       configured &&
       !configured.toLowerCase().includes("onboarding@resend.dev")
     ) {
       return configured;
     }
-    return `Vitara Request Tracker <${process.env.SMTP_USER!.trim()}>`;
+    return process.env.SMTP_USER?.trim()
+      ? `Vitara Request Tracker <${process.env.SMTP_USER.trim()}>`
+      : "Vitara Request Tracker <no-reply@vitara.ag>";
   }
-  return configured || "Vitara Request Tracker <onboarding@resend.dev>";
+
+  return (
+    resendFrom ||
+    configured ||
+    "Vitara Request Tracker <onboarding@resend.dev>"
+  );
+}
+
+async function sendViaResend(params: {
+  to: string;
+  subject: string;
+  html: string;
+  text: string;
+}): Promise<{ ok: boolean; id?: string; error?: string }> {
+  const apiKey = process.env.RESEND_API_KEY?.trim();
+  if (!apiKey) {
+    return { ok: false, error: "RESEND_API_KEY is not configured." };
+  }
+  const from = getEmailFromAddress("resend");
+  try {
+    const res = await fetch(RESEND_API_URL, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        from,
+        to: [params.to],
+        subject: params.subject,
+        html: params.html,
+        text: params.text,
+      }),
+      signal: AbortSignal.timeout(8000),
+    });
+
+    const data = (await res.json().catch(() => null)) as {
+      id?: string;
+      message?: string;
+      name?: string;
+    } | null;
+
+    if (!res.ok) {
+      const baseMsg = data?.message || `Resend returned HTTP ${res.status}`;
+      const hint =
+        res.status === 403 && /verify|domain|onboarding@resend\.dev/i.test(baseMsg)
+          ? " (Verify your sending domain in Resend → Domains and set RESEND_FROM.)"
+          : "";
+      return {
+        ok: false,
+        error: `${baseMsg}${hint}`,
+      };
+    }
+
+    return { ok: true, id: data?.id };
+  } catch (err) {
+    return {
+      ok: false,
+      error:
+        err instanceof Error
+          ? err.message
+          : "Network error while contacting Resend.",
+    };
+  }
+}
+
+async function sendViaSmtp(params: {
+  to: string;
+  subject: string;
+  html: string;
+  text: string;
+}): Promise<{ ok: boolean; id?: string; error?: string }> {
+  if (!isSmtpConfigured()) {
+    return { ok: false, error: "SMTP_USER/SMTP_PASS are not configured." };
+  }
+  const from = getEmailFromAddress("smtp");
+  const host = process.env.SMTP_HOST?.trim() || "smtp.gmail.com";
+  const port = Number(process.env.SMTP_PORT || 465);
+  const secure = process.env.SMTP_SECURE
+    ? process.env.SMTP_SECURE === "true"
+    : port === 465;
+  const user = process.env.SMTP_USER!.trim();
+  const pass = process.env.SMTP_PASS!.replace(/\s+/g, "");
+
+  try {
+    const transporter = nodemailer.createTransport({
+      host,
+      port,
+      secure,
+      auth: { user, pass },
+      connectionTimeout: 8000,
+      greetingTimeout: 8000,
+      socketTimeout: 12000,
+    });
+    const info = await transporter.sendMail({
+      from,
+      to: params.to,
+      subject: params.subject,
+      html: params.html,
+      text: params.text,
+    });
+    return { ok: true, id: info.messageId };
+  } catch (err) {
+    const rawMsg = err instanceof Error ? err.message : "SMTP delivery failed.";
+    const hint = /timeout|ETIMEDOUT|ECONNREFUSED|ENETUNREACH/i.test(rawMsg)
+      ? " (Outbound SMTP ports 465/587 appear blocked by the host — use Resend HTTPS API instead.)"
+      : "";
+    return {
+      ok: false,
+      error: `${rawMsg}${hint}`,
+    };
+  }
 }
 
 export async function sendEmailMessage(params: {
@@ -78,96 +226,40 @@ export async function sendEmailMessage(params: {
 }): Promise<{
   ok: boolean;
   id?: string;
-  provider?: "smtp" | "resend";
+  provider?: EmailProviderId;
   error?: string;
 }> {
-  const from = getEmailFromAddress();
-
-  if (isSmtpConfigured()) {
-    const host = process.env.SMTP_HOST?.trim() || "smtp.gmail.com";
-    const port = Number(process.env.SMTP_PORT || 465);
-    const secure = process.env.SMTP_SECURE
-      ? process.env.SMTP_SECURE === "true"
-      : port === 465;
-    const user = process.env.SMTP_USER!.trim();
-    const pass = process.env.SMTP_PASS!.replace(/\s+/g, "");
-
-    try {
-      const transporter = nodemailer.createTransport({
-        host,
-        port,
-        secure,
-        auth: { user, pass },
-        connectionTimeout: 10000,
-        greetingTimeout: 10000,
-        socketTimeout: 15000,
-      });
-      const info = await transporter.sendMail({
-        from,
-        to: params.to,
-        subject: params.subject,
-        html: params.html,
-        text: params.text,
-      });
-      return { ok: true, id: info.messageId, provider: "smtp" };
-    } catch (err) {
-      return {
-        ok: false,
-        provider: "smtp",
-        error: err instanceof Error ? err.message : "SMTP delivery failed.",
-      };
-    }
+  const providers = getEmailProviderOrder();
+  if (providers.length === 0) {
+    return {
+      ok: false,
+      error:
+        "Email notifications are not configured on the server (set RESEND_API_KEY or SMTP_USER/SMTP_PASS).",
+    };
   }
 
-  if (isResendConfigured()) {
-    const apiKey = process.env.RESEND_API_KEY!.trim();
-    try {
-      const res = await fetch(RESEND_API_URL, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          from,
-          to: [params.to],
-          subject: params.subject,
-          html: params.html,
-          text: params.text,
-        }),
-        signal: AbortSignal.timeout(8000),
-      });
+  const errors: string[] = [];
+  let lastProvider: EmailProviderId | undefined;
 
-      const data = (await res.json().catch(() => null)) as {
-        id?: string;
-        message?: string;
-      } | null;
-
-      if (!res.ok) {
-        return {
-          ok: false,
-          provider: "resend",
-          error: data?.message || `Resend returned HTTP ${res.status}`,
-        };
-      }
-
-      return { ok: true, id: data?.id, provider: "resend" };
-    } catch (err) {
-      return {
-        ok: false,
-        provider: "resend",
-        error:
-          err instanceof Error
-            ? err.message
-            : "Network error while contacting Resend.",
-      };
+  for (const provider of providers) {
+    lastProvider = provider;
+    const result =
+      provider === "resend"
+        ? await sendViaResend(params)
+        : await sendViaSmtp(params);
+    if (result.ok) {
+      return { ok: true, id: result.id, provider };
     }
+    const label = provider === "resend" ? "Resend" : "SMTP";
+    const msg = result.error || "delivery failed";
+    errors.push(`${label}: ${msg}`);
+    console.warn(`[email] ${label} attempt failed for ${params.to}: ${msg}`);
   }
 
   return {
     ok: false,
-    error:
-      "Email notifications are not configured on the server (set SMTP_USER/SMTP_PASS or RESEND_API_KEY).",
+    provider: lastProvider,
+    error: errors.join(" | "),
   };
 }
 
@@ -178,16 +270,21 @@ export function buildNotificationEmail(params: {
   summary: string;
   recipientName?: string;
   appBaseUrl?: string;
+  openChatTab?: boolean;
 }): { subject: string; text: string; html: string } {
   const { eventType, request, actorName, summary, recipientName } = params;
+  const openChat = Boolean(params.openChatTab || eventType === "followup");
   const origin = (
     params.appBaseUrl ??
     process.env.NEXT_PUBLIC_APP_URL ??
     ""
   ).trim();
   const requestUrl = origin
-    ? `${origin.replace(/\/+$/, "")}/?request=${encodeURIComponent(request.id)}`
+    ? `${origin.replace(/\/+$/, "")}/?request=${encodeURIComponent(request.id)}${openChat ? "&tab=chat" : ""}`
     : null;
+  const ctaLabel = openChat
+    ? `Reply in request ${request.id}`
+    : `View request ${request.id}`;
 
   const stageLabel = getRequesterStage(request);
   const timingSummary = formatTimingSummary(request);
@@ -210,7 +307,7 @@ export function buildNotificationEmail(params: {
     `Latest update: ${summary}`,
   ];
   if (requestUrl) {
-    textLines.push("", `View request: ${requestUrl}`);
+    textLines.push("", `${ctaLabel}: ${requestUrl}`);
   }
   textLines.push(
     "",
@@ -223,7 +320,7 @@ export function buildNotificationEmail(params: {
     ? `<div style="margin-top:20px;">
          <a href="${escapeHtml(requestUrl)}"
             style="display:inline-block;padding:10px 18px;background:#159962;color:#ffffff;text-decoration:none;border-radius:8px;font-size:13px;font-weight:600;">
-           View request ${escapeHtml(request.id)}
+           ${escapeHtml(ctaLabel)}
          </a>
        </div>`
     : "";
@@ -292,7 +389,7 @@ export async function sendTestEmail(params: {
   toEmail: string;
   recipientName: string;
   appBaseUrl?: string;
-}): Promise<{ ok: boolean; id?: string; error?: string }> {
+}): Promise<{ ok: boolean; id?: string; provider?: EmailProviderId; error?: string }> {
   if (!isEmailNotificationConfigured()) {
     return {
       ok: false,
@@ -373,11 +470,12 @@ export async function sendTestEmail(params: {
   if (!result.ok) {
     return {
       ok: false,
+      provider: result.provider,
       error: result.error || "Failed to send test email.",
     };
   }
 
-  return { ok: true, id: result.id };
+  return { ok: true, id: result.id, provider: result.provider };
 }
 
 export interface EmailRecipient {
@@ -424,6 +522,7 @@ export async function dispatchEventEmailNotifications(params: {
   actorUserId?: string | null;
   summary: string;
   isDemo: boolean;
+  openChatTab?: boolean;
 }): Promise<void> {
   if (params.isDemo) return;
   if (!isEmailNotificationConfigured()) return;
@@ -454,6 +553,7 @@ export async function dispatchEventEmailNotifications(params: {
           actorName: params.actorName,
           summary: params.summary,
           recipientName: recipient.name,
+          openChatTab: params.openChatTab,
         });
         const result = await sendEmailMessage({
           to: recipient.email,

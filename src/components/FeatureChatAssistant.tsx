@@ -82,7 +82,7 @@ export interface TourChatSnapshot {
 interface FeatureChatAssistantProps {
   activePersona: Persona;
   onSubmitted: (created: RequestRecord) => void;
-  onOpenRequest: (requestId: string) => void;
+  onOpenRequest: (requestId: string, tab?: "overview" | "chat") => void;
   tourSnapshot?: TourChatSnapshot;
 }
 
@@ -126,6 +126,7 @@ interface DraftFields {
   platform: string;
   constraints: string;
   open_questions: string;
+  related_request_id: string;
 }
 
 const EMPTY_DRAFT: DraftFields = {
@@ -143,6 +144,7 @@ const EMPTY_DRAFT: DraftFields = {
   platform: "",
   constraints: "",
   open_questions: "",
+  related_request_id: "",
 };
 
 const FORM_FIELDS: readonly FieldDef[] = [
@@ -268,6 +270,7 @@ interface SimilarMatch {
   stage: string;
   status: string;
   releasedAt?: string | null;
+  timingSummary?: string;
 }
 
 interface ChatMsg {
@@ -436,9 +439,10 @@ export function FeatureChatAssistant({
   const [previewBannerDismissed, setPreviewBannerDismissed] = useState(false);
   const [inputText, setInputText] = useState("");
   const isProductPreview = activePersona.role === "product";
-  const [aiMode, setAiMode] = useState<"openrouter" | "local_fallback">(
+  const [aiMode, setAiMode] = useState<"openrouter" | "live_ai" | "local_fallback">(
     "local_fallback"
   );
+  const [aiLabel, setAiLabel] = useState("Offline fallback");
   const [aiModel, setAiModel] = useState("Smart Local Assistant");
 
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
@@ -508,6 +512,7 @@ export function FeatureChatAssistant({
           typeof d.maxQuestions === "number" ? d.maxQuestions : DEFAULT_MAX_QUESTIONS
         );
         if (d.aiMode) setAiMode(d.aiMode);
+        if (d.aiLabel) setAiLabel(d.aiLabel);
         if (d.aiModel) setAiModel(d.aiModel);
         writeStored(persona.id, {
           conversationId: d.conversationId,
@@ -561,6 +566,7 @@ export function FeatureChatAssistant({
                 : DEFAULT_MAX_QUESTIONS
             );
             if (view.aiMode) setAiMode(view.aiMode);
+            if (view.aiLabel) setAiLabel(view.aiLabel);
             if (view.aiModel) setAiModel(view.aiModel);
 
             if (view.requestId) {
@@ -1022,22 +1028,22 @@ export function FeatureChatAssistant({
                   className="h-1.5 w-1.5 rounded-full"
                   style={{
                     backgroundColor:
-                      aiMode === "openrouter"
+                      aiMode !== "local_fallback"
                         ? "var(--committed-text)"
-                        : "var(--accent)",
+                        : "var(--amber-text)",
                   }}
                 />
                 <span
                   className="truncate"
                   title={
-                    aiMode === "openrouter"
-                      ? undefined
-                      : "External OpenRouter LLM key not configured; running local rule-based assistant"
+                    aiMode !== "local_fallback"
+                      ? `Connected to live LLM (${aiLabel} · ${aiModel})`
+                      : "No AI provider key configured; running offline rule-based fallback. Set NEON_AI_GATEWAY_TOKEN/BASE_URL, GEMINI_API_KEY, OPENROUTER_API_KEY, or OPENAI_API_KEY."
                   }
                 >
-                  {aiMode === "openrouter"
-                    ? `OpenRouter · ${aiModel}`
-                    : "Smart Local Assistant (offline mode) · up to 3 follow-ups"}
+                  {aiMode !== "local_fallback"
+                    ? `Live AI · ${aiLabel} (${aiModel})`
+                    : "Offline fallback · Configure an AI API key for full intelligence"}
                 </span>
               </div>
             </div>
@@ -1213,14 +1219,12 @@ export function FeatureChatAssistant({
                       </div>
                       <div className="divide-y divide-[var(--border-hairline)] bg-[var(--bg-surface)]">
                         {msg.similarRequests.map((match) => (
-                          <button
+                          <div
                             key={match.id}
-                            type="button"
-                            onClick={() => onOpenRequest(match.id)}
-                            className="flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--bg-row-hover)]"
+                            className="flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5 transition-colors hover:bg-[var(--bg-row-hover)]"
                           >
                             <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-2">
+                              <div className="flex flex-wrap items-center gap-1.5">
                                 <span className="font-mono text-[11px] font-semibold text-[var(--accent-text)]">
                                   {match.id}
                                 </span>
@@ -1242,34 +1246,90 @@ export function FeatureChatAssistant({
                                 >
                                   {match.stage}
                                 </span>
+                                {match.timingSummary && (
+                                  <span className="text-[10px] text-[var(--text-muted)]">
+                                    {match.timingSummary}
+                                  </span>
+                                )}
                               </div>
                               <div className="mt-0.5 truncate text-xs font-medium text-[var(--text-primary)]">
                                 {match.title}
                               </div>
                             </div>
-                            <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-[var(--accent-text)]">
-                              <span>View</span>
-                              <ExternalLink className="h-3 w-3" aria-hidden="true" />
-                            </span>
-                          </button>
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => onOpenRequest(match.id, "overview")}
+                                className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2 text-[11px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent-border)] hover:text-[var(--accent-text)]"
+                              >
+                                <span>Details</span>
+                                <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onOpenRequest(match.id, "chat")}
+                                className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2 text-[11px] font-semibold text-[var(--accent-text)] transition-colors hover:bg-[var(--accent)] hover:text-[var(--accent-fg)]"
+                              >
+                                <span>Open Chat</span>
+                              </button>
+                            </div>
+                          </div>
                         ))}
                       </div>
                     </div>
                   </div>
                 )}
 
-              {/* Only allow restarting if the assistant explicitly paused on a cancel */}
+              {/* Quick reply chips (comparison decisions, restart, and starter prompts) */}
               {isLatestAssistant &&
                 msg.quickReplies &&
-                msg.quickReplies.includes("Start a new request") && (
+                msg.quickReplies.length > 0 && (
                   <div className="flex flex-wrap gap-1.5 pl-9">
-                    <button
-                      type="button"
-                      onClick={() => void startNewConversation(activePersona)}
-                      className="inline-flex h-8 cursor-pointer items-center rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--text-primary)] shadow-xs transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent-text)]"
-                    >
-                      Start a new request
-                    </button>
+                    {msg.quickReplies.map((reply) => {
+                      const isRestart = reply === "Start a new request";
+                      return (
+                        <button
+                          key={reply}
+                          type="button"
+                          onClick={() =>
+                            isRestart
+                              ? void startNewConversation(activePersona)
+                              : sendTextDirect(reply)
+                          }
+                          className="inline-flex h-8 cursor-pointer items-center rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--text-primary)] shadow-xs transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent-text)]"
+                        >
+                          {reply}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+              {/* Starter chips on fresh greeting */}
+              {isLatestAssistant &&
+                i === 0 &&
+                messages.length === 1 &&
+                (!msg.quickReplies || msg.quickReplies.length === 0) &&
+                !isProductPreview && (
+                  <div className="flex flex-wrap gap-1.5 pl-9">
+                    {[
+                      "Check updates on my requests",
+                      "What open requests need attention?",
+                      "Request a new feature",
+                    ].map((starter) => (
+                      <button
+                        key={starter}
+                        type="button"
+                        onClick={() =>
+                          starter === "Request a new feature"
+                            ? textareaRef.current?.focus()
+                            : sendTextDirect(starter)
+                        }
+                        className="inline-flex h-8 cursor-pointer items-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--text-secondary)] shadow-xs transition-colors hover:border-[var(--accent-border)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent-text)]"
+                      >
+                        {starter}
+                      </button>
+                    ))}
                   </div>
                 )}
             </div>
@@ -1371,6 +1431,11 @@ export function FeatureChatAssistant({
                           : draft.department || activePersona.team}
                       </span>
                     </span>
+                    {draft.related_request_id?.trim() && (
+                      <span className="rounded-md border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2 py-0.5 font-mono font-semibold text-[var(--accent-text)]">
+                        Connected to {draft.related_request_id.trim()}
+                      </span>
+                    )}
                   </div>
                 </div>
                 <span

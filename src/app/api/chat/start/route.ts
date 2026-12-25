@@ -85,6 +85,9 @@ export async function POST() {
           requestId: "",
           aiMode: aiInfo.mode,
           aiModel: aiInfo.model,
+          aiProvider: aiInfo.provider,
+          aiLabel: aiInfo.label,
+          aiConfigured: aiInfo.configured,
         },
       },
       { status: 201 }

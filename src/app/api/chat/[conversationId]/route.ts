@@ -147,6 +147,9 @@ export async function GET(
         requestId: existingReq?.id || "",
         aiMode: aiInfo.mode,
         aiModel: aiInfo.model,
+        aiProvider: aiInfo.provider,
+        aiLabel: aiInfo.label,
+        aiConfigured: aiInfo.configured,
       },
     });
   } catch (err) {

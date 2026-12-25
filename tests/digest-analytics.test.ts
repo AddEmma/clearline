@@ -174,6 +174,10 @@ describe("Analytics & Digest", () => {
     assert.equal(analytics.recentShifts[0].requestId, "L10");
     assert.equal(analytics.upcomingReviews.length, 1);
     assert.equal(analytics.upcomingReviews[0].requestId, "L10");
+    assert.equal(analytics.pendingFollowUpCount, 0);
+    assert.ok(analytics.stageBreakdown.some((s) => s.stage === "Planned" && s.count === 1));
+    assert.ok(analytics.stageBreakdown.some((s) => s.stage === "Backlog" && s.count === 1));
+    assert.ok(analytics.stageBreakdown.some((s) => s.stage === "Live" && s.count === 1));
   });
 
   it("generates scoped Email/Markdown digests and status cards", () => {

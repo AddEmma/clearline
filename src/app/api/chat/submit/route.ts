@@ -110,6 +110,7 @@ export async function POST(request: Request) {
       platform: "",
       constraints: "",
       open_questions: "",
+      related_request_id: "",
     };
 
     for (const f of CHAT_REQUEST_FIELDS) {
@@ -202,6 +203,15 @@ export async function POST(request: Request) {
         return { duplicateId: existing.id, id: "" };
       }
 
+      let validatedRelatedId: string | null = null;
+      if (cleaned.related_request_id) {
+        const relRow = await tx.queryOne<{ id: string }>(
+          "SELECT id FROM requests WHERE LOWER(id) = LOWER(?) LIMIT 1",
+          [cleaned.related_request_id]
+        );
+        if (relRow) validatedRelatedId = relRow.id;
+      }
+
       const nextId = await generateNextId(tx, team);
 
       await tx.execute(
@@ -211,14 +221,14 @@ export async function POST(request: Request) {
           next_review_label, next_review_date, compliance_status, compliance_note,
           latest_update_summary, latest_update_at, submitted_at, updated_at,
           conversation_id, submission_token, discovery_details_json,
-          request_type, request_details_json
+          request_type, request_details_json, related_request_id
         ) VALUES (
           ?, ?, ?, ?, ?, ?, 'AI Feature Request Assistant',
           'Submitted', ?, NULL, 'not_estimated', NULL, NULL,
           ?, NULL, 'none', NULL,
           ?, ?, ?, ?,
           ?, ?, ?,
-          'feature', ?
+          'feature', ?, ?
         )`,
         [
           nextId,
@@ -237,6 +247,7 @@ export async function POST(request: Request) {
           submissionToken,
           discoveryJson,
           featureDetailsJson,
+          validatedRelatedId,
         ]
       );
 

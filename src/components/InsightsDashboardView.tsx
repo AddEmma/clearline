@@ -10,6 +10,7 @@ import {
   Edit3,
   FileText,
   GitBranch,
+  MessageSquare,
   ShieldCheck,
   Target,
 } from "lucide-react";
@@ -19,7 +20,7 @@ import {
   type SuccessTargets,
 } from "@/lib/analytics";
 import { canViewAllTeams, formatShortDate } from "@/lib/rules";
-import type { Persona, RequestRecord } from "@/lib/types";
+import type { Persona, RequestRecord, TeamName } from "@/lib/types";
 import { DigestModal } from "./DigestModal";
 import { StatusPill, TeamTag } from "./StatusBadges";
 import { KpiCards } from "./KpiCards";
@@ -28,11 +29,13 @@ interface InsightsDashboardViewProps {
   requests: RequestRecord[];
   today: string;
   activePersona: Persona;
+  selectedTeam?: "All" | TeamName;
   onOpenRequest: (req: RequestRecord) => void;
   onNavigateAttention: () => void;
   onFilterOpen: () => void;
   onFilterUnscheduled: () => void;
   onOpenTimeline: () => void;
+  onOpenRequestChat?: (req: RequestRecord) => void;
 }
 
 const TEAM_STAGE_LEGEND = [
@@ -94,11 +97,13 @@ export function InsightsDashboardView({
   requests,
   today,
   activePersona,
+  selectedTeam = "All",
   onOpenRequest,
   onNavigateAttention,
   onFilterOpen,
   onFilterUnscheduled,
   onOpenTimeline,
+  onOpenRequestChat,
 }: InsightsDashboardViewProps) {
   const [digestOpen, setDigestOpen] = useState(false);
   const [targets, setTargets] = useState<SuccessTargets>(
@@ -121,8 +126,16 @@ export function InsightsDashboardView({
   const [savingTargets, setSavingTargets] = useState(false);
   const [targetsMessage, setTargetsMessage] = useState<string | null>(null);
   const isProduct = activePersona.role === "product";
+  const isCrossTeamAudience = canViewAllTeams(activePersona.role);
+  const isSingleDepartmentScope =
+    !isCrossTeamAudience || selectedTeam !== "All";
+  const scopedDepartmentLabel =
+    isCrossTeamAudience && selectedTeam !== "All"
+      ? selectedTeam
+      : activePersona.team;
 
   useEffect(() => {
+    if (!isCrossTeamAudience) return;
     let active = true;
     fetch("/api/analytics/targets", { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : null))
@@ -134,7 +147,7 @@ export function InsightsDashboardView({
     return () => {
       active = false;
     };
-  }, []);
+  }, [isCrossTeamAudience]);
 
   function openTargetEditor() {
     setTargetDraft({
@@ -236,6 +249,14 @@ export function InsightsDashboardView({
     1,
     ...analytics.teamBreakdown.map((t) => t.total)
   );
+  const maxStageCount = Math.max(
+    1,
+    ...analytics.stageBreakdown.map((s) => s.count)
+  );
+  const firstFollowUpReq = useMemo(
+    () => requests.find((r) => (r.pendingFollowUpCount ?? 0) > 0) ?? null,
+    [requests]
+  );
 
   const scheduleRows = [
     {
@@ -285,11 +306,13 @@ export function InsightsDashboardView({
       {/* Lightweight Header Summary Strip */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm text-[var(--text-secondary)]">
-          A snapshot of open work, delivery dates, and recent schedule changes.
+          {!isSingleDepartmentScope
+            ? "A cross-department snapshot of open work, delivery dates, and recent schedule changes."
+            : `A snapshot of ${scopedDepartmentLabel}'s open requests, delivery dates, and recent schedule changes.`}
         </p>
 
         <div className="flex flex-wrap items-center gap-2">
-          {!canViewAllTeams(activePersona.role) && (
+          {!isCrossTeamAudience && (
             <span
               className="rounded-full border px-2.5 py-1 text-xs font-medium"
               style={{
@@ -315,7 +338,7 @@ export function InsightsDashboardView({
             </strong>{" "}
             closed
           </span>
-          {canViewAllTeams(activePersona.role) && (
+          {isCrossTeamAudience && (
             <button
               type="button"
               onClick={() => setDigestOpen(true)}
@@ -327,6 +350,50 @@ export function InsightsDashboardView({
           )}
         </div>
       </div>
+
+      {/* Requester Pending Follow-Up Banner */}
+      {!isCrossTeamAudience && analytics.pendingFollowUpCount > 0 && (
+        <div
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 text-xs"
+          style={{
+            backgroundColor: "var(--amber-bg)",
+            borderColor: "var(--amber-border)",
+          }}
+        >
+          <div className="flex min-w-0 items-center gap-2.5">
+            <MessageSquare
+              className="h-4 w-4 shrink-0"
+              style={{ color: "var(--amber-text)" }}
+              aria-hidden="true"
+            />
+            <span className="text-[var(--text-primary)]">
+              <strong style={{ color: "var(--amber-text)" }}>
+                {analytics.pendingFollowUpCount}{" "}
+                {analytics.pendingFollowUpCount === 1
+                  ? "follow-up needs"
+                  : "follow-ups need"}{" "}
+                your response
+              </strong>{" "}
+              — Engineering or Product requested clarification or supporting documents.
+            </span>
+          </div>
+          {firstFollowUpReq && (
+            <button
+              type="button"
+              onClick={() =>
+                onOpenRequestChat
+                  ? onOpenRequestChat(firstFollowUpReq)
+                  : onOpenRequest(firstFollowUpReq)
+              }
+              className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-[var(--amber-border)] bg-[var(--bg-surface)] px-3 text-[11px] font-semibold transition-colors hover:brightness-95"
+              style={{ color: "var(--amber-text)" }}
+            >
+              <span>Reply on {firstFollowUpReq.id}</span>
+              <ArrowRight className="h-3 w-3" aria-hidden="true" />
+            </button>
+          )}
+        </div>
+      )}
 
       {/* 4 KPI Summary Cards */}
       <KpiCards
@@ -582,7 +649,7 @@ export function InsightsDashboardView({
         data-tour="insights-charts"
         className="grid grid-cols-1 gap-4 lg:grid-cols-2"
       >
-        {/* Requests by Team */}
+        {/* Requests by Department (Product/Stakeholder) OR Department Requests by Stage (Requester) */}
         <div
           className="rounded-xl border p-5"
           style={{
@@ -591,131 +658,192 @@ export function InsightsDashboardView({
             boxShadow: "var(--shadow-card)",
           }}
         >
-          <h3
-            className="font-display text-sm font-semibold"
-            style={{ color: "var(--text-primary)" }}
-          >
-            Requests by Department
-          </h3>
-          <p
-            className="mt-0.5 text-xs"
-            style={{ color: "var(--text-muted)" }}
-          >
-            All {analytics.totalCount} requests grouped by department and current stage.
-          </p>
+          {!isSingleDepartmentScope ? (
+            <>
+              <h3
+                className="font-display text-sm font-semibold"
+                style={{ color: "var(--text-primary)" }}
+              >
+                Requests by Department
+              </h3>
+              <p
+                className="mt-0.5 text-xs"
+                style={{ color: "var(--text-muted)" }}
+              >
+                All {analytics.totalCount} requests grouped by department and current stage.
+              </p>
 
-          {analytics.teamBreakdown.length === 0 ? (
-            <p className="mt-6 text-xs text-[var(--text-muted)]">
-              No requests available in this scope yet.
-            </p>
+              {analytics.teamBreakdown.length === 0 ? (
+                <p className="mt-6 text-xs text-[var(--text-muted)]">
+                  No requests available in this scope yet.
+                </p>
+              ) : (
+                <>
+                  <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 border-b border-[var(--border-hairline)] pb-3 text-[11px] text-[var(--text-muted)]">
+                    {TEAM_STAGE_LEGEND.map((item) => (
+                      <span
+                        key={item.label}
+                        className="inline-flex items-center gap-1.5"
+                      >
+                        <span
+                          className="h-2.5 w-2.5 rounded-sm"
+                          style={{ backgroundColor: item.color }}
+                          aria-hidden="true"
+                        />
+                        <span>{item.label}</span>
+                      </span>
+                    ))}
+                  </div>
+
+                  <div className="mt-4 space-y-4">
+                    {analytics.teamBreakdown.map((row) => {
+                      const parts: string[] = [];
+                      if (row.inProgress > 0)
+                        parts.push(`${row.inProgress} in progress`);
+                      if (row.planned > 0) parts.push(`${row.planned} planned`);
+                      if (row.unscheduled > 0)
+                        parts.push(`${row.unscheduled} not scheduled`);
+                      if (row.done > 0) parts.push(`${row.done} done`);
+                      if (row.closedOther > 0)
+                        parts.push(`${row.closedOther} declined/withdrawn`);
+
+                      return (
+                        <div key={row.team} className="space-y-1.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <TeamTag team={row.team} />
+                              <span
+                                className="tabular-nums text-[11px]"
+                                style={{ color: "var(--text-muted)" }}
+                              >
+                                {parts.join(" · ")}
+                              </span>
+                            </div>
+                            <span className="shrink-0 whitespace-nowrap font-mono text-xs font-semibold tabular-nums text-[var(--text-primary)]">
+                              {row.total}{" "}
+                              <span className="font-sans font-normal text-[var(--text-muted)]">
+                                {row.total === 1 ? "request" : "requests"}
+                              </span>
+                            </span>
+                          </div>
+                          <div className="w-full">
+                            <div
+                              className="flex h-3 gap-[2px] overflow-hidden rounded-full transition-all duration-300"
+                              style={{
+                                width: `${(row.total / maxTeamTotal) * 100}%`,
+                                minWidth: "24px",
+                              }}
+                            >
+                              {row.inProgress > 0 && (
+                                <div
+                                  style={{
+                                    width: `${(row.inProgress / row.total) * 100}%`,
+                                    backgroundColor: "#3b82f6",
+                                  }}
+                                  title={`In progress: ${row.inProgress}`}
+                                />
+                              )}
+                              {row.planned > 0 && (
+                                <div
+                                  style={{
+                                    width: `${(row.planned / row.total) * 100}%`,
+                                    backgroundColor: "#6366f1",
+                                  }}
+                                  title={`Planned: ${row.planned}`}
+                                />
+                              )}
+                              {row.unscheduled > 0 && (
+                                <div
+                                  style={{
+                                    width: `${(row.unscheduled / row.total) * 100}%`,
+                                    backgroundColor: "#94a3b8",
+                                  }}
+                                  title={`Not scheduled: ${row.unscheduled}`}
+                                />
+                              )}
+                              {row.done > 0 && (
+                                <div
+                                  style={{
+                                    width: `${(row.done / row.total) * 100}%`,
+                                    backgroundColor: "#10b981",
+                                  }}
+                                  title={`Done: ${row.done}`}
+                                />
+                              )}
+                              {row.closedOther > 0 && (
+                                <div
+                                  style={{
+                                    width: `${(row.closedOther / row.total) * 100}%`,
+                                    backgroundColor: "#f43f5e",
+                                  }}
+                                  title={`Declined / Withdrawn: ${row.closedOther}`}
+                                />
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+            </>
           ) : (
             <>
-              <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 border-b border-[var(--border-hairline)] pb-3 text-[11px] text-[var(--text-muted)]">
-                {TEAM_STAGE_LEGEND.map((item) => (
-                  <span
-                    key={item.label}
-                    className="inline-flex items-center gap-1.5"
-                  >
-                    <span
-                      className="h-2.5 w-2.5 rounded-sm"
-                      style={{ backgroundColor: item.color }}
-                      aria-hidden="true"
-                    />
-                    <span>{item.label}</span>
-                  </span>
-                ))}
-              </div>
+              <h3
+                className="font-display text-sm font-semibold"
+                style={{ color: "var(--text-primary)" }}
+              >
+                {scopedDepartmentLabel} Requests by Stage
+              </h3>
+              <p
+                className="mt-0.5 text-xs"
+                style={{ color: "var(--text-muted)" }}
+              >
+                All {analytics.totalCount} {scopedDepartmentLabel}{" "}
+                {analytics.totalCount === 1 ? "request" : "requests"} grouped by current delivery stage.
+              </p>
 
-              <div className="mt-4 space-y-4">
-                {analytics.teamBreakdown.map((row) => {
-                  const parts: string[] = [];
-                  if (row.inProgress > 0)
-                    parts.push(`${row.inProgress} in progress`);
-                  if (row.planned > 0) parts.push(`${row.planned} planned`);
-                  if (row.unscheduled > 0)
-                    parts.push(`${row.unscheduled} not scheduled`);
-                  if (row.done > 0) parts.push(`${row.done} done`);
-                  if (row.closedOther > 0)
-                    parts.push(`${row.closedOther} declined/withdrawn`);
-
-                  return (
-                    <div key={row.team} className="space-y-1.5">
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <TeamTag team={row.team} />
+              {analytics.totalCount === 0 ? (
+                <p className="mt-6 text-xs text-[var(--text-muted)]">
+                  No {scopedDepartmentLabel} requests submitted yet.
+                </p>
+              ) : (
+                <div className="mt-4 space-y-3">
+                  {analytics.stageBreakdown.map((row) => (
+                    <div key={row.stage} className="space-y-1">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="inline-flex items-center gap-2 font-medium text-[var(--text-primary)]">
                           <span
-                            className="tabular-nums text-[11px]"
-                            style={{ color: "var(--text-muted)" }}
-                          >
-                            {parts.join(" · ")}
-                          </span>
-                        </div>
+                            className="h-2.5 w-2.5 rounded-full"
+                            style={{ backgroundColor: row.color }}
+                            aria-hidden="true"
+                          />
+                          <span>{row.stage}</span>
+                        </span>
                         <span className="shrink-0 whitespace-nowrap font-mono text-xs font-semibold tabular-nums text-[var(--text-primary)]">
-                          {row.total}{" "}
+                          {row.count}{" "}
                           <span className="font-sans font-normal text-[var(--text-muted)]">
-                            {row.total === 1 ? "request" : "requests"}
+                            ({row.pct}%)
                           </span>
                         </span>
                       </div>
-                      <div className="w-full">
+                      <div className="h-2.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
                         <div
-                          className="flex h-3 gap-[2px] overflow-hidden rounded-full transition-all duration-300"
+                          className="h-full rounded-full transition-all duration-300"
                           style={{
-                            width: `${(row.total / maxTeamTotal) * 100}%`,
-                            minWidth: "24px",
+                            width:
+                              row.count > 0
+                                ? `${Math.max(6, (row.count / maxStageCount) * 100)}%`
+                                : "0%",
+                            backgroundColor: row.color,
                           }}
-                        >
-                          {row.inProgress > 0 && (
-                            <div
-                              style={{
-                                width: `${(row.inProgress / row.total) * 100}%`,
-                                backgroundColor: "#3b82f6",
-                              }}
-                              title={`In progress: ${row.inProgress}`}
-                            />
-                          )}
-                          {row.planned > 0 && (
-                            <div
-                              style={{
-                                width: `${(row.planned / row.total) * 100}%`,
-                                backgroundColor: "#6366f1",
-                              }}
-                              title={`Planned: ${row.planned}`}
-                            />
-                          )}
-                          {row.unscheduled > 0 && (
-                            <div
-                              style={{
-                                width: `${(row.unscheduled / row.total) * 100}%`,
-                                backgroundColor: "#94a3b8",
-                              }}
-                              title={`Not scheduled: ${row.unscheduled}`}
-                            />
-                          )}
-                          {row.done > 0 && (
-                            <div
-                              style={{
-                                width: `${(row.done / row.total) * 100}%`,
-                                backgroundColor: "#10b981",
-                              }}
-                              title={`Done: ${row.done}`}
-                            />
-                          )}
-                          {row.closedOther > 0 && (
-                            <div
-                              style={{
-                                width: `${(row.closedOther / row.total) * 100}%`,
-                                backgroundColor: "#f43f5e",
-                              }}
-                              title={`Declined / Withdrawn: ${row.closedOther}`}
-                            />
-                          )}
-                        </div>
+                        />
                       </div>
                     </div>
-                  );
-                })}
-              </div>
+                  ))}
+                </div>
+              )}
             </>
           )}
         </div>
@@ -1038,7 +1166,8 @@ export function InsightsDashboardView({
         </div>
       </section>
 
-      {/* Launch Baselines & Success Targets (PRD §8) */}
+      {/* Launch Baselines & Success Targets (PRD §8 — Product & Stakeholder only) */}
+      {isCrossTeamAudience && (
       <section
         aria-label="Launch baselines and success targets"
         className="rounded-xl border p-5"
@@ -1247,6 +1376,7 @@ export function InsightsDashboardView({
           </p>
         )}
       </section>
+      )}
 
       <DigestModal
         open={digestOpen}

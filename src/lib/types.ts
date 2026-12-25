@@ -271,6 +271,29 @@ export type RequestIntakeDetails =
   | FeatureRequestDetails
   | DataExportRequestDetails;
 
+export type RequestMessageSenderRole = "requester" | "engineering" | "ai";
+
+export type RequestMessageType =
+  | "message"
+  | "follow_up_request"
+  | "follow_up_response"
+  | "ai_summary";
+
+export interface RequestMessageRecord {
+  id: string;
+  requestId: string;
+  senderId: string;
+  senderName: string;
+  senderRole: RequestMessageSenderRole;
+  senderLabel: string;
+  body: string;
+  messageType: RequestMessageType;
+  actionRequired: boolean;
+  resolvedAt: string | null;
+  attachments: RequestAttachmentRecord[];
+  createdAt: string;
+}
+
 export interface RequestRecord {
   id: string;
   title: string;
@@ -304,6 +327,9 @@ export interface RequestRecord {
   releasedAt: string | null;
   releaseNote: string | null;
   displacedById: string | null;
+  relatedRequestId?: string | null;
+  messageCount?: number;
+  pendingFollowUpCount?: number;
   needsUpdate: boolean;
   needsUpdateReason: string | null;
   updates: RequestUpdateRecord[];
