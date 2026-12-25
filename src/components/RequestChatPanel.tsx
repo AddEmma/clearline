@@ -116,8 +116,6 @@ export function RequestChatPanel({
   );
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [aiConfigured, setAiConfigured] = useState(false);
-  const [aiLabel, setAiLabel] = useState("Offline fallback");
 
   const [draftBody, setDraftBody] = useState("");
   const [actionRequired, setActionRequired] = useState(false);
@@ -255,8 +253,6 @@ export function RequestChatPanel({
         if (Array.isArray(data.participants) && data.participants.length > 0) {
           setParticipants(data.participants as RequestChatParticipant[]);
         }
-        setAiConfigured(Boolean(data.aiConfigured));
-        if (data.aiLabel) setAiLabel(String(data.aiLabel));
         if (!silent) setError(null);
       } catch {
         if (!silent) setError("Network error while loading group chat.");
@@ -499,16 +495,6 @@ export function RequestChatPanel({
             <span>Vitara AI</span>
           </span>
         </div>
-        <span
-          className="text-[10.5px] text-[var(--text-muted)]"
-          title={
-            aiConfigured
-              ? `Live AI via ${aiLabel}`
-              : "Offline fallback — configure an AI provider key for full conversational replies"
-          }
-        >
-          {aiConfigured ? `AI: ${aiLabel}` : "AI: Offline fallback"}
-        </span>
       </div>
 
       {/* Pending Follow-Up Banner */}
