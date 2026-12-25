@@ -12,6 +12,7 @@ delete process.env.SEED_DEMO_DATA;
 delete process.env.ALLOW_PASSWORD_AUTH;
 delete process.env.DATABASE_URL;
 delete process.env.NOTIFICATION_WEBHOOK_URL;
+delete process.env.BREVO_API_KEY;
 delete process.env.RESEND_API_KEY;
 delete process.env.SMTP_USER;
 delete process.env.SMTP_PASS;
@@ -49,7 +50,9 @@ const notificationsRoute = await import("../src/app/api/notifications/route.ts")
 const { resetRateLimitsForTests } = await import("../src/lib/rateLimit.ts");
 const {
   buildNotificationEmail,
+  getActiveEmailProviderName,
   getEmailProviderOrder,
+  parseFromAddress,
   resolveEmailRecipients,
 } = await import("../src/lib/notifyEmail.ts");
 const { getLlmProviderInfo } = await import("../src/lib/llm.ts");
@@ -1253,5 +1256,34 @@ describe("API Route Integration Guards", () => {
     assert.equal(step2Json.aiMessage?.messageType, "message");
     assert.ok(step2Json.aiMessage?.body.includes(reqObj.id));
     assert.equal(step2Json.request.messageCount, 5);
+  });
+
+  it("parses sender addresses and prefers Brevo HTTPS when configured", () => {
+    assert.deepEqual(
+      parseFromAddress("Vitara Request Tracker <emmanuel@vitara.ag>"),
+      { name: "Vitara Request Tracker", email: "emmanuel@vitara.ag" }
+    );
+    assert.deepEqual(parseFromAddress("emmanuel@vitara.ag"), {
+      name: "Vitara Request Tracker",
+      email: "emmanuel@vitara.ag",
+    });
+
+    const prevBrevo = process.env.BREVO_API_KEY;
+    const prevResend = process.env.RESEND_API_KEY;
+    const prevMode = process.env.EMAIL_PROVIDER;
+    try {
+      delete process.env.EMAIL_PROVIDER;
+      process.env.BREVO_API_KEY = "xkeysib-test";
+      process.env.RESEND_API_KEY = "re_test";
+      assert.deepEqual(getEmailProviderOrder(), ["brevo", "resend"]);
+      assert.equal(getActiveEmailProviderName(), "Brevo (HTTPS)");
+    } finally {
+      if (prevBrevo === undefined) delete process.env.BREVO_API_KEY;
+      else process.env.BREVO_API_KEY = prevBrevo;
+      if (prevResend === undefined) delete process.env.RESEND_API_KEY;
+      else process.env.RESEND_API_KEY = prevResend;
+      if (prevMode === undefined) delete process.env.EMAIL_PROVIDER;
+      else process.env.EMAIL_PROVIDER = prevMode;
+    }
   });
 });

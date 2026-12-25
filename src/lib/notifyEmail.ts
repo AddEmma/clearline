@@ -4,6 +4,7 @@ import type { NotificationEventType } from "./notifyWebhook";
 import { formatTimingSummary, getRequesterStage } from "./rules";
 import type { RequestRecord } from "./types";
 
+const BREVO_API_URL = "https://api.brevo.com/v3/smtp/email";
 const RESEND_API_URL = "https://api.resend.com/emails";
 
 const EVENT_HEADLINES: Record<NotificationEventType, string> = {
@@ -45,7 +46,11 @@ function escapeHtml(value: string): string {
     .replace(/'/g, "&#39;");
 }
 
-export type EmailProviderId = "resend" | "smtp";
+export type EmailProviderId = "brevo" | "resend" | "smtp";
+
+export function isBrevoConfigured(): boolean {
+  return Boolean(process.env.BREVO_API_KEY?.trim());
+}
 
 export function isSmtpConfigured(): boolean {
   return Boolean(
@@ -58,22 +63,27 @@ export function isResendConfigured(): boolean {
 }
 
 export function isEmailNotificationConfigured(): boolean {
-  return isResendConfigured() || isSmtpConfigured();
+  return isBrevoConfigured() || isResendConfigured() || isSmtpConfigured();
 }
 
 export function getEmailProviderOrder(): EmailProviderId[] {
   const mode = (process.env.EMAIL_PROVIDER?.trim().toLowerCase() || "auto");
+  const hasBrevo = isBrevoConfigured();
   const hasResend = isResendConfigured();
   const hasSmtp = isSmtpConfigured();
   const order: EmailProviderId[] = [];
 
-  if (mode === "smtp") {
+  if (mode === "brevo") {
+    if (hasBrevo) order.push("brevo");
+  } else if (mode === "smtp") {
     if (hasSmtp) order.push("smtp");
+    if (hasBrevo) order.push("brevo");
     if (hasResend) order.push("resend");
   } else if (mode === "resend") {
     if (hasResend) order.push("resend");
   } else {
-    // "auto": prefer Resend HTTPS (port 443, never blocked by Railway Hobby), then fall back to SMTP
+    // "auto": prefer Brevo HTTPS (zero DNS single-sender verify), then Resend HTTPS, then SMTP fallback
+    if (hasBrevo) order.push("brevo");
     if (hasResend) order.push("resend");
     if (hasSmtp) order.push("smtp");
   }
@@ -81,17 +91,51 @@ export function getEmailProviderOrder(): EmailProviderId[] {
   return order;
 }
 
-export function getActiveEmailProviderName(): "Resend (HTTPS)" | "SMTP" | null {
+export function getActiveEmailProviderName():
+  | "Brevo (HTTPS)"
+  | "Resend (HTTPS)"
+  | "SMTP"
+  | null {
   const order = getEmailProviderOrder();
+  if (order[0] === "brevo") return "Brevo (HTTPS)";
   if (order[0] === "resend") return "Resend (HTTPS)";
   if (order[0] === "smtp") return "SMTP";
   return null;
 }
 
+export function parseFromAddress(raw: string): { name: string; email: string } {
+  const trimmed = raw.trim();
+  const match = trimmed.match(/^"?([^"<]*?)"?\s*<([^>\s]+@[^>\s]+)>$/);
+  if (match) {
+    return {
+      name: match[1].trim() || "Vitara Request Tracker",
+      email: match[2].trim(),
+    };
+  }
+  return {
+    name: "Vitara Request Tracker",
+    email: trimmed,
+  };
+}
+
 export function getEmailFromAddress(provider?: EmailProviderId): string {
   const effectiveProvider = provider ?? getEmailProviderOrder()[0];
+  const brevoFrom = process.env.BREVO_FROM?.trim();
   const resendFrom = process.env.RESEND_FROM?.trim();
   const configured = process.env.EMAIL_FROM?.trim();
+
+  if (effectiveProvider === "brevo") {
+    if (brevoFrom) return brevoFrom;
+    if (
+      configured &&
+      !configured.toLowerCase().includes("onboarding@resend.dev")
+    ) {
+      return configured;
+    }
+    return process.env.SMTP_USER?.trim()
+      ? `Vitara Request Tracker <${process.env.SMTP_USER.trim()}>`
+      : "Vitara Request Tracker <emmanuel@vitara.ag>";
+  }
 
   if (effectiveProvider === "smtp") {
     if (
@@ -110,6 +154,65 @@ export function getEmailFromAddress(provider?: EmailProviderId): string {
     configured ||
     "Vitara Request Tracker <onboarding@resend.dev>"
   );
+}
+
+async function sendViaBrevo(params: {
+  to: string;
+  subject: string;
+  html: string;
+  text: string;
+}): Promise<{ ok: boolean; id?: string; error?: string }> {
+  const apiKey = process.env.BREVO_API_KEY?.trim();
+  if (!apiKey) {
+    return { ok: false, error: "BREVO_API_KEY is not configured." };
+  }
+  const sender = parseFromAddress(getEmailFromAddress("brevo"));
+  try {
+    const res = await fetch(BREVO_API_URL, {
+      method: "POST",
+      headers: {
+        "api-key": apiKey,
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify({
+        sender,
+        to: [{ email: params.to }],
+        subject: params.subject,
+        htmlContent: params.html,
+        textContent: params.text,
+      }),
+      signal: AbortSignal.timeout(8000),
+    });
+
+    const data = (await res.json().catch(() => null)) as {
+      messageId?: string;
+      message?: string;
+      code?: string;
+    } | null;
+
+    if (!res.ok) {
+      const baseMsg = data?.message || `Brevo returned HTTP ${res.status}`;
+      const hint =
+        res.status === 401 || /sender|not verified|valid/i.test(baseMsg)
+          ? " (Verify your sender email in Brevo → Senders & IP → Senders, and check BREVO_API_KEY / BREVO_FROM.)"
+          : "";
+      return {
+        ok: false,
+        error: `${baseMsg}${hint}`,
+      };
+    }
+
+    return { ok: true, id: data?.messageId };
+  } catch (err) {
+    return {
+      ok: false,
+      error:
+        err instanceof Error
+          ? err.message
+          : "Network error while contacting Brevo.",
+    };
+  }
 }
 
 async function sendViaResend(params: {
@@ -234,7 +337,7 @@ export async function sendEmailMessage(params: {
     return {
       ok: false,
       error:
-        "Email notifications are not configured on the server (set RESEND_API_KEY or SMTP_USER/SMTP_PASS).",
+        "Email notifications are not configured on the server (set BREVO_API_KEY, RESEND_API_KEY, or SMTP_USER/SMTP_PASS).",
     };
   }
 
@@ -244,13 +347,16 @@ export async function sendEmailMessage(params: {
   for (const provider of providers) {
     lastProvider = provider;
     const result =
-      provider === "resend"
-        ? await sendViaResend(params)
-        : await sendViaSmtp(params);
+      provider === "brevo"
+        ? await sendViaBrevo(params)
+        : provider === "resend"
+          ? await sendViaResend(params)
+          : await sendViaSmtp(params);
     if (result.ok) {
       return { ok: true, id: result.id, provider };
     }
-    const label = provider === "resend" ? "Resend" : "SMTP";
+    const label =
+      provider === "brevo" ? "Brevo" : provider === "resend" ? "Resend" : "SMTP";
     const msg = result.error || "delivery failed";
     errors.push(`${label}: ${msg}`);
     console.warn(`[email] ${label} attempt failed for ${params.to}: ${msg}`);
