@@ -4,20 +4,27 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   AlertTriangle,
+  Briefcase,
   CalendarClock,
   CalendarRange,
   Check,
   CheckCircle2,
+  CircleHelp,
   Clock,
+  Cog,
   FlaskConical,
   Inbox,
+  Landmark,
   Layers,
+  LayoutGrid,
   MessageSquare,
   PlayCircle,
   Rocket,
   ShieldAlert,
   ShieldCheck,
+  Truck,
   Undo2,
+  Users,
   Wrench,
   XCircle,
 } from "lucide-react";
@@ -634,7 +641,7 @@ export function ComplianceBadge({ status }: { status: ComplianceStatus }) {
   );
 }
 
-const TEAM_COLORS: Record<TeamName, string> = {
+export const TEAM_COLORS: Record<TeamName, string> = {
   Ops: "#4f46e5",
   Logistics: "#0284c7",
   Finance: "#059669",
@@ -642,6 +649,44 @@ const TEAM_COLORS: Record<TeamName, string> = {
   HR: "#db2777",
   "Not stated": "#64748b",
 };
+
+export function TeamIcon({
+  team,
+  color,
+  className = "h-4 w-4 shrink-0",
+  strokeWidth = 1.85,
+}: {
+  team: TeamName | "All";
+  color?: string;
+  className?: string;
+  strokeWidth?: number;
+}) {
+  const iconColor =
+    color ?? (team === "All" ? undefined : (TEAM_COLORS[team] ?? "#64748b"));
+  const props = {
+    className,
+    strokeWidth,
+    style: iconColor ? { color: iconColor } : undefined,
+    "aria-hidden": true as const,
+  };
+
+  switch (team) {
+    case "All":
+      return <LayoutGrid {...props} />;
+    case "Ops":
+      return <Cog {...props} />;
+    case "Logistics":
+      return <Truck {...props} />;
+    case "Finance":
+      return <Landmark {...props} />;
+    case "BD":
+      return <Briefcase {...props} />;
+    case "HR":
+      return <Users {...props} />;
+    case "Not stated":
+      return <CircleHelp {...props} />;
+  }
+}
 
 export function RequestTypeBadge({
   type,
@@ -687,11 +732,7 @@ export function TeamTag({ team }: { team: TeamName }) {
         color: "var(--text-secondary)",
       }}
     >
-      <span
-        className="h-1.5 w-1.5 shrink-0 rounded-full"
-        style={{ backgroundColor: TEAM_COLORS[team] ?? "#64748b" }}
-        aria-hidden="true"
-      />
+      <TeamIcon team={team} className="h-3 w-3 shrink-0" strokeWidth={2} />
       <span>{team}</span>
     </span>
   );

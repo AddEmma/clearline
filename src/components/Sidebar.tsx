@@ -22,7 +22,7 @@ import {
   type TeamName,
 } from "@/lib/types";
 import { BrandLogo } from "./BrandLogo";
-import { AvatarInitials } from "./StatusBadges";
+import { AvatarInitials, TeamIcon } from "./StatusBadges";
 
 export type NavSection =
   | "all"
@@ -48,15 +48,6 @@ interface SidebarProps {
   tourAccountOpen?: boolean;
   forceDesktop?: boolean;
 }
-
-const TEAM_DOT_COLORS: Record<TeamName, string> = {
-  Ops: "#4f46e5",
-  Logistics: "#0284c7",
-  Finance: "#059669",
-  BD: "#d97706",
-  HR: "#db2777",
-  "Not stated": "#64748b",
-};
 
 function SidebarContent({
   activeNav,
@@ -94,6 +85,8 @@ function SidebarContent({
   const canSubmit = canSubmitRequests(activePersona.role);
   const canSeeAllTeams = canViewAllTeams(activePersona.role);
   const isDemoSession = activePersona.id.startsWith("demo-");
+  const allDepartmentsActive =
+    selectedTeam === "All" && activeNav !== "assistant";
 
   const navItems: Array<{
     id: NavSection;
@@ -341,22 +334,41 @@ function SidebarContent({
                   className={`flex h-8 items-center rounded-lg text-xs font-medium transition-colors ${
                     collapsed
                       ? "mx-auto w-9 justify-center px-0"
-                      : "w-full justify-between px-2.5"
+                      : "w-full justify-between gap-2 px-2.5"
                   } ${
-                    selectedTeam === "All" &&
-                    activeNav !== "assistant"
+                    allDepartmentsActive
                       ? "bg-[var(--bg-subtle)] text-[var(--text-primary)] ring-1 ring-inset ring-[var(--border-hairline)]"
                       : "text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
                   }`}
                 >
                   {collapsed ? (
-                    <span
-                      className="h-2.5 w-2.5 rounded-full border-2 border-[var(--text-muted)]"
-                      aria-hidden="true"
+                    <TeamIcon
+                      team="All"
+                      className={`h-4 w-4 shrink-0 ${
+                        allDepartmentsActive
+                          ? "text-[var(--text-primary)]"
+                          : "text-[var(--text-muted)]"
+                      }`}
+                      strokeWidth={1.85}
                     />
                   ) : (
                     <>
-                      <span>All departments</span>
+                      <span className="flex min-w-0 items-center gap-2.5">
+                        <span
+                          className={
+                            allDepartmentsActive
+                              ? "text-[var(--text-primary)]"
+                              : "text-[var(--text-muted)]"
+                          }
+                        >
+                          <TeamIcon
+                            team="All"
+                            className="h-4 w-4 shrink-0"
+                            strokeWidth={1.85}
+                          />
+                        </span>
+                        <span className="truncate">All departments</span>
+                      </span>
                       <span className="text-[11px] tabular-nums text-[var(--text-muted)]">
                         {counts.all}
                       </span>
@@ -385,7 +397,7 @@ function SidebarContent({
                       className={`flex h-8 items-center rounded-lg text-xs font-medium transition-colors ${
                         collapsed
                           ? "mx-auto w-9 justify-center px-0"
-                          : "w-full justify-between px-2.5"
+                          : "w-full justify-between gap-2 px-2.5"
                       } ${
                         active
                           ? "bg-[var(--accent-soft)] text-[var(--accent-text)] ring-1 ring-inset ring-[var(--accent-border)]"
@@ -393,20 +405,20 @@ function SidebarContent({
                       }`}
                     >
                       {collapsed ? (
-                        <span
-                          className="h-2.5 w-2.5 rounded-full"
-                          style={{ backgroundColor: TEAM_DOT_COLORS[team] }}
-                          aria-hidden="true"
+                        <TeamIcon
+                          team={team}
+                          className="h-4 w-4 shrink-0"
+                          strokeWidth={1.85}
                         />
                       ) : (
                         <>
-                          <span className="flex items-center gap-2">
-                            <span
-                              className="h-2 w-2 rounded-full"
-                              style={{ backgroundColor: TEAM_DOT_COLORS[team] }}
-                              aria-hidden="true"
+                          <span className="flex min-w-0 items-center gap-2.5">
+                            <TeamIcon
+                              team={team}
+                              className="h-4 w-4 shrink-0"
+                              strokeWidth={1.85}
                             />
-                            <span>{team}</span>
+                            <span className="truncate">{team}</span>
                           </span>
                           <span
                             className={`text-[11px] tabular-nums ${
