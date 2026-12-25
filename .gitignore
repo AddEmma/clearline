@@ -11,7 +11,9 @@
 /data/*.db-shm
 
 # env
+.env
 .env*.local
+.neon
 
 # debug
 npm-debug.log*

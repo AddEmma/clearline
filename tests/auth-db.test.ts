@@ -20,8 +20,13 @@ const { matchesExpectedMagicBytes } = await import("../src/lib/attachments.ts");
 const { checkRateLimit, resetRateLimitsForTests } = await import(
   "../src/lib/rateLimit.ts"
 );
-const { translatePlaceholders } = await import("../src/lib/dbClient.ts");
-const { closeAllDbs, generateNextId, getDb, getDemoDb, isDemoUser } =
+const { createSqliteClient, translatePlaceholders } = await import(
+  "../src/lib/dbClient.ts"
+);
+const { migrateSqliteToTargetDb } = await import(
+  "../src/lib/migrateSqlite.ts"
+);
+const { closeAllDbs, generateNextId, getDb, getDemoDb, initSchema, isDemoUser } =
   await import("../src/lib/db.ts");
 
 after(async () => {
@@ -196,5 +201,103 @@ describe("Auth helpers & DB sandbox isolation", () => {
       true
     );
     resetRateLimitsForTests();
+  });
+
+  it("migrates SQLite users, active sessions, requests, disk attachments, and targets idempotently", async () => {
+    const { DatabaseSync } = await import("node:sqlite");
+    const migDir = fs.mkdtempSync(path.join(os.tmpdir(), "vitara-mig-test-"));
+    const srcPath = path.join(migDir, "src.db");
+    const dstPath = path.join(migDir, "dst.db");
+    const uploadsDir = path.join(migDir, "uploads");
+    fs.mkdirSync(path.join(uploadsDir, "O1"), { recursive: true });
+    const legacyBytes = Buffer.from("Legacy disk attachment payload");
+    fs.writeFileSync(path.join(uploadsDir, "O1", "legacy.txt"), legacyBytes);
+
+    try {
+      const srcSqlite = new DatabaseSync(srcPath);
+      const srcClient = createSqliteClient(srcSqlite);
+      await initSchema(srcClient, { isDemo: false });
+      const futureIso = new Date(Date.now() + 86_400_000).toISOString();
+      const nowIso = new Date().toISOString();
+      await srcClient.execute(
+        `INSERT INTO users (id, email, name, password_hash, role, team, google_sub, is_active, created_at, updated_at)
+         VALUES ('g-1', 'admin@vitara.ag', 'Admin', 'stale-hash', 'product', 'Product', 'sub-1', 1, ?, ?)`,
+        [nowIso, nowIso]
+      );
+      await srcClient.execute(
+        `INSERT INTO users (id, email, name, password_hash, role, team, google_sub, is_active, created_at, updated_at)
+         VALUES ('demo-skip', 'demo.skip@vitara.ag', 'Demo', NULL, 'requester', 'Ops', NULL, 1, ?, ?)`,
+        [nowIso, nowIso]
+      );
+      await srcClient.execute(
+        `INSERT INTO sessions (token_hash, user_id, expires_at, created_at)
+         VALUES ('tok-active', 'g-1', ?, ?)`,
+        [futureIso, nowIso]
+      );
+      await srcClient.execute(
+        `INSERT INTO requests (id, title, problem, team, requester_name, requester_id, status, latest_update_summary, latest_update_at, submitted_at, updated_at)
+         VALUES ('O1', 'Portal Launch', 'Need tracker', 'Ops', 'Admin', 'g-1', 'Done', 'Live', '2026-12-23', '2026-12-10', '2026-12-23')`
+      );
+      await srcClient.execute(
+        `INSERT INTO request_attachments (id, request_id, file_name, stored_path, mime_type, size_bytes, uploaded_by, created_at, file_data)
+         VALUES ('att-1', 'O1', 'legacy.txt', 'O1/legacy.txt', 'text/plain', ?, 'Admin', ?, NULL)`,
+        [legacyBytes.length, nowIso]
+      );
+      await srcClient.execute(
+        `INSERT INTO app_meta (key, value) VALUES ('success_targets_v1', '{"timingCoverageTargetPct":92}')
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value`
+      );
+      await srcClient.close();
+
+      const dstClient = createSqliteClient(new DatabaseSync(dstPath));
+      await initSchema(dstClient, { isDemo: false });
+
+      // First run copies everything non-demo and loads disk attachment bytes into file_data
+      const firstCounts = await migrateSqliteToTargetDb({
+        sqlitePath: srcPath,
+        uploadsRoot: uploadsDir,
+        targetDb: dstClient,
+      });
+      assert.equal(firstCounts.users, 1);
+      assert.equal(firstCounts.sessions, 1);
+      assert.equal(firstCounts.requests, 1);
+      assert.equal(firstCounts.attachments, 1);
+
+      const dstUser = await dstClient.queryOne<{ password_hash: string | null }>(
+        "SELECT password_hash FROM users WHERE id = 'g-1'"
+      );
+      assert.equal(dstUser?.password_hash, null);
+
+      const dstAtt = await dstClient.queryOne<{ file_data: Uint8Array | null }>(
+        "SELECT file_data FROM request_attachments WHERE id = 'att-1'"
+      );
+      assert.ok(dstAtt?.file_data);
+      assert.deepEqual(Buffer.from(dstAtt.file_data), legacyBytes);
+
+      const dstTargets = await dstClient.queryOne<{ value: string }>(
+        "SELECT value FROM app_meta WHERE key = 'success_targets_v1'"
+      );
+      assert.equal(dstTargets?.value, '{"timingCoverageTargetPct":92}');
+
+      const dstMarker = await dstClient.queryOne<{ value: string }>(
+        "SELECT value FROM app_meta WHERE key = 'migrated_from_sqlite_v1'"
+      );
+      assert.ok(dstMarker?.value);
+
+      // Second run is safely idempotent
+      await migrateSqliteToTargetDb({
+        sqlitePath: srcPath,
+        uploadsRoot: uploadsDir,
+        targetDb: dstClient,
+      });
+      const reqCount = await dstClient.queryOne<{ count: number | string }>(
+        "SELECT COUNT(*) AS count FROM requests"
+      );
+      assert.equal(Number(reqCount?.count ?? 0), 1);
+
+      await dstClient.close();
+    } finally {
+      fs.rmSync(migDir, { recursive: true, force: true });
+    }
   });
 });

@@ -4,7 +4,9 @@ node_modules
 data
 *.mp4
 *.tsbuildinfo
+.env
 .env*.local
+.neon
 PRD_ Request Tracking.md
 ui-ux-design-guide.md
 UI_Design_Principles_-_Michael_Filipiuk.md

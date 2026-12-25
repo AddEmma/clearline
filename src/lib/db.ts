@@ -7,6 +7,7 @@ import {
   createSqliteClient,
   type DbClient,
 } from "./dbClient";
+import { migrateSqliteToTargetDb } from "./migrateSqlite";
 import { getTeamPrefix } from "./rules";
 import { SEED_NOTIFICATIONS, SEED_REQUESTS } from "./seed";
 import type { TeamName } from "./types";
@@ -367,6 +368,22 @@ export async function initSchema(
   await db.execute("DELETE FROM sessions WHERE expires_at <= ?", [
     new Date().toISOString(),
   ]);
+
+  // One-shot automatic cutover migration from existing primary SQLite DB -> PostgreSQL
+  if (!isDemo && isPg) {
+    const alreadyMigrated = await db.queryOne<{ value: string }>(
+      "SELECT value FROM app_meta WHERE key = 'migrated_from_sqlite_v1'"
+    );
+    const sqlitePath = getPrimarySqlitePath();
+    if (!alreadyMigrated && fs.existsSync(sqlitePath)) {
+      const counts = await migrateSqliteToTargetDb({
+        sqlitePath,
+        uploadsRoot: getUploadsDir(false),
+        targetDb: db,
+      });
+      console.log("[db] Auto-migrated SQLite -> PostgreSQL:", counts);
+    }
+  }
 
   // One-time cleanup on primary DB: clear password hashes on Google-linked accounts
   // and purge demo sandbox users/sessions previously stored in primary DB
