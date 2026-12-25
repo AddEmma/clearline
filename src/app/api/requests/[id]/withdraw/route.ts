@@ -49,8 +49,8 @@ export async function POST(
     }
 
     const input = parsed.data;
-    const db = getDbForUser(user);
-    const existing = getRequestById(id, db);
+    const db = await getDbForUser(user);
+    const existing = await getRequestById(id, db);
 
     if (!existing) {
       return NextResponse.json(
@@ -84,9 +84,8 @@ export async function POST(
       { field: "Status", from: existing.status, to: "Withdrawn" },
     ];
 
-    db.exec("BEGIN TRANSACTION;");
-    try {
-      db.prepare(
+    await db.transaction(async (tx) => {
+      await tx.execute(
         `UPDATE requests SET
           status = 'Withdrawn',
           timing_type = 'not_estimated',
@@ -101,36 +100,33 @@ export async function POST(
           latest_update_summary = ?,
           latest_update_at = ?,
           updated_at = ?
-        WHERE id = ?`
-      ).run(reasonText, today, today, id);
-
-      db.prepare(
-        `INSERT INTO request_updates (
-          request_id, editor_name, editor_role, action_type, changes_json, reason, created_at
-        ) VALUES (?, ?, ?, 'withdrawn', ?, ?, ?)`
-      ).run(
-        id,
-        input.actorName,
-        input.actorRoleLabel || `${existing.team} Requester`,
-        JSON.stringify(changes),
-        reasonText,
-        today
+        WHERE id = ?`,
+        [reasonText, today, today, id]
       );
 
-      notifyProductTeam(db, isDemoUser(user), {
+      await tx.execute(
+        `INSERT INTO request_updates (
+          request_id, editor_name, editor_role, action_type, changes_json, reason, created_at
+        ) VALUES (?, ?, ?, 'withdrawn', ?, ?, ?)`,
+        [
+          id,
+          input.actorName,
+          input.actorRoleLabel || `${existing.team} Requester`,
+          JSON.stringify(changes),
+          reasonText,
+          today,
+        ]
+      );
+
+      await notifyProductTeam(tx, isDemoUser(user), {
         requestId: id,
         title: `${id} withdrawn by ${input.actorName}`,
         message: reasonText,
         createdAt: today,
       });
+    });
 
-      db.exec("COMMIT;");
-    } catch (txErr) {
-      db.exec("ROLLBACK;");
-      throw txErr;
-    }
-
-    const updated = getRequestById(id, db);
+    const updated = await getRequestById(id, db);
     if (updated) {
       void dispatchEventNotificationWebhook({
         eventType: "withdrawn",

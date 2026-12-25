@@ -20,21 +20,12 @@ const { matchesExpectedMagicBytes } = await import("../src/lib/attachments.ts");
 const { checkRateLimit, resetRateLimitsForTests } = await import(
   "../src/lib/rateLimit.ts"
 );
-const { generateNextId, getDb, getDemoDb, isDemoUser } = await import(
-  "../src/lib/db.ts"
-);
+const { translatePlaceholders } = await import("../src/lib/dbClient.ts");
+const { closeAllDbs, generateNextId, getDb, getDemoDb, isDemoUser } =
+  await import("../src/lib/db.ts");
 
-after(() => {
-  try {
-    getDb().close();
-  } catch {
-    // ignore
-  }
-  try {
-    getDemoDb().close();
-  } catch {
-    // ignore
-  }
+after(async () => {
+  await closeAllDbs();
   fs.rmSync(tmpDataDir, { recursive: true, force: true });
 });
 
@@ -88,29 +79,48 @@ describe("Auth helpers & DB sandbox isolation", () => {
     assert.equal(requester.roleLabel, "Ops Requester");
   });
 
-  it("isolates demo vs production SQLite databases and generates sequential IDs", () => {
+  it("isolates demo vs production SQLite databases and generates sequential IDs", async () => {
     assert.equal(isDemoUser({ id: "demo-ops-rashida" }), true);
     assert.equal(isDemoUser({ id: "g-123456" }), false);
 
-    const prodDb = getDb();
-    const demoDb = getDemoDb();
+    const prodDb = await getDb();
+    const demoDb = await getDemoDb();
     assert.notEqual(prodDb, demoDb);
 
     // Production DB starts empty (no SEED_DEMO_DATA)
-    const prodCount = prodDb
-      .prepare("SELECT COUNT(*) as c FROM requests")
-      .get() as { c: number };
-    assert.equal(prodCount.c, 0);
+    const prodCount = await prodDb.queryOne<{ count: number | string }>(
+      "SELECT COUNT(*) as count FROM requests"
+    );
+    assert.equal(Number(prodCount?.count ?? 0), 0);
 
     // Demo DB is auto-seeded with sample requests
-    const demoCount = demoDb
-      .prepare("SELECT COUNT(*) as c FROM requests")
-      .get() as { c: number };
-    assert.ok(demoCount.c >= 10);
+    const demoCount = await demoDb.queryOne<{ count: number | string }>(
+      "SELECT COUNT(*) as count FROM requests"
+    );
+    assert.ok(Number(demoCount?.count ?? 0) >= 10);
 
     // Sequential ID generation works cleanly per team prefix
-    assert.equal(generateNextId(prodDb, "Ops"), "O1");
-    assert.equal(generateNextId(prodDb, "Finance"), "F1");
+    assert.equal(await generateNextId(prodDb, "Ops"), "O1");
+    assert.equal(await generateNextId(prodDb, "Finance"), "F1");
+  });
+
+  it("translates SQL ? placeholders to Postgres $1, $2 without touching literals", () => {
+    assert.equal(
+      translatePlaceholders("SELECT * FROM requests WHERE id = ? AND team = ?"),
+      "SELECT * FROM requests WHERE id = $1 AND team = $2"
+    );
+    assert.equal(
+      translatePlaceholders(
+        "SELECT * FROM requests WHERE title = 'Where is my request?' AND id = ?"
+      ),
+      "SELECT * FROM requests WHERE title = 'Where is my request?' AND id = $1"
+    );
+    assert.equal(
+      translatePlaceholders(
+        "INSERT INTO notes (body, req_id) VALUES ('don''t ask?', ?)"
+      ),
+      "INSERT INTO notes (body, req_id) VALUES ('don''t ask?', $1)"
+    );
   });
 
   it("sanitizes OAuth next redirects and blocks open redirects", () => {

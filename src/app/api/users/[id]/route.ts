@@ -63,10 +63,11 @@ export async function PATCH(
       );
     }
 
-    const db = getDbForUser(session);
-    const existing = db
-      .prepare("SELECT * FROM users WHERE id = ? LIMIT 1")
-      .get(id) as unknown as RawUserRow | undefined;
+    const db = await getDbForUser(session);
+    const existing = await db.queryOne<RawUserRow>(
+      "SELECT * FROM users WHERE id = ? LIMIT 1",
+      [id]
+    );
 
     if (!existing) {
       return NextResponse.json({ error: "User not found." }, { status: 404 });
@@ -97,14 +98,12 @@ export async function PATCH(
       existing.role === "product" && existing.is_active === 1;
     const stillActiveProduct = nextRole === "product" && nextActive === 1;
     if (wasActiveProduct && !stillActiveProduct) {
-      const countRow = db
-        .prepare(
-          demoSession
-            ? "SELECT COUNT(*) as count FROM users WHERE role = 'product' AND is_active = 1 AND id LIKE 'demo-%'"
-            : "SELECT COUNT(*) as count FROM users WHERE role = 'product' AND is_active = 1 AND id NOT LIKE 'demo-%'"
-        )
-        .get() as { count: number } | undefined;
-      if (!countRow || countRow.count <= 1) {
+      const countRow = await db.queryOne<{ count: number | string }>(
+        demoSession
+          ? "SELECT COUNT(*) as count FROM users WHERE role = 'product' AND is_active = 1 AND id LIKE 'demo-%'"
+          : "SELECT COUNT(*) as count FROM users WHERE role = 'product' AND is_active = 1 AND id NOT LIKE 'demo-%'"
+      );
+      if (Number(countRow?.count ?? 0) <= 1) {
         return NextResponse.json(
           {
             error: "At least one active Product Team account must remain.",
@@ -114,17 +113,22 @@ export async function PATCH(
       }
     }
 
-    db.prepare(
-      `UPDATE users SET role = ?, team = ?, is_active = ?, updated_at = ? WHERE id = ?`
-    ).run(nextRole, nextTeam, nextActive, new Date().toISOString(), id);
+    await db.execute(
+      `UPDATE users SET role = ?, team = ?, is_active = ?, updated_at = ? WHERE id = ?`,
+      [nextRole, nextTeam, nextActive, new Date().toISOString(), id]
+    );
 
     if (nextActive === 0) {
-      destroyAllUserSessions(id);
+      await destroyAllUserSessions(id);
     }
 
-    const updated = db
-      .prepare("SELECT * FROM users WHERE id = ? LIMIT 1")
-      .get(id) as unknown as RawUserRow;
+    const updated = await db.queryOne<RawUserRow>(
+      "SELECT * FROM users WHERE id = ? LIMIT 1",
+      [id]
+    );
+    if (!updated) {
+      return NextResponse.json({ error: "User not found." }, { status: 404 });
+    }
 
     return NextResponse.json({ user: mapUserRowToAuthUser(updated) });
   } catch (err) {

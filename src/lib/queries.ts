@@ -1,5 +1,4 @@
-import type { DatabaseSync } from "node:sqlite";
-import { getDb, getDemoDb } from "./db";
+import { getDb, getDemoDb, type DbClient } from "./db";
 import { computeNeedsUpdate, getTodayIso } from "./rules";
 import {
   DEV_STAGES,
@@ -271,23 +270,21 @@ export function buildCounts(requests: RequestRecord[]): RequestCounts {
   };
 }
 
-export function getAllRequestsData(dbOverride?: DatabaseSync): {
+export async function getAllRequestsData(dbOverride?: DbClient): Promise<{
   requests: RequestRecord[];
   counts: RequestCounts;
   today: string;
-} {
-  const db = dbOverride ?? getDb();
+}> {
+  const db = dbOverride ?? (await getDb());
   const today = getTodayIso();
 
-  const reqRows = db
-    .prepare("SELECT * FROM requests ORDER BY updated_at DESC, id ASC")
-    .all() as unknown as RawRequestRow[];
+  const reqRows = await db.queryAll<RawRequestRow>(
+    "SELECT * FROM requests ORDER BY updated_at DESC, id ASC"
+  );
 
-  const updateRows = db
-    .prepare(
-      "SELECT * FROM request_updates ORDER BY created_at DESC, id DESC"
-    )
-    .all() as unknown as RawUpdateRow[];
+  const updateRows = await db.queryAll<RawUpdateRow>(
+    "SELECT * FROM request_updates ORDER BY created_at DESC, id DESC"
+  );
 
   const updatesByReq = new Map<string, RequestUpdateRecord[]>();
   for (const u of updateRows) {
@@ -297,11 +294,11 @@ export function getAllRequestsData(dbOverride?: DatabaseSync): {
     updatesByReq.set(u.request_id, list);
   }
 
-  const attachmentRows = db
-    .prepare(
-      "SELECT * FROM request_attachments ORDER BY created_at ASC, id ASC"
-    )
-    .all() as unknown as RawAttachmentRow[];
+  const attachmentRows = await db.queryAll<RawAttachmentRow>(
+    `SELECT id, request_id, file_name, stored_path, mime_type, size_bytes, uploaded_by, created_at
+     FROM request_attachments
+     ORDER BY created_at ASC, id ASC`
+  );
 
   const attachmentsByReq = new Map<string, RequestAttachmentRecord[]>();
   for (const a of attachmentRows) {
@@ -327,30 +324,32 @@ export function getAllRequestsData(dbOverride?: DatabaseSync): {
   };
 }
 
-export function getRequestById(
+export async function getRequestById(
   id: string,
-  dbOverride?: DatabaseSync
-): RequestRecord | null {
-  const db = dbOverride ?? getDb();
+  dbOverride?: DbClient
+): Promise<RequestRecord | null> {
+  const db = dbOverride ?? (await getDb());
   const today = getTodayIso();
 
-  const row = db
-    .prepare("SELECT * FROM requests WHERE id = ?")
-    .get(id) as unknown as RawRequestRow | undefined;
+  const row = await db.queryOne<RawRequestRow>(
+    "SELECT * FROM requests WHERE id = ?",
+    [id]
+  );
 
   if (!row) return null;
 
-  const updateRows = db
-    .prepare(
-      "SELECT * FROM request_updates WHERE request_id = ? ORDER BY created_at DESC, id DESC"
-    )
-    .all(id) as unknown as RawUpdateRow[];
+  const updateRows = await db.queryAll<RawUpdateRow>(
+    "SELECT * FROM request_updates WHERE request_id = ? ORDER BY created_at DESC, id DESC",
+    [id]
+  );
 
-  const attachmentRows = db
-    .prepare(
-      "SELECT * FROM request_attachments WHERE request_id = ? ORDER BY created_at ASC, id ASC"
-    )
-    .all(id) as unknown as RawAttachmentRow[];
+  const attachmentRows = await db.queryAll<RawAttachmentRow>(
+    `SELECT id, request_id, file_name, stored_path, mime_type, size_bytes, uploaded_by, created_at
+     FROM request_attachments
+     WHERE request_id = ?
+     ORDER BY created_at ASC, id ASC`,
+    [id]
+  );
 
   return mapRequestRow(
     row,
@@ -360,17 +359,16 @@ export function getRequestById(
   );
 }
 
-export function getNotificationsForRecipient(
+export async function getNotificationsForRecipient(
   recipientId: string,
-  dbOverride?: DatabaseSync
-): { notifications: NotificationRecord[]; unreadCount: number } {
-  const db = dbOverride ?? getDb();
+  dbOverride?: DbClient
+): Promise<{ notifications: NotificationRecord[]; unreadCount: number }> {
+  const db = dbOverride ?? (await getDb());
 
-  const rows = db
-    .prepare(
-      "SELECT * FROM notifications WHERE recipient_id = ? ORDER BY created_at DESC, id DESC LIMIT 30"
-    )
-    .all(recipientId) as unknown as RawNotificationRow[];
+  const rows = await db.queryAll<RawNotificationRow>(
+    "SELECT * FROM notifications WHERE recipient_id = ? ORDER BY created_at DESC, id DESC LIMIT 30",
+    [recipientId]
+  );
 
   const notifications: NotificationRecord[] = rows.map((row) => ({
     id: row.id,
@@ -386,8 +384,8 @@ export function getNotificationsForRecipient(
   return { notifications, unreadCount };
 }
 
-export function notifyProductTeam(
-  db: DatabaseSync,
+export async function notifyProductTeam(
+  db: DbClient,
   isDemo: boolean,
   params: {
     requestId: string;
@@ -396,31 +394,28 @@ export function notifyProductTeam(
     createdAt: string;
     excludeUserId?: string | null;
   }
-): void {
+): Promise<void> {
   try {
-    const authDb = isDemo ? getDemoDb() : getDb();
-    const productUsers = authDb
-      .prepare(
-        isDemo
-          ? "SELECT id FROM users WHERE role = 'product' AND is_active = 1 AND id LIKE 'demo-%'"
-          : "SELECT id FROM users WHERE role = 'product' AND is_active = 1 AND id NOT LIKE 'demo-%'"
-      )
-      .all() as Array<{ id: string }>;
-
-    const insertNote = db.prepare(
-      `INSERT INTO notifications (
-        request_id, recipient_id, title, message, is_read, created_at
-      ) VALUES (?, ?, ?, ?, 0, ?)`
+    const authDb = isDemo ? await getDemoDb() : await getDb();
+    const productUsers = await authDb.queryAll<{ id: string }>(
+      isDemo
+        ? "SELECT id FROM users WHERE role = 'product' AND is_active = 1 AND id LIKE 'demo-%'"
+        : "SELECT id FROM users WHERE role = 'product' AND is_active = 1 AND id NOT LIKE 'demo-%'"
     );
 
     for (const u of productUsers) {
       if (params.excludeUserId && u.id === params.excludeUserId) continue;
-      insertNote.run(
-        params.requestId,
-        u.id,
-        params.title,
-        params.message,
-        params.createdAt
+      await db.execute(
+        `INSERT INTO notifications (
+          request_id, recipient_id, title, message, is_read, created_at
+        ) VALUES (?, ?, ?, ?, 0, ?)`,
+        [
+          params.requestId,
+          u.id,
+          params.title,
+          params.message,
+          params.createdAt,
+        ]
       );
     }
   } catch (err) {

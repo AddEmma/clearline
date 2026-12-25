@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   BarChart3,
   ChevronsUpDown,
+  Download,
   Inbox,
   Lock,
   LogOut,
@@ -515,6 +516,32 @@ function SidebarContent({
                     <span>Manage users</span>
                   </button>
                 )}
+
+                <a
+                  href="/api/admin/backup?format=json"
+                  download
+                  onClick={() => {
+                    setAccountOpen(false);
+                    onCloseMobile();
+                  }}
+                  className="flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                >
+                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Download backup (JSON)</span>
+                </a>
+
+                <a
+                  href="/api/admin/backup?format=csv"
+                  download
+                  onClick={() => {
+                    setAccountOpen(false);
+                    onCloseMobile();
+                  }}
+                  className="flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                >
+                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Export requests (CSV)</span>
+                </a>
 
                 {isDemoSession &&
                   (!confirmReset ? (

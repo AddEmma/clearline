@@ -97,10 +97,11 @@ export async function POST(request: Request) {
       );
     }
 
-    const db = getDb();
-    const existing = db
-      .prepare("SELECT id FROM users WHERE email = ? LIMIT 1")
-      .get(email) as { id: string } | undefined;
+    const db = await getDb();
+    const existing = await db.queryOne<{ id: string }>(
+      "SELECT id FROM users WHERE lower(email) = ? LIMIT 1",
+      [email]
+    );
 
     if (existing) {
       return NextResponse.json(
@@ -116,17 +117,25 @@ export async function POST(request: Request) {
     const nowIso = new Date().toISOString();
     const passwordHash = hashPassword(parsed.data.password);
 
-    db.prepare(
+    await db.execute(
       `INSERT INTO users (
         id, email, name, password_hash, role, team, google_sub, is_active, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, 'requester', ?, NULL, 1, ?, ?)`
-    ).run(id, email, parsed.data.name, passwordHash, parsed.data.team, nowIso, nowIso);
+      ) VALUES (?, ?, ?, ?, 'requester', ?, NULL, 1, ?, ?)`,
+      [id, email, parsed.data.name, passwordHash, parsed.data.team, nowIso, nowIso]
+    );
 
-    const row = db
-      .prepare("SELECT * FROM users WHERE id = ? LIMIT 1")
-      .get(id) as unknown as RawUserRow;
+    const row = await db.queryOne<RawUserRow>(
+      "SELECT * FROM users WHERE id = ? LIMIT 1",
+      [id]
+    );
+    if (!row) {
+      return NextResponse.json(
+        { error: "Failed to create account. Please try again." },
+        { status: 500 }
+      );
+    }
 
-    const { token } = createSession(id);
+    const { token } = await createSession(id);
     const response = NextResponse.json(
       { user: mapUserRowToAuthUser(row) },
       { status: 201 }

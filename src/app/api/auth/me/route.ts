@@ -52,7 +52,7 @@ export async function PATCH(request: Request) {
       );
     }
 
-    const db = getDbForUser(user);
+    const db = await getDbForUser(user);
     if (parsed.data.team === "Product") {
       if (!isProductAdminEmail(user.email)) {
         return NextResponse.json(
@@ -62,18 +62,24 @@ export async function PATCH(request: Request) {
           { status: 403 }
         );
       }
-      db.prepare(
-        "UPDATE users SET role = 'product', team = 'Product', updated_at = ? WHERE id = ?"
-      ).run(new Date().toISOString(), user.id);
+      await db.execute(
+        "UPDATE users SET role = 'product', team = 'Product', updated_at = ? WHERE id = ?",
+        [new Date().toISOString(), user.id]
+      );
     } else {
-      db.prepare(
-        "UPDATE users SET role = 'requester', team = ?, updated_at = ? WHERE id = ?"
-      ).run(parsed.data.team, new Date().toISOString(), user.id);
+      await db.execute(
+        "UPDATE users SET role = 'requester', team = ?, updated_at = ? WHERE id = ?",
+        [parsed.data.team, new Date().toISOString(), user.id]
+      );
     }
 
-    const row = db
-      .prepare("SELECT * FROM users WHERE id = ? LIMIT 1")
-      .get(user.id) as unknown as RawUserRow;
+    const row = await db.queryOne<RawUserRow>(
+      "SELECT * FROM users WHERE id = ? LIMIT 1",
+      [user.id]
+    );
+    if (!row) {
+      return NextResponse.json({ error: "User not found." }, { status: 404 });
+    }
 
     return NextResponse.json({ user: mapUserRowToAuthUser(row) });
   } catch (err) {

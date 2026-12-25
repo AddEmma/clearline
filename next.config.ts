@@ -2,7 +2,7 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   devIndicators: false,
-  serverExternalPackages: ["node:sqlite", "nodemailer"],
+  serverExternalPackages: ["node:sqlite", "nodemailer", "pg"],
   async headers() {
     const securityHeaders = [
       { key: "X-Content-Type-Options", value: "nosniff" },
@@ -38,7 +38,7 @@ const nextConfig: NextConfig = {
         : config.externals
           ? [config.externals]
           : [];
-      config.externals = [...externals, "node:sqlite", "nodemailer"];
+      config.externals = [...externals, "node:sqlite", "nodemailer", "pg"];
     }
     return config;
   },

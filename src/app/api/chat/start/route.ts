@@ -40,7 +40,7 @@ export async function POST() {
       );
     }
 
-    const db = getDbForUser(user);
+    const db = await getDbForUser(user);
     const conversationId = crypto.randomUUID();
     const messageId = crypto.randomUUID();
     const greeting = buildGreeting(user.name, user.team, user.role);
@@ -62,18 +62,12 @@ export async function POST() {
       pendingGap: "",
     });
 
-    db.prepare(
+    await db.execute(
       `INSERT INTO conversation_messages (
-        message_id, conversation_id, role, content, display_text,
+        message_id, conversation_id, seq, role, content, display_text,
         state, client_message_id, created_by, created_at
-      ) VALUES (?, ?, 'assistant', ?, ?, 'asking', '', ?, ?)`
-    ).run(
-      messageId,
-      conversationId,
-      storedPayload,
-      greeting,
-      user.id,
-      createdAt
+      ) VALUES (?, ?, 1, 'assistant', ?, ?, 'asking', '', ?, ?)`,
+      [messageId, conversationId, storedPayload, greeting, user.id, createdAt]
     );
 
     const aiInfo = getAiModeInfo();

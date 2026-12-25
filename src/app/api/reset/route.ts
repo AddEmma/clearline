@@ -26,7 +26,7 @@ export async function POST() {
         { status: 403 }
       );
     }
-    resetDatabase({ isDemo: demoSession });
+    await resetDatabase({ isDemo: demoSession });
     return NextResponse.json({ ok: true });
   } catch (err) {
     console.error("POST /api/reset failed:", err);

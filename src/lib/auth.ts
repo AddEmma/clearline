@@ -149,12 +149,12 @@ export function mapUserRowToAuthUser(row: RawUserRow): AuthUser {
   };
 }
 
-export function createSession(userId: string): {
+export async function createSession(userId: string): Promise<{
   token: string;
   expiresAt: string;
-} {
+}> {
   const isDemo = isDemoUser({ id: userId });
-  const db = isDemo ? getDemoDb() : getDb();
+  const db = isDemo ? await getDemoDb() : await getDb();
   const token = `${isDemo ? "demo_" : ""}${crypto.randomBytes(32).toString("hex")}`;
   const tokenHash = hashSessionToken(token);
   const now = new Date();
@@ -162,27 +162,30 @@ export function createSession(userId: string): {
   const nowIso = now.toISOString();
   const expiresIso = expires.toISOString();
 
-  db.prepare("DELETE FROM sessions WHERE expires_at <= ?").run(nowIso);
+  await db.execute("DELETE FROM sessions WHERE expires_at <= ?", [nowIso]);
 
-  db.prepare(
+  await db.execute(
     `INSERT INTO sessions (token_hash, user_id, expires_at, created_at)
-     VALUES (?, ?, ?, ?)`
-  ).run(tokenHash, userId, expiresIso, nowIso);
+     VALUES (?, ?, ?, ?)`,
+    [tokenHash, userId, expiresIso, nowIso]
+  );
 
   return { token, expiresAt: expiresIso };
 }
 
-export function destroySessionByToken(token: string | undefined): void {
+export async function destroySessionByToken(
+  token: string | undefined
+): Promise<void> {
   if (!token) return;
-  const db = token.startsWith("demo_") ? getDemoDb() : getDb();
-  db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(
-    hashSessionToken(token)
-  );
+  const db = token.startsWith("demo_") ? await getDemoDb() : await getDb();
+  await db.execute("DELETE FROM sessions WHERE token_hash = ?", [
+    hashSessionToken(token),
+  ]);
 }
 
-export function destroyAllUserSessions(userId: string): void {
-  const db = isDemoUser({ id: userId }) ? getDemoDb() : getDb();
-  db.prepare("DELETE FROM sessions WHERE user_id = ?").run(userId);
+export async function destroyAllUserSessions(userId: string): Promise<void> {
+  const db = isDemoUser({ id: userId }) ? await getDemoDb() : await getDb();
+  await db.execute("DELETE FROM sessions WHERE user_id = ?", [userId]);
 }
 
 export async function getCurrentSession(): Promise<AuthUser | null> {
@@ -191,19 +194,18 @@ export async function getCurrentSession(): Promise<AuthUser | null> {
   if (!rawToken) return null;
 
   const isDemoToken = rawToken.startsWith("demo_");
-  const db = isDemoToken ? getDemoDb() : getDb();
+  const db = isDemoToken ? await getDemoDb() : await getDb();
   const tokenHash = hashSessionToken(rawToken);
   const nowIso = new Date().toISOString();
 
-  const row = db
-    .prepare(
-      `SELECT u.*
-       FROM sessions s
-       INNER JOIN users u ON u.id = s.user_id
-       WHERE s.token_hash = ? AND s.expires_at > ? AND u.is_active = 1
-       LIMIT 1`
-    )
-    .get(tokenHash, nowIso) as unknown as RawUserRow | undefined;
+  const row = await db.queryOne<RawUserRow>(
+    `SELECT u.*
+     FROM sessions s
+     INNER JOIN users u ON u.id = s.user_id
+     WHERE s.token_hash = ? AND s.expires_at > ? AND u.is_active = 1
+     LIMIT 1`,
+    [tokenHash, nowIso]
+  );
 
   if (!row) return null;
   if (isDemoToken && !row.id.startsWith("demo-")) return null;

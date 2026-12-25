@@ -23,20 +23,18 @@ export async function GET() {
     );
   }
 
-  const db = getDbForUser(session);
-  const rows = db
-    .prepare(
-      isDemoUser(session)
-        ? `SELECT * FROM users
-           WHERE id LIKE 'demo-%'
-           ORDER BY CASE role WHEN 'product' THEN 0 ELSE 1 END,
-                    name COLLATE NOCASE ASC`
-        : `SELECT * FROM users
-           WHERE id NOT LIKE 'demo-%'
-           ORDER BY CASE role WHEN 'product' THEN 0 ELSE 1 END,
-                    name COLLATE NOCASE ASC`
-    )
-    .all() as unknown as RawUserRow[];
+  const db = await getDbForUser(session);
+  const rows = await db.queryAll<RawUserRow>(
+    isDemoUser(session)
+      ? `SELECT * FROM users
+         WHERE id LIKE 'demo-%'
+         ORDER BY CASE role WHEN 'product' THEN 0 ELSE 1 END,
+                  lower(name) ASC`
+      : `SELECT * FROM users
+         WHERE id NOT LIKE 'demo-%'
+         ORDER BY CASE role WHEN 'product' THEN 0 ELSE 1 END,
+                  lower(name) ASC`
+  );
 
   return NextResponse.json({
     users: rows.map(mapUserRowToAuthUser),

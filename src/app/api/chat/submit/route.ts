@@ -139,7 +139,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const db = getDbForUser(user);
+    const db = await getDbForUser(user);
 
     const lockedTeam =
       input.personaTeam && TEAMS.includes(input.personaTeam as TeamName)
@@ -189,48 +189,39 @@ export async function POST(request: Request) {
       });
     }
 
-    let duplicateId: string | null = null;
-    let id = "";
-
-    db.exec("BEGIN IMMEDIATE;");
-    try {
+    const { duplicateId, id } = await db.transaction(async (tx) => {
       // Atomic idempotent duplicate check per submissionToken or conversationId
-      const existing = db
-        .prepare(
-          conversationId
-            ? "SELECT id FROM requests WHERE submission_token = ? OR conversation_id = ? LIMIT 1"
-            : "SELECT id FROM requests WHERE submission_token = ? LIMIT 1"
-        )
-        .get(
-          ...(conversationId
-            ? [submissionToken, conversationId]
-            : [submissionToken])
-        ) as { id: string } | undefined;
+      const existing = await tx.queryOne<{ id: string }>(
+        conversationId
+          ? "SELECT id FROM requests WHERE submission_token = ? OR conversation_id = ? LIMIT 1"
+          : "SELECT id FROM requests WHERE submission_token = ? LIMIT 1",
+        conversationId ? [submissionToken, conversationId] : [submissionToken]
+      );
 
       if (existing) {
-        duplicateId = existing.id;
-        db.exec("COMMIT;");
-      } else {
-        id = generateNextId(db, team);
+        return { duplicateId: existing.id, id: "" };
+      }
 
-        db.prepare(
-          `INSERT INTO requests (
-            id, title, problem, team, requester_name, requester_id, source,
-            status, priority, roadmap_link, timing_type, timing_label, timing_end_date,
-            next_review_label, next_review_date, compliance_status, compliance_note,
-            latest_update_summary, latest_update_at, submitted_at, updated_at,
-            conversation_id, submission_token, discovery_details_json,
-            request_type, request_details_json
-          ) VALUES (
-            ?, ?, ?, ?, ?, ?, 'AI Feature Request Assistant',
-            'Submitted', ?, NULL, 'not_estimated', NULL, NULL,
-            ?, NULL, 'none', NULL,
-            ?, ?, ?, ?,
-            ?, ?, ?,
-            'feature', ?
-          )`
-        ).run(
-          id,
+      const nextId = await generateNextId(tx, team);
+
+      await tx.execute(
+        `INSERT INTO requests (
+          id, title, problem, team, requester_name, requester_id, source,
+          status, priority, roadmap_link, timing_type, timing_label, timing_end_date,
+          next_review_label, next_review_date, compliance_status, compliance_note,
+          latest_update_summary, latest_update_at, submitted_at, updated_at,
+          conversation_id, submission_token, discovery_details_json,
+          request_type, request_details_json
+        ) VALUES (
+          ?, ?, ?, ?, ?, ?, 'AI Feature Request Assistant',
+          'Submitted', ?, NULL, 'not_estimated', NULL, NULL,
+          ?, NULL, 'none', NULL,
+          ?, ?, ?, ?,
+          ?, ?, ?,
+          'feature', ?
+        )`,
+        [
+          nextId,
           cleaned.title,
           cleaned.problem_statement,
           team,
@@ -245,39 +236,37 @@ export async function POST(request: Request) {
           conversationId,
           submissionToken,
           discoveryJson,
-          featureDetailsJson
-        );
+          featureDetailsJson,
+        ]
+      );
 
-        db.prepare(
-          `INSERT INTO request_updates (
-            request_id, editor_name, editor_role, action_type, changes_json, reason, created_at
-          ) VALUES (?, ?, ?, 'submitted', ?, ?, ?)`
-        ).run(
-          id,
+      await tx.execute(
+        `INSERT INTO request_updates (
+          request_id, editor_name, editor_role, action_type, changes_json, reason, created_at
+        ) VALUES (?, ?, ?, 'submitted', ?, ?, ?)`,
+        [
+          nextId,
           effectiveRequesterName,
           input.personaRoleLabel?.trim() || `${team} Requester`,
           JSON.stringify(changes),
           "New request submitted via AI Feature Request Assistant.",
-          today
-        );
+          today,
+        ]
+      );
 
-        notifyProductTeam(db, isDemoUser(user), {
-          requestId: id,
-          title: `${id} submitted via AI Assistant (${team})`,
-          message: cleaned.title,
-          createdAt: today,
-          excludeUserId: null,
-        });
+      await notifyProductTeam(tx, isDemoUser(user), {
+        requestId: nextId,
+        title: `${nextId} submitted via AI Assistant (${team})`,
+        message: cleaned.title,
+        createdAt: today,
+        excludeUserId: null,
+      });
 
-        db.exec("COMMIT;");
-      }
-    } catch (txErr) {
-      db.exec("ROLLBACK;");
-      throw txErr;
-    }
+      return { duplicateId: null, id: nextId };
+    });
 
     if (duplicateId) {
-      const existingReq = getRequestById(duplicateId, db);
+      const existingReq = await getRequestById(duplicateId, db);
       return NextResponse.json({
         ok: true,
         data: {
@@ -288,7 +277,7 @@ export async function POST(request: Request) {
       });
     }
 
-    const created = getRequestById(id, db);
+    const created = await getRequestById(id, db);
     if (created) {
       void dispatchEventNotificationWebhook({
         eventType: "submitted",

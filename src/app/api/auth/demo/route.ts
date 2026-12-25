@@ -86,14 +86,15 @@ export async function POST(request: Request) {
     }
     const nowIso = new Date().toISOString();
 
-    const db = getDemoDb();
-    db.prepare("DELETE FROM sessions WHERE expires_at <= ?").run(nowIso);
+    const db = await getDemoDb();
+    await db.execute("DELETE FROM sessions WHERE expires_at <= ?", [nowIso]);
 
-    const demoUserCount = db
-      .prepare("SELECT COUNT(*) as count FROM users WHERE id LIKE 'demo-%'")
-      .get() as { count: number } | undefined;
-    if (demoUserCount && demoUserCount.count > 200) {
-      db.prepare(
+    const demoUserCount = await db.queryOne<{ count: number | string }>(
+      "SELECT COUNT(*) as count FROM users WHERE id LIKE 'demo-%'"
+    );
+    const totalDemoUsers = Number(demoUserCount?.count ?? 0);
+    if (totalDemoUsers > 200) {
+      await db.execute(
         `DELETE FROM users
          WHERE id IN (
            SELECT u.id
@@ -102,11 +103,12 @@ export async function POST(request: Request) {
            WHERE u.id LIKE 'demo-%' AND s.token_hash IS NULL
            ORDER BY u.updated_at ASC
            LIMIT ?
-         )`
-      ).run(nowIso, demoUserCount.count - 150);
+         )`,
+        [nowIso, totalDemoUsers - 150]
+      );
     }
 
-    db.prepare(
+    await db.execute(
       `INSERT INTO users (
         id, email, name, password_hash, role, team, google_sub, is_active, created_at, updated_at
       ) VALUES (?, ?, ?, NULL, ?, ?, NULL, 1, ?, ?)
@@ -116,12 +118,14 @@ export async function POST(request: Request) {
         role = excluded.role,
         team = excluded.team,
         is_active = 1,
-        updated_at = excluded.updated_at`
-    ).run(id, email, name, role, team, nowIso, nowIso);
+        updated_at = excluded.updated_at`,
+      [id, email, name, role, team, nowIso, nowIso]
+    );
 
-    const userRow = db
-      .prepare("SELECT * FROM users WHERE id = ? LIMIT 1")
-      .get(id) as unknown as RawUserRow | undefined;
+    const userRow = await db.queryOne<RawUserRow>(
+      "SELECT * FROM users WHERE id = ? LIMIT 1",
+      [id]
+    );
 
     if (!userRow) {
       return NextResponse.json(
@@ -130,7 +134,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const { token } = createSession(userRow.id);
+    const { token } = await createSession(userRow.id);
     const response = NextResponse.json({
       ok: true,
       user: mapUserRowToAuthUser(userRow),

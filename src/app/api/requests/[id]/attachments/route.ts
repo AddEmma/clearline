@@ -67,8 +67,8 @@ export async function POST(
   }
   try {
     const { id } = await context.params;
-    const db = getDbForUser(user);
-    const existing = getRequestById(id, db);
+    const db = await getDbForUser(user);
+    const existing = await getRequestById(id, db);
     if (!existing) {
       return NextResponse.json(
         { error: "Request not found." },
@@ -185,9 +185,13 @@ export async function POST(
     }
 
     const demoSession = isDemoUser(user);
-    const uploadsRoot = path.resolve(getUploadsDir(demoSession));
     if (demoSession) {
-      const currentDemoBytes = getDirectorySizeBytes(uploadsRoot);
+      const uploadsRoot = path.resolve(getUploadsDir(true));
+      const diskBytes = getDirectorySizeBytes(uploadsRoot);
+      const dbBytesRow = await db.queryOne<{ total: number | string }>(
+        "SELECT COALESCE(SUM(size_bytes), 0) AS total FROM request_attachments WHERE file_data IS NOT NULL"
+      );
+      const currentDemoBytes = diskBytes + Number(dbBytesRow?.total ?? 0);
       if (currentDemoBytes + totalIncomingBytes > MAX_DEMO_UPLOADS_BYTES) {
         return NextResponse.json(
           {
@@ -199,49 +203,31 @@ export async function POST(
       }
     }
 
-    const safeRequestFolder = existing.id.replace(/[^a-zA-Z0-9_-]/g, "");
-    const reqDir = path.resolve(uploadsRoot, safeRequestFolder);
-    if (!reqDir.startsWith(uploadsRoot + path.sep)) {
-      return NextResponse.json(
-        { error: "Invalid request directory." },
-        { status: 400 }
-      );
-    }
-    fs.mkdirSync(reqDir, { recursive: true });
-
-    const insertStmt = db.prepare(`
-      INSERT INTO request_attachments (
-        id, request_id, file_name, stored_path, mime_type, size_bytes, uploaded_by, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-
     const nowIso = new Date().toISOString();
-    for (const prepared of preparedFiles) {
-      const attId = `att-${crypto.randomUUID().slice(0, 12)}`;
-      const diskFileName = `${attId}-${prepared.safeName}`;
-      const fullPath = path.resolve(reqDir, diskFileName);
-      if (!fullPath.startsWith(uploadsRoot + path.sep)) {
-        return NextResponse.json(
-          { error: "Invalid attachment path." },
-          { status: 400 }
+    await db.transaction(async (tx) => {
+      for (const prepared of preparedFiles) {
+        const attId = `att-${crypto.randomUUID().slice(0, 12)}`;
+        const storedPath = `db:${attId}/${prepared.safeName}`;
+        await tx.execute(
+          `INSERT INTO request_attachments (
+            id, request_id, file_name, stored_path, mime_type, size_bytes, uploaded_by, created_at, file_data
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            attId,
+            existing.id,
+            prepared.safeName,
+            storedPath,
+            prepared.mimeType,
+            prepared.buffer.length,
+            user.name,
+            nowIso,
+            prepared.buffer,
+          ]
         );
       }
-      fs.writeFileSync(fullPath, prepared.buffer);
+    });
 
-      const storedPath = `${safeRequestFolder}/${diskFileName}`;
-      insertStmt.run(
-        attId,
-        existing.id,
-        prepared.safeName,
-        storedPath,
-        prepared.mimeType,
-        prepared.buffer.length,
-        user.name,
-        nowIso
-      );
-    }
-
-    const updated = getRequestById(existing.id, db);
+    const updated = await getRequestById(existing.id, db);
     return NextResponse.json(
       {
         attachments: updated?.attachments ?? [],

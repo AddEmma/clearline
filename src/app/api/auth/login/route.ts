@@ -64,10 +64,11 @@ export async function POST(request: Request) {
       );
     }
 
-    const db = getDb();
-    const row = db
-      .prepare("SELECT * FROM users WHERE email = ? LIMIT 1")
-      .get(email) as unknown as RawUserRow | undefined;
+    const db = await getDb();
+    const row = await db.queryOne<RawUserRow>(
+      "SELECT * FROM users WHERE lower(email) = ? LIMIT 1",
+      [email]
+    );
 
     if (!row || !row.password_hash) {
       return NextResponse.json(
@@ -93,7 +94,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const { token } = createSession(row.id);
+    const { token } = await createSession(row.id);
     const response = NextResponse.json({
       user: mapUserRowToAuthUser(row),
     });

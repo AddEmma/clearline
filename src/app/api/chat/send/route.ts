@@ -124,12 +124,11 @@ export async function POST(request: Request) {
       );
     }
 
-    const db = getDbForUser(user);
-    let msgs = db
-      .prepare(
-        "SELECT * FROM conversation_messages WHERE conversation_id = ? ORDER BY rowid ASC"
-      )
-      .all(conversationId) as unknown as RawMessageRow[];
+    const db = await getDbForUser(user);
+    let msgs = await db.queryAll<RawMessageRow>(
+      "SELECT * FROM conversation_messages WHERE conversation_id = ? ORDER BY seq ASC, created_at ASC",
+      [conversationId]
+    );
 
     if (!msgs.length) {
       throw new AiAppError(
@@ -150,9 +149,10 @@ export async function POST(request: Request) {
       );
     }
 
-    const alreadySubmitted = db
-      .prepare("SELECT id FROM requests WHERE conversation_id = ? LIMIT 1")
-      .get(conversationId) as { id: string } | undefined;
+    const alreadySubmitted = await db.queryOne<{ id: string }>(
+      "SELECT id FROM requests WHERE conversation_id = ? LIMIT 1",
+      [conversationId]
+    );
 
     if (alreadySubmitted) {
       throw new AiAppError(
@@ -211,26 +211,32 @@ export async function POST(request: Request) {
       }
 
       // Persist user message BEFORE calling AI so failures never lose what was typed
-      db.prepare(
+      const seqRow = await db.queryOne<{ next_seq: number | string }>(
+        "SELECT COALESCE(MAX(seq), 0) + 1 AS next_seq FROM conversation_messages WHERE conversation_id = ?",
+        [conversationId]
+      );
+      const userSeq = Number(seqRow?.next_seq ?? msgs.length + 1);
+      await db.execute(
         `INSERT INTO conversation_messages (
-          message_id, conversation_id, role, content, display_text,
+          message_id, conversation_id, seq, role, content, display_text,
           state, client_message_id, created_by, created_at
-        ) VALUES (?, ?, 'user', ?, ?, '', ?, ?, ?)`
-      ).run(
-        crypto.randomUUID(),
-        conversationId,
-        text,
-        text,
-        clientMessageId,
-        input.personaId,
-        new Date().toISOString()
+        ) VALUES (?, ?, ?, 'user', ?, ?, '', ?, ?, ?)`,
+        [
+          crypto.randomUUID(),
+          conversationId,
+          userSeq,
+          text,
+          text,
+          clientMessageId,
+          input.personaId,
+          new Date().toISOString(),
+        ]
       );
 
-      msgs = db
-        .prepare(
-          "SELECT * FROM conversation_messages WHERE conversation_id = ? ORDER BY rowid ASC"
-        )
-        .all(conversationId) as unknown as RawMessageRow[];
+      msgs = await db.queryAll<RawMessageRow>(
+        "SELECT * FROM conversation_messages WHERE conversation_id = ? ORDER BY seq ASC, created_at ASC",
+        [conversationId]
+      );
     }
 
     const history = msgs.map((m) => ({
@@ -256,7 +262,7 @@ export async function POST(request: Request) {
     }
     let similarRequests: SimilarRequestMatch[] = [];
     if (turnsSincePause <= 2 && !input.forceSummary) {
-      const { requests: allRequests } = getAllRequestsData(db);
+      const { requests: allRequests } = await getAllRequestsData(db);
       const scopedCandidates = allRequests.filter((r) =>
         isRequestVisibleToPersona(r, {
           id: input.personaId,
@@ -298,19 +304,26 @@ export async function POST(request: Request) {
       ...(turn.paused ? { paused: true } : {}),
     });
 
-    db.prepare(
+    const assistantSeqRow = await db.queryOne<{ next_seq: number | string }>(
+      "SELECT COALESCE(MAX(seq), 0) + 1 AS next_seq FROM conversation_messages WHERE conversation_id = ?",
+      [conversationId]
+    );
+    const assistantSeq = Number(assistantSeqRow?.next_seq ?? msgs.length + 1);
+    await db.execute(
       `INSERT INTO conversation_messages (
-        message_id, conversation_id, role, content, display_text,
+        message_id, conversation_id, seq, role, content, display_text,
         state, client_message_id, created_by, created_at
-      ) VALUES (?, ?, 'assistant', ?, ?, ?, '', ?, ?)`
-    ).run(
-      crypto.randomUUID(),
-      conversationId,
-      assistantPayload,
-      turn.message,
-      turn.state,
-      input.personaId,
-      new Date().toISOString()
+      ) VALUES (?, ?, ?, 'assistant', ?, ?, ?, '', ?, ?)`,
+      [
+        crypto.randomUUID(),
+        conversationId,
+        assistantSeq,
+        assistantPayload,
+        turn.message,
+        turn.state,
+        input.personaId,
+        new Date().toISOString(),
+      ]
     );
 
     return NextResponse.json({

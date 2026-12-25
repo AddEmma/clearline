@@ -33,7 +33,10 @@ export async function GET() {
       );
     }
 
-    const data = getNotificationsForRecipient(user.id, getDbForUser(user));
+    const data = await getNotificationsForRecipient(
+      user.id,
+      await getDbForUser(user)
+    );
     return NextResponse.json({
       ...data,
       webhookConfigured: isNotificationWebhookConfigured(),
@@ -73,7 +76,7 @@ export async function PATCH(request: Request) {
       );
     }
 
-    const db = getDbForUser(user);
+    const db = await getDbForUser(user);
     if ("emailNotificationsEnabled" in parsed.data) {
       if (user.role !== "requester") {
         return NextResponse.json(
@@ -85,13 +88,12 @@ export async function PATCH(request: Request) {
         );
       }
       const enabled = parsed.data.emailNotificationsEnabled;
-      db
-        .prepare(
-          "UPDATE users SET email_notifications_enabled = ?, updated_at = ? WHERE id = ?"
-        )
-        .run(enabled ? 1 : 0, new Date().toISOString(), user.id);
+      await db.execute(
+        "UPDATE users SET email_notifications_enabled = ?, updated_at = ? WHERE id = ?",
+        [enabled ? 1 : 0, new Date().toISOString(), user.id]
+      );
       return NextResponse.json({
-        ...getNotificationsForRecipient(user.id, db),
+        ...(await getNotificationsForRecipient(user.id, db)),
         webhookConfigured: isNotificationWebhookConfigured(),
         emailConfigured: isEmailNotificationConfigured(),
         emailNotificationsEnabled: enabled,
@@ -99,17 +101,19 @@ export async function PATCH(request: Request) {
     }
 
     if ("markAllRead" in parsed.data) {
-      db.prepare(
-        "UPDATE notifications SET is_read = 1 WHERE recipient_id = ?"
-      ).run(user.id);
-      return NextResponse.json(getNotificationsForRecipient(user.id, db));
+      await db.execute(
+        "UPDATE notifications SET is_read = 1 WHERE recipient_id = ?",
+        [user.id]
+      );
+      return NextResponse.json(await getNotificationsForRecipient(user.id, db));
     }
 
-    db.prepare(
-      "UPDATE notifications SET is_read = 1 WHERE id = ? AND recipient_id = ?"
-    ).run(parsed.data.id, user.id);
+    await db.execute(
+      "UPDATE notifications SET is_read = 1 WHERE id = ? AND recipient_id = ?",
+      [parsed.data.id, user.id]
+    );
 
-    return NextResponse.json(getNotificationsForRecipient(user.id, db));
+    return NextResponse.json(await getNotificationsForRecipient(user.id, db));
   } catch (err) {
     console.error("PATCH /api/notifications failed:", err);
     return NextResponse.json(

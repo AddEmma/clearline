@@ -111,7 +111,7 @@ export async function GET() {
       );
     }
 
-    const data = getAllRequestsData(getDbForUser(user));
+    const data = await getAllRequestsData(await getDbForUser(user));
     if (!canViewAllTeams(user.role)) {
       const scoped = data.requests.filter((r) =>
         isRequestVisibleToPersona(r, user)
@@ -338,9 +338,8 @@ export async function POST(request: Request) {
     const effectiveRequesterName = user.name;
     const effectiveRequesterId = user.id;
     const effectiveRequesterRole = user.roleLabel;
-    const db = getDbForUser(user);
+    const db = await getDbForUser(user);
     const today = getTodayIso();
-    const id = generateNextId(db, team);
     const priority = derivedPriority;
     const complianceStatus = forceComplianceReview ? "review" : "none";
     const complianceNote = forceComplianceReview ? defaultComplianceNote : null;
@@ -386,9 +385,9 @@ export async function POST(request: Request) {
       });
     }
 
-    db.exec("BEGIN TRANSACTION;");
-    try {
-      db.prepare(
+    const id = await db.transaction(async (tx) => {
+      const nextId = await generateNextId(tx, team);
+      await tx.execute(
         `INSERT INTO requests (
           id, title, problem, team, requester_name, requester_id, source,
           status, priority, roadmap_link, timing_type, timing_label, timing_end_date,
@@ -403,59 +402,58 @@ export async function POST(request: Request) {
           ?, ?,
           ?, ?, ?, ?,
           ?, ?
-        )`
-      ).run(
-        id,
-        effectiveTitle,
-        effectiveProblem,
-        team,
-        effectiveRequesterName,
-        effectiveRequesterId,
-        source,
-        priority,
-        nextReviewLabel,
-        complianceStatus,
-        complianceNote,
-        complianceScreenedBy,
-        complianceScreenedAt,
-        latestSummary,
-        today,
-        today,
-        today,
-        requestType,
-        requestDetails ? JSON.stringify(requestDetails) : null
+        )`,
+        [
+          nextId,
+          effectiveTitle,
+          effectiveProblem,
+          team,
+          effectiveRequesterName,
+          effectiveRequesterId,
+          source,
+          priority,
+          nextReviewLabel,
+          complianceStatus,
+          complianceNote,
+          complianceScreenedBy,
+          complianceScreenedAt,
+          latestSummary,
+          today,
+          today,
+          today,
+          requestType,
+          requestDetails ? JSON.stringify(requestDetails) : null,
+        ]
       );
 
-      db.prepare(
+      await tx.execute(
         `INSERT INTO request_updates (
           request_id, editor_name, editor_role, action_type, changes_json, reason, created_at
-        ) VALUES (?, ?, ?, 'submitted', ?, ?, ?)`
-      ).run(
-        id,
-        effectiveRequesterName,
-        effectiveRequesterRole,
-        JSON.stringify(changes),
-        requestType === "data_export"
-          ? "New data export request submitted via Request Tracker."
-          : "New feature request submitted via Request Tracker.",
-        today
+        ) VALUES (?, ?, ?, 'submitted', ?, ?, ?)`,
+        [
+          nextId,
+          effectiveRequesterName,
+          effectiveRequesterRole,
+          JSON.stringify(changes),
+          requestType === "data_export"
+            ? "New data export request submitted via Request Tracker."
+            : "New feature request submitted via Request Tracker.",
+          today,
+        ]
       );
 
-      notifyProductTeam(db, demoSession, {
-        requestId: id,
-        title: `${id} submitted by ${effectiveRequesterName} (${team})`,
+      await notifyProductTeam(tx, demoSession, {
+        requestId: nextId,
+        title: `${nextId} submitted by ${effectiveRequesterName} (${team})`,
         message: effectiveTitle,
         createdAt: today,
         excludeUserId: null,
       });
 
-      db.exec("COMMIT;");
-    } catch (txErr) {
-      db.exec("ROLLBACK;");
-      throw txErr;
-    }
+      return nextId;
+    });
 
-    const created = getRequestById(id, db);
+    const created = await getRequestById(id, db);
     if (created) {
       void dispatchEventNotificationWebhook({
         eventType: "submitted",

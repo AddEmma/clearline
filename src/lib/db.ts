@@ -2,18 +2,26 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import {
+  createPostgresClient,
+  createSqliteClient,
+  type DbClient,
+} from "./dbClient";
 import { getTeamPrefix } from "./rules";
 import { SEED_NOTIFICATIONS, SEED_REQUESTS } from "./seed";
 import type { TeamName } from "./types";
 
+export type { DbClient, DbDialect } from "./dbClient";
+
 const globalForDb = globalThis as unknown as {
-  __requestTrackerDb?: DatabaseSync;
+  __requestTrackerDbPromise?: Promise<DbClient>;
+  __requestTrackerDbUrl?: string;
   __requestTrackerSchemaVersion?: number;
-  __requestTrackerDemoDb?: DatabaseSync;
+  __requestTrackerDemoDbPromise?: Promise<DbClient>;
   __requestTrackerDemoSchemaVersion?: number;
 };
 
-const SCHEMA_VERSION = 16;
+const SCHEMA_VERSION = 17;
 
 const DEMO_SEED_ID_MAP: Record<string, string> = {
   "ops-rashida": "demo-rashida-ops",
@@ -47,28 +55,66 @@ function hashPasswordSync(password: string): string {
   return `${salt}:${derived}`;
 }
 
-const DB_DIR = process.env.DATA_DIR?.trim() || path.join(process.cwd(), "data");
-const DB_PATH = path.join(DB_DIR, "request-tracker.db");
-const DEMO_DB_PATH = path.join(DB_DIR, "request-tracker-demo.db");
+function getDbDir(): string {
+  return process.env.DATA_DIR?.trim() || path.join(process.cwd(), "data");
+}
+
+function getPrimarySqlitePath(): string {
+  return path.join(getDbDir(), "request-tracker.db");
+}
+
+function getDemoSqlitePath(): string {
+  return path.join(getDbDir(), "request-tracker-demo.db");
+}
+
+export function isPostgresPrimary(): boolean {
+  return Boolean(process.env.DATABASE_URL?.trim());
+}
 
 export function isDemoUser(user: { id: string } | null | undefined): boolean {
   return Boolean(user?.id?.startsWith("demo-"));
 }
 
 export function getUploadsDir(isDemo: boolean): string {
-  return path.join(DB_DIR, isDemo ? "uploads-demo" : "uploads");
+  return path.join(getDbDir(), isDemo ? "uploads-demo" : "uploads");
 }
 
-function initSchema(
-  db: DatabaseSync,
-  options?: { isDemo?: boolean }
-): void {
-  const isDemo = Boolean(options?.isDemo);
-  db.exec(`
-    PRAGMA journal_mode = WAL;
-    PRAGMA busy_timeout = 5000;
-    PRAGMA foreign_keys = ON;
+async function ensureAppMetaValue(
+  db: DbClient,
+  key: string,
+  value: string
+): Promise<void> {
+  await db.execute(
+    `INSERT INTO app_meta (key, value) VALUES (?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+    [key, value]
+  );
+}
 
+export async function initSchema(
+  db: DbClient,
+  options?: { isDemo?: boolean }
+): Promise<void> {
+  const isDemo = Boolean(options?.isDemo);
+  const isPg = db.dialect === "postgres";
+
+  if (!isPg) {
+    await db.execRaw(`
+      PRAGMA journal_mode = WAL;
+      PRAGMA busy_timeout = 5000;
+      PRAGMA foreign_keys = ON;
+    `);
+  }
+
+  const autoIncrementPk = isPg
+    ? "SERIAL PRIMARY KEY"
+    : "INTEGER PRIMARY KEY AUTOINCREMENT";
+  const blobType = isPg ? "BYTEA" : "BLOB";
+  const emailColDef = isPg
+    ? "TEXT NOT NULL UNIQUE"
+    : "TEXT NOT NULL UNIQUE COLLATE NOCASE";
+
+  await db.execRaw(`
     CREATE TABLE IF NOT EXISTS requests (
       id TEXT PRIMARY KEY,
       title TEXT NOT NULL,
@@ -105,7 +151,7 @@ function initSchema(
     );
 
     CREATE TABLE IF NOT EXISTS request_updates (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      id ${autoIncrementPk},
       request_id TEXT NOT NULL,
       editor_name TEXT NOT NULL,
       editor_role TEXT NOT NULL,
@@ -120,7 +166,7 @@ function initSchema(
       ON request_updates(request_id);
 
     CREATE TABLE IF NOT EXISTS notifications (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      id ${autoIncrementPk},
       request_id TEXT NOT NULL,
       recipient_id TEXT NOT NULL,
       title TEXT NOT NULL,
@@ -136,6 +182,7 @@ function initSchema(
     CREATE TABLE IF NOT EXISTS conversation_messages (
       message_id TEXT PRIMARY KEY,
       conversation_id TEXT NOT NULL,
+      seq INTEGER NOT NULL DEFAULT 0,
       role TEXT NOT NULL,
       content TEXT NOT NULL,
       display_text TEXT NOT NULL,
@@ -150,81 +197,10 @@ function initSchema(
 
     CREATE INDEX IF NOT EXISTS idx_conversation_messages_client_msg
       ON conversation_messages(conversation_id, client_message_id);
-  `);
-
-  // Idempotent migration for existing SQLite databases created before v2
-  const columns = db
-    .prepare("PRAGMA table_info(requests)")
-    .all() as Array<{ name: string }>;
-  const existingCols = new Set(columns.map((c) => c.name));
-
-  const newCols: Array<[string, string]> = [
-    ["conversation_id", "TEXT"],
-    ["submission_token", "TEXT"],
-    ["discovery_details_json", "TEXT"],
-    ["dev_stage", "TEXT NOT NULL DEFAULT 'none'"],
-    ["released_at", "TEXT"],
-    ["release_note", "TEXT"],
-    ["displaced_by_id", "TEXT"],
-    ["compliance_screened_by", "TEXT"],
-    ["compliance_screened_at", "TEXT"],
-    ["request_type", "TEXT NOT NULL DEFAULT 'feature'"],
-    ["request_details_json", "TEXT"],
-  ];
-
-  for (const [colName, colType] of newCols) {
-    if (!existingCols.has(colName)) {
-      db.exec(`ALTER TABLE requests ADD COLUMN ${colName} ${colType};`);
-    }
-  }
-
-  // Idempotent backfill for existing rows that have not been assigned a dev stage yet
-  db.exec(`
-    UPDATE requests
-      SET dev_stage = 'live', released_at = COALESCE(released_at, latest_update_at, updated_at)
-      WHERE status = 'Done' AND (dev_stage IS NULL OR dev_stage = 'none');
-    UPDATE requests
-      SET dev_stage = 'in_development'
-      WHERE status = 'In progress' AND (dev_stage IS NULL OR dev_stage = 'none');
-    UPDATE requests
-      SET dev_stage = 'user_engagement'
-      WHERE status = 'Under review' AND (dev_stage IS NULL OR dev_stage = 'none');
-    UPDATE requests
-      SET compliance_screened_by = COALESCE(compliance_screened_by, 'Product Team'),
-          compliance_screened_at = COALESCE(compliance_screened_at, updated_at)
-      WHERE compliance_status IN ('review', 'cleared', 'blocked')
-        AND compliance_screened_at IS NULL;
-  `);
-
-  if (isDemo) {
-    db.exec(`
-      UPDATE requests
-        SET displaced_by_id = 'O6'
-        WHERE id = 'L14'
-          AND (displaced_by_id IS NULL OR displaced_by_id = '')
-          AND EXISTS (SELECT 1 FROM requests WHERE id = 'O6');
-    `);
-    const updateReqOwner = db.prepare(
-      "UPDATE requests SET requester_id = ? WHERE requester_id = ?"
-    );
-    const updateNotifRecipient = db.prepare(
-      "UPDATE notifications SET recipient_id = ? WHERE recipient_id = ?"
-    );
-    for (const [seedId, demoId] of Object.entries(DEMO_SEED_ID_MAP)) {
-      updateReqOwner.run(demoId, seedId);
-      updateNotifRecipient.run(demoId, seedId);
-    }
-  }
-
-  db.exec(`
-    CREATE INDEX IF NOT EXISTS idx_requests_conversation_id
-      ON requests(conversation_id);
-    CREATE INDEX IF NOT EXISTS idx_requests_submission_token
-      ON requests(submission_token);
 
     CREATE TABLE IF NOT EXISTS users (
       id TEXT PRIMARY KEY,
-      email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+      email ${emailColDef},
       name TEXT NOT NULL,
       password_hash TEXT,
       role TEXT NOT NULL DEFAULT 'requester',
@@ -235,6 +211,9 @@ function initSchema(
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
+
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_lower
+      ON users (lower(email));
 
     CREATE TABLE IF NOT EXISTS sessions (
       token_hash TEXT PRIMARY KEY,
@@ -261,6 +240,7 @@ function initSchema(
       size_bytes INTEGER NOT NULL,
       uploaded_by TEXT NOT NULL,
       created_at TEXT NOT NULL,
+      file_data ${blobType},
       FOREIGN KEY (request_id) REFERENCES requests(id) ON DELETE CASCADE
     );
 
@@ -268,64 +248,154 @@ function initSchema(
       ON request_attachments(request_id);
   `);
 
-  // Idempotent migration for users.email_notifications_enabled (v13)
-  const userColumns = db
-    .prepare("PRAGMA table_info(users)")
-    .all() as Array<{ name: string }>;
-  const existingUserCols = new Set(userColumns.map((c) => c.name));
-  if (!existingUserCols.has("email_notifications_enabled")) {
-    db.exec(
-      "ALTER TABLE users ADD COLUMN email_notifications_enabled INTEGER NOT NULL DEFAULT 1;"
-    );
-  }
+  // Idempotent column migrations for existing databases
+  const newRequestCols: Array<[string, string]> = [
+    ["conversation_id", "TEXT"],
+    ["submission_token", "TEXT"],
+    ["discovery_details_json", "TEXT"],
+    ["dev_stage", "TEXT NOT NULL DEFAULT 'none'"],
+    ["released_at", "TEXT"],
+    ["release_note", "TEXT"],
+    ["displaced_by_id", "TEXT"],
+    ["compliance_screened_by", "TEXT"],
+    ["compliance_screened_at", "TEXT"],
+    ["request_type", "TEXT NOT NULL DEFAULT 'feature'"],
+    ["request_details_json", "TEXT"],
+  ];
 
-  // Prune expired sessions on init (v16)
-  db.prepare("DELETE FROM sessions WHERE expires_at <= ?").run(
-    new Date().toISOString()
-  );
-
-  // One-time cleanup on primary DB: clear password hashes on Google-linked accounts
-  // and purge demo sandbox users/sessions previously stored in primary DB (v16)
-  if (!isDemo) {
-    const clearedGooglePw = db
-      .prepare("SELECT value FROM app_meta WHERE key = 'clear_google_password_hash_v1'")
-      .get() as { value: string } | undefined;
-
-    if (!clearedGooglePw) {
-      db.exec(
-        "UPDATE users SET password_hash = NULL WHERE google_sub IS NOT NULL AND password_hash IS NOT NULL;"
+  if (isPg) {
+    for (const [colName, colType] of newRequestCols) {
+      await db.execRaw(
+        `ALTER TABLE requests ADD COLUMN IF NOT EXISTS ${colName} ${colType};`
       );
-      db.prepare(
-        "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('clear_google_password_hash_v1', '1')"
-      ).run();
     }
-
-    const purgedDemoUsers = db
-      .prepare("SELECT value FROM app_meta WHERE key = 'purge_demo_users_from_primary_v1'")
-      .get() as { value: string } | undefined;
-
-    if (!purgedDemoUsers) {
-      db.exec("BEGIN TRANSACTION;");
-      try {
-        db.exec("DELETE FROM sessions WHERE user_id LIKE 'demo-%';");
-        db.exec("DELETE FROM users WHERE id LIKE 'demo-%';");
-        db.prepare(
-          "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('purge_demo_users_from_primary_v1', '1')"
-        ).run();
-        db.exec("COMMIT;");
-      } catch (err) {
-        db.exec("ROLLBACK;");
-        throw err;
+    await db.execRaw(
+      "ALTER TABLE users ADD COLUMN IF NOT EXISTS email_notifications_enabled INTEGER NOT NULL DEFAULT 1;"
+    );
+    await db.execRaw(
+      "ALTER TABLE conversation_messages ADD COLUMN IF NOT EXISTS seq INTEGER NOT NULL DEFAULT 0;"
+    );
+    await db.execRaw(
+      "ALTER TABLE request_attachments ADD COLUMN IF NOT EXISTS file_data BYTEA;"
+    );
+  } else {
+    const reqCols = await db.queryAll<{ name: string }>(
+      "PRAGMA table_info(requests)"
+    );
+    const existingReqCols = new Set(reqCols.map((c) => c.name));
+    for (const [colName, colType] of newRequestCols) {
+      if (!existingReqCols.has(colName)) {
+        await db.execRaw(`ALTER TABLE requests ADD COLUMN ${colName} ${colType};`);
       }
     }
+
+    const userCols = await db.queryAll<{ name: string }>(
+      "PRAGMA table_info(users)"
+    );
+    if (!userCols.some((c) => c.name === "email_notifications_enabled")) {
+      await db.execRaw(
+        "ALTER TABLE users ADD COLUMN email_notifications_enabled INTEGER NOT NULL DEFAULT 1;"
+      );
+    }
+
+    const msgCols = await db.queryAll<{ name: string }>(
+      "PRAGMA table_info(conversation_messages)"
+    );
+    if (!msgCols.some((c) => c.name === "seq")) {
+      await db.execRaw(
+        "ALTER TABLE conversation_messages ADD COLUMN seq INTEGER NOT NULL DEFAULT 0;"
+      );
+    }
+    await db.execRaw(
+      "UPDATE conversation_messages SET seq = rowid WHERE seq = 0;"
+    );
+
+    const attCols = await db.queryAll<{ name: string }>(
+      "PRAGMA table_info(request_attachments)"
+    );
+    if (!attCols.some((c) => c.name === "file_data")) {
+      await db.execRaw("ALTER TABLE request_attachments ADD COLUMN file_data BLOB;");
+    }
   }
 
-  // One-time sync ensuring PRODUCT_ADMIN_EMAILS accounts have Product Team (PM) access (v14)
-  if (!isDemo) {
-    const syncedAdmins = db
-      .prepare("SELECT value FROM app_meta WHERE key = 'sync_product_admins_v1'")
-      .get() as { value: string } | undefined;
+  // Idempotent backfill for existing rows without a dev stage yet
+  await db.execRaw(`
+    UPDATE requests
+      SET dev_stage = 'live', released_at = COALESCE(released_at, latest_update_at, updated_at)
+      WHERE status = 'Done' AND (dev_stage IS NULL OR dev_stage = 'none');
+    UPDATE requests
+      SET dev_stage = 'in_development'
+      WHERE status = 'In progress' AND (dev_stage IS NULL OR dev_stage = 'none');
+    UPDATE requests
+      SET dev_stage = 'user_engagement'
+      WHERE status = 'Under review' AND (dev_stage IS NULL OR dev_stage = 'none');
+    UPDATE requests
+      SET compliance_screened_by = COALESCE(compliance_screened_by, 'Product Team'),
+          compliance_screened_at = COALESCE(compliance_screened_at, updated_at)
+      WHERE compliance_status IN ('review', 'cleared', 'blocked')
+        AND compliance_screened_at IS NULL;
+  `);
 
+  await db.execRaw(`
+    CREATE INDEX IF NOT EXISTS idx_requests_conversation_id
+      ON requests(conversation_id);
+    CREATE INDEX IF NOT EXISTS idx_requests_submission_token
+      ON requests(submission_token);
+  `);
+
+  if (isDemo) {
+    await db.execRaw(`
+      UPDATE requests
+        SET displaced_by_id = 'O6'
+        WHERE id = 'L14'
+          AND (displaced_by_id IS NULL OR displaced_by_id = '')
+          AND EXISTS (SELECT 1 FROM requests WHERE id = 'O6');
+    `);
+    for (const [seedId, demoId] of Object.entries(DEMO_SEED_ID_MAP)) {
+      await db.execute("UPDATE requests SET requester_id = ? WHERE requester_id = ?", [
+        demoId,
+        seedId,
+      ]);
+      await db.execute(
+        "UPDATE notifications SET recipient_id = ? WHERE recipient_id = ?",
+        [demoId, seedId]
+      );
+    }
+  }
+
+  // Prune expired sessions on init
+  await db.execute("DELETE FROM sessions WHERE expires_at <= ?", [
+    new Date().toISOString(),
+  ]);
+
+  // One-time cleanup on primary DB: clear password hashes on Google-linked accounts
+  // and purge demo sandbox users/sessions previously stored in primary DB
+  if (!isDemo) {
+    const clearedGooglePw = await db.queryOne<{ value: string }>(
+      "SELECT value FROM app_meta WHERE key = 'clear_google_password_hash_v1'"
+    );
+    if (!clearedGooglePw) {
+      await db.execRaw(
+        "UPDATE users SET password_hash = NULL WHERE google_sub IS NOT NULL AND password_hash IS NOT NULL;"
+      );
+      await ensureAppMetaValue(db, "clear_google_password_hash_v1", "1");
+    }
+
+    const purgedDemoUsers = await db.queryOne<{ value: string }>(
+      "SELECT value FROM app_meta WHERE key = 'purge_demo_users_from_primary_v1'"
+    );
+    if (!purgedDemoUsers) {
+      await db.transaction(async (tx) => {
+        await tx.execRaw("DELETE FROM sessions WHERE user_id LIKE 'demo-%';");
+        await tx.execRaw("DELETE FROM users WHERE id LIKE 'demo-%';");
+        await ensureAppMetaValue(tx, "purge_demo_users_from_primary_v1", "1");
+      });
+    }
+
+    // One-time sync ensuring PRODUCT_ADMIN_EMAILS accounts have Product Team (PM) access
+    const syncedAdmins = await db.queryOne<{ value: string }>(
+      "SELECT value FROM app_meta WHERE key = 'sync_product_admins_v1'"
+    );
     if (!syncedAdmins) {
       const envAdmins = (process.env.PRODUCT_ADMIN_EMAILS || "")
         .split(",")
@@ -335,29 +405,25 @@ function initSchema(
         new Set(["benjamina@vitara.ag", "emmanuel@vitara.ag", ...envAdmins])
       );
       const nowIso = new Date().toISOString();
-      const promoteStmt = db.prepare(
-        "UPDATE users SET role = 'product', team = 'Product', updated_at = ? WHERE lower(email) = ? AND id NOT LIKE 'demo-%'"
-      );
       for (const adminEmail of adminEmails) {
-        promoteStmt.run(nowIso, adminEmail);
+        await db.execute(
+          "UPDATE users SET role = 'product', team = 'Product', updated_at = ? WHERE lower(email) = ? AND id NOT LIKE 'demo-%'",
+          [nowIso, adminEmail]
+        );
       }
-      db.prepare(
-        "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('sync_product_admins_v1', '1')"
-      ).run();
+      await ensureAppMetaValue(db, "sync_product_admins_v1", "1");
     }
   }
 
   // Opt-in one-time seed for the live O1 lead review request (Benjamin & Zoumana)
   if (!isDemo && process.env.SEED_LEAD_REVIEW_REQUEST === "true") {
-    const seededO1 = db
-      .prepare("SELECT value FROM app_meta WHERE key = 'seed_lead_review_o1_v1'")
-      .get() as { value: string } | undefined;
-
+    const seededO1 = await db.queryOne<{ value: string }>(
+      "SELECT value FROM app_meta WHERE key = 'seed_lead_review_o1_v1'"
+    );
     if (!seededO1) {
-      const existingO1 = db
-        .prepare("SELECT id FROM requests WHERE id = 'O1' LIMIT 1")
-        .get() as { id: string } | undefined;
-
+      const existingO1 = await db.queryOne<{ id: string }>(
+        "SELECT id FROM requests WHERE id = 'O1' LIMIT 1"
+      );
       if (!existingO1) {
         const releaseNote =
           "Vitara Request Tracker is now live for review! Includes the 6-column Board, List & Timeline views, AI Feature Request Assistant, structured Feature & Data Export forms, Compliance Screening, Insights Dashboard, Quick Tour, and requester-only email notifications.";
@@ -371,9 +437,8 @@ function initSchema(
           requestedTimeline: "2026-12-23",
         });
 
-        db.exec("BEGIN TRANSACTION;");
-        try {
-          db.prepare(
+        await db.transaction(async (tx) => {
+          await tx.execute(
             `INSERT INTO requests (
               id, title, problem, team, requester_name, requester_id, source,
               status, priority, roadmap_link, timing_type, timing_label, timing_end_date,
@@ -390,173 +455,158 @@ function initSchema(
               ?, ?, ?, NULL, NULL,
               NULL, ?, ?, ?, NULL,
               'feature', ?
-            )`
-          ).run(
-            "O1",
-            "Internal Request Tracking & Timing Portal",
-            "Departments submit feature and data export requests across scattered messages, making it hard to see real status, distinguish rough estimates from committed delivery dates, or track why priorities shift.",
-            "Ops",
-            "Benjamin & Zoumana",
-            "lead-review-requester",
-            "Leadership feature request",
-            "Done",
-            "High",
-            "Q4 Product Ops Launch",
-            "delivered",
-            "23 Dec 2026",
-            "2026-12-23",
-            "cleared",
-            "Google Workspace @vitara.ag domain lock, role-scoped visibility, and audit logging verified.",
-            "Product Team",
-            "2026-12-20",
-            releaseNote,
-            "2026-12-23",
-            "2026-12-10",
-            "2026-12-23",
-            "live",
-            "2026-12-23",
-            releaseNote,
-            featureDetails
+            )`,
+            [
+              "O1",
+              "Internal Request Tracking & Timing Portal",
+              "Departments submit feature and data export requests across scattered messages, making it hard to see real status, distinguish rough estimates from committed delivery dates, or track why priorities shift.",
+              "Ops",
+              "Benjamin & Zoumana",
+              "lead-review-requester",
+              "Leadership feature request",
+              "Done",
+              "High",
+              "Q4 Product Ops Launch",
+              "delivered",
+              "23 Dec 2026",
+              "2026-12-23",
+              "cleared",
+              "Google Workspace @vitara.ag domain lock, role-scoped visibility, and audit logging verified.",
+              "Product Team",
+              "2026-12-20",
+              releaseNote,
+              "2026-12-23",
+              "2026-12-10",
+              "2026-12-23",
+              "live",
+              "2026-12-23",
+              releaseNote,
+              featureDetails,
+            ]
           );
 
-          const insertUpdate = db.prepare(
+          await tx.execute(
             `INSERT INTO request_updates (
               request_id, editor_name, editor_role, action_type, changes_json, reason, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?)`
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+            [
+              "O1",
+              "Benjamin & Zoumana",
+              "Leadership",
+              "submitted",
+              JSON.stringify([
+                { field: "Status", from: "—", to: "Submitted" },
+                { field: "Priority", from: "—", to: "High" },
+              ]),
+              "Initial request to build a centralized internal request tracking and honest timing portal for all departments.",
+              "2026-12-10",
+            ]
           );
-          insertUpdate.run(
-            "O1",
-            "Benjamin & Zoumana",
-            "Leadership",
-            "submitted",
-            JSON.stringify([
-              { field: "Status", from: "—", to: "Submitted" },
-              { field: "Priority", from: "—", to: "High" },
-            ]),
-            "Initial request to build a centralized internal request tracking and honest timing portal for all departments.",
-            "2026-12-10"
+          await tx.execute(
+            `INSERT INTO request_updates (
+              request_id, editor_name, editor_role, action_type, changes_json, reason, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+            [
+              "O1",
+              "Emmanuel",
+              "Product Team",
+              "updated",
+              JSON.stringify([
+                { field: "Status", from: "Submitted", to: "Planned" },
+                {
+                  field: "Timing",
+                  from: "Not estimated",
+                  to: "Committed: 23 Dec 2026",
+                },
+                { field: "Compliance", from: "Not started", to: "Cleared" },
+              ]),
+              "Scoped against PRD requirements, cleared @vitara.ag security review, and committed to Q4 launch.",
+              "2026-12-16",
+            ]
           );
-          insertUpdate.run(
-            "O1",
-            "Emmanuel",
-            "Product Team",
-            "updated",
-            JSON.stringify([
-              { field: "Status", from: "Submitted", to: "Planned" },
-              {
-                field: "Timing",
-                from: "Not estimated",
-                to: "Committed: 23 Dec 2026",
-              },
-              { field: "Compliance", from: "Not started", to: "Cleared" },
-            ]),
-            "Scoped against PRD requirements, cleared @vitara.ag security review, and committed to Q4 launch.",
-            "2026-12-16"
-          );
-          insertUpdate.run(
-            "O1",
-            "Emmanuel",
-            "Product Team",
-            "updated",
-            JSON.stringify([
-              { field: "Status", from: "Planned", to: "Done" },
-              { field: "Dev stage", from: "None", to: "Live in Production" },
-              {
-                field: "Timing",
-                from: "Committed: 23 Dec 2026",
-                to: "Delivered",
-              },
-            ]),
-            releaseNote,
-            "2026-12-23"
+          await tx.execute(
+            `INSERT INTO request_updates (
+              request_id, editor_name, editor_role, action_type, changes_json, reason, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+            [
+              "O1",
+              "Emmanuel",
+              "Product Team",
+              "updated",
+              JSON.stringify([
+                { field: "Status", from: "Planned", to: "Done" },
+                { field: "Dev stage", from: "None", to: "Live in Production" },
+                {
+                  field: "Timing",
+                  from: "Committed: 23 Dec 2026",
+                  to: "Delivered",
+                },
+              ]),
+              releaseNote,
+              "2026-12-23",
+            ]
           );
 
-          db.prepare(
-            "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('seed_lead_review_o1_v1', '1')"
-          ).run();
-          db.exec("COMMIT;");
-        } catch (err) {
-          db.exec("ROLLBACK;");
-          throw err;
-        }
+          await ensureAppMetaValue(tx, "seed_lead_review_o1_v1", "1");
+        });
       } else {
-        db.prepare(
-          "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('seed_lead_review_o1_v1', '1')"
-        ).run();
+        await ensureAppMetaValue(db, "seed_lead_review_o1_v1", "1");
       }
     }
   }
 
-  // One-time refresh of demo sandbox requests to plain-English sample data (preserves users & sessions)
+  // One-time refresh of demo sandbox requests to plain-English sample data
   if (isDemo) {
-    const refreshed = db
-      .prepare(
-        "SELECT value FROM app_meta WHERE key = 'demo_seed_plain_english_v1'"
-      )
-      .get() as { value: string } | undefined;
-
+    const refreshed = await db.queryOne<{ value: string }>(
+      "SELECT value FROM app_meta WHERE key = 'demo_seed_plain_english_v1'"
+    );
     if (!refreshed) {
-      const existingReqCount = db
-        .prepare("SELECT COUNT(*) as count FROM requests")
-        .get() as { count: number } | undefined;
-
-      if (existingReqCount && existingReqCount.count > 0) {
-        db.exec("BEGIN TRANSACTION;");
-        try {
-          db.exec("DELETE FROM notifications;");
-          db.exec("DELETE FROM request_updates;");
-          db.exec("DELETE FROM requests;");
-          db.exec("COMMIT;");
-        } catch (err) {
-          db.exec("ROLLBACK;");
-          throw err;
-        }
-        seedData(db, { isDemo: true });
+      const existingReqCount = await db.queryOne<{ count: number | string }>(
+        "SELECT COUNT(*) as count FROM requests"
+      );
+      if (Number(existingReqCount?.count ?? 0) > 0) {
+        await db.transaction(async (tx) => {
+          await tx.execRaw("DELETE FROM notifications;");
+          await tx.execRaw("DELETE FROM request_updates;");
+          await tx.execRaw("DELETE FROM requests;");
+        });
+        await seedData(db, { isDemo: true });
       }
-
-      db.prepare(
-        "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('demo_seed_plain_english_v1', '1')"
-      ).run();
+      await ensureAppMetaValue(db, "demo_seed_plain_english_v1", "1");
     }
   }
 
-  // One-time cleanup of mock/dummy seed data on primary DB (preserves real Google & demo accounts)
+  // One-time cleanup of mock/dummy seed data on primary DB
   if (!isDemo && !shouldSeedDemoData()) {
-    const cleaned = db
-      .prepare("SELECT value FROM app_meta WHERE key = 'primary_mock_cleared_v2'")
-      .get() as { value: string } | undefined;
-
+    const cleaned = await db.queryOne<{ value: string }>(
+      "SELECT value FROM app_meta WHERE key = 'primary_mock_cleared_v2'"
+    );
     if (!cleaned) {
-      db.exec("BEGIN TRANSACTION;");
-      try {
+      await db.transaction(async (tx) => {
         const seedRequestIds = SEED_REQUESTS.map((r) => r.id);
         const userPlaceholders = SEEDED_MOCK_USER_IDS.map(() => "?").join(", ");
         if (seedRequestIds.length > 0) {
           const reqPlaceholders = seedRequestIds.map(() => "?").join(", ");
-          db.prepare(
-            `DELETE FROM requests WHERE id IN (${reqPlaceholders}) OR requester_id IN (${userPlaceholders})`
-          ).run(...seedRequestIds, ...SEEDED_MOCK_USER_IDS);
+          await tx.execute(
+            `DELETE FROM requests WHERE id IN (${reqPlaceholders}) OR requester_id IN (${userPlaceholders})`,
+            [...seedRequestIds, ...SEEDED_MOCK_USER_IDS]
+          );
         } else {
-          db.prepare(
-            `DELETE FROM requests WHERE requester_id IN (${userPlaceholders})`
-          ).run(...SEEDED_MOCK_USER_IDS);
+          await tx.execute(
+            `DELETE FROM requests WHERE requester_id IN (${userPlaceholders})`,
+            [...SEEDED_MOCK_USER_IDS]
+          );
         }
-
-        db.prepare(
-          `DELETE FROM notifications WHERE recipient_id IN (${userPlaceholders})`
-        ).run(...SEEDED_MOCK_USER_IDS);
-        db.prepare(
-          `DELETE FROM users WHERE id IN (${userPlaceholders})`
-        ).run(...SEEDED_MOCK_USER_IDS);
-
-        db.prepare(
-          "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('primary_mock_cleared_v2', '1')"
-        ).run();
-        db.exec("COMMIT;");
-      } catch (err) {
-        db.exec("ROLLBACK;");
-        throw err;
-      }
+        await tx.execute(
+          `DELETE FROM notifications WHERE recipient_id IN (${userPlaceholders})`,
+          [...SEEDED_MOCK_USER_IDS]
+        );
+        await tx.execute(
+          `DELETE FROM users WHERE id IN (${userPlaceholders})`,
+          [...SEEDED_MOCK_USER_IDS]
+        );
+        await ensureAppMetaValue(tx, "primary_mock_cleared_v2", "1");
+      });
     }
   }
 
@@ -568,16 +618,11 @@ function initSchema(
     const seedPassword = process.env.SEED_USER_PASSWORD?.trim() || "Vitara@2026";
     const nowIso = new Date().toISOString();
 
-    const existingUserCount = db
-      .prepare("SELECT COUNT(*) as count FROM users")
-      .get() as { count: number } | undefined;
+    const existingUserCount = await db.queryOne<{ count: number | string }>(
+      "SELECT COUNT(*) as count FROM users"
+    );
 
-    if (!existingUserCount || existingUserCount.count === 0) {
-      const insertUser = db.prepare(`
-        INSERT OR IGNORE INTO users (
-          id, email, name, password_hash, role, team, google_sub, is_active, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, NULL, 1, ?, ?)
-      `);
+    if (Number(existingUserCount?.count ?? 0) === 0) {
       const seedUsers: Array<[string, string, string, string, string]> = [
         ["ops-rashida", `rashida@${allowedDomain}`, "Rashida", "requester", "Ops"],
         [
@@ -617,193 +662,256 @@ function initSchema(
         ],
       ];
       for (const [id, email, name, role, team] of seedUsers) {
-        insertUser.run(
-          id,
-          email,
-          name,
-          hashPasswordSync(seedPassword),
-          role,
-          team,
-          nowIso,
-          nowIso
+        await db.execute(
+          `INSERT INTO users (
+            id, email, name, password_hash, role, team, google_sub, is_active, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, NULL, 1, ?, ?)
+          ON CONFLICT(id) DO NOTHING`,
+          [id, email, name, hashPasswordSync(seedPassword), role, team, nowIso, nowIso]
         );
       }
     }
   }
 }
 
-function seedData(db: DatabaseSync, options?: { isDemo?: boolean }): void {
+async function seedData(
+  db: DbClient,
+  options?: { isDemo?: boolean }
+): Promise<void> {
   const isDemo = Boolean(options?.isDemo);
-  const insertRequest = db.prepare(`
-    INSERT INTO requests (
-      id, title, problem, team, requester_name, requester_id, source,
-      status, priority, roadmap_link, timing_type, timing_label, timing_end_date,
-      next_review_label, next_review_date, compliance_status, compliance_note,
-      latest_update_summary, latest_update_at, submitted_at, updated_at,
-      dev_stage, released_at, release_note, displaced_by_id
-    ) VALUES (
-      ?, ?, ?, ?, ?, ?, ?,
-      ?, ?, ?, ?, ?, ?,
-      ?, ?, ?, ?,
-      ?, ?, ?, ?,
-      ?, ?, ?, ?
-    )
-  `);
 
-  const insertUpdate = db.prepare(`
-    INSERT INTO request_updates (
-      request_id, editor_name, editor_role, action_type, changes_json, reason, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?)
-  `);
-
-  const insertNotification = db.prepare(`
-    INSERT INTO notifications (
-      request_id, recipient_id, title, message, is_read, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?)
-  `);
-
-  db.exec("BEGIN TRANSACTION;");
-  try {
+  await db.transaction(async (tx) => {
     for (const req of SEED_REQUESTS) {
-      insertRequest.run(
-        req.id,
-        req.title,
-        req.problem,
-        req.team,
-        req.requesterName,
-        resolveSeedUserId(req.requesterId, isDemo),
-        req.source,
-        req.status,
-        req.priority,
-        req.roadmapLink,
-        req.timingType,
-        req.timingLabel,
-        req.timingEndDate,
-        req.nextReviewLabel,
-        req.nextReviewDate,
-        req.complianceStatus,
-        req.complianceNote,
-        req.latestUpdateSummary,
-        req.latestUpdateAt,
-        req.submittedAt,
-        req.updatedAt,
-        req.status === "Done"
-          ? "live"
-          : req.status === "In progress"
-            ? "in_development"
-            : req.status === "Under review"
-              ? "user_engagement"
-              : "none",
-        req.status === "Done" ? req.latestUpdateAt : null,
-        null,
-        req.displacedById ?? null
+      await tx.execute(
+        `INSERT INTO requests (
+          id, title, problem, team, requester_name, requester_id, source,
+          status, priority, roadmap_link, timing_type, timing_label, timing_end_date,
+          next_review_label, next_review_date, compliance_status, compliance_note,
+          latest_update_summary, latest_update_at, submitted_at, updated_at,
+          dev_stage, released_at, release_note, displaced_by_id
+        ) VALUES (
+          ?, ?, ?, ?, ?, ?, ?,
+          ?, ?, ?, ?, ?, ?,
+          ?, ?, ?, ?,
+          ?, ?, ?, ?,
+          ?, ?, ?, ?
+        )`,
+        [
+          req.id,
+          req.title,
+          req.problem,
+          req.team,
+          req.requesterName,
+          resolveSeedUserId(req.requesterId, isDemo),
+          req.source,
+          req.status,
+          req.priority,
+          req.roadmapLink,
+          req.timingType,
+          req.timingLabel,
+          req.timingEndDate,
+          req.nextReviewLabel,
+          req.nextReviewDate,
+          req.complianceStatus,
+          req.complianceNote,
+          req.latestUpdateSummary,
+          req.latestUpdateAt,
+          req.submittedAt,
+          req.updatedAt,
+          req.status === "Done"
+            ? "live"
+            : req.status === "In progress"
+              ? "in_development"
+              : req.status === "Under review"
+                ? "user_engagement"
+                : "none",
+          req.status === "Done" ? req.latestUpdateAt : null,
+          null,
+          req.displacedById ?? null,
+        ]
       );
 
       for (const update of req.updates) {
-        insertUpdate.run(
-          req.id,
-          update.editorName,
-          update.editorRole,
-          update.actionType,
-          JSON.stringify(update.changes),
-          update.reason,
-          update.createdAt
+        await tx.execute(
+          `INSERT INTO request_updates (
+            request_id, editor_name, editor_role, action_type, changes_json, reason, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          [
+            req.id,
+            update.editorName,
+            update.editorRole,
+            update.actionType,
+            JSON.stringify(update.changes),
+            update.reason,
+            update.createdAt,
+          ]
         );
       }
     }
 
     for (const note of SEED_NOTIFICATIONS) {
-      insertNotification.run(
-        note.requestId,
-        resolveSeedUserId(note.recipientId, isDemo),
-        note.title,
-        note.message,
-        note.isRead,
-        note.createdAt
+      await tx.execute(
+        `INSERT INTO notifications (
+          request_id, recipient_id, title, message, is_read, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?)`,
+        [
+          note.requestId,
+          resolveSeedUserId(note.recipientId, isDemo),
+          note.title,
+          note.message,
+          note.isRead,
+          note.createdAt,
+        ]
       );
     }
+  });
+}
 
-    db.exec("COMMIT;");
+async function openPrimaryDb(): Promise<DbClient> {
+  const databaseUrl = process.env.DATABASE_URL?.trim();
+  const db = databaseUrl
+    ? createPostgresClient(databaseUrl)
+    : (() => {
+        fs.mkdirSync(getDbDir(), { recursive: true });
+        return createSqliteClient(new DatabaseSync(getPrimarySqlitePath()));
+      })();
+
+  await initSchema(db, { isDemo: false });
+
+  const countRow = await db.queryOne<{ count: number | string }>(
+    "SELECT COUNT(*) as count FROM requests"
+  );
+  if (shouldSeedDemoData() && Number(countRow?.count ?? 0) === 0) {
+    await seedData(db, { isDemo: false });
+  }
+
+  return db;
+}
+
+async function openDemoDb(): Promise<DbClient> {
+  fs.mkdirSync(getDbDir(), { recursive: true });
+  const db = createSqliteClient(new DatabaseSync(getDemoSqlitePath()));
+  await initSchema(db, { isDemo: true });
+
+  const countRow = await db.queryOne<{ count: number | string }>(
+    "SELECT COUNT(*) as count FROM requests"
+  );
+  if (Number(countRow?.count ?? 0) === 0) {
+    await seedData(db, { isDemo: true });
+  }
+
+  return db;
+}
+
+export async function getDb(): Promise<DbClient> {
+  const currentTarget = process.env.DATABASE_URL?.trim() || getPrimarySqlitePath();
+  if (
+    globalForDb.__requestTrackerDbPromise &&
+    globalForDb.__requestTrackerDbUrl === currentTarget
+  ) {
+    const db = await globalForDb.__requestTrackerDbPromise;
+    if (globalForDb.__requestTrackerSchemaVersion !== SCHEMA_VERSION) {
+      await initSchema(db, { isDemo: false });
+      globalForDb.__requestTrackerSchemaVersion = SCHEMA_VERSION;
+    }
+    return db;
+  }
+
+  if (globalForDb.__requestTrackerDbPromise) {
+    try {
+      const prev = await globalForDb.__requestTrackerDbPromise;
+      await prev.close();
+    } catch {
+      // ignore close errors on switch
+    }
+  }
+
+  globalForDb.__requestTrackerDbUrl = currentTarget;
+  const promise = openPrimaryDb();
+  globalForDb.__requestTrackerDbPromise = promise;
+  try {
+    const db = await promise;
+    globalForDb.__requestTrackerSchemaVersion = SCHEMA_VERSION;
+    return db;
   } catch (err) {
-    db.exec("ROLLBACK;");
+    globalForDb.__requestTrackerDbPromise = undefined;
+    globalForDb.__requestTrackerDbUrl = undefined;
     throw err;
   }
 }
 
-export function getDb(): DatabaseSync {
-  if (globalForDb.__requestTrackerDb) {
-    if (globalForDb.__requestTrackerSchemaVersion !== SCHEMA_VERSION) {
-      initSchema(globalForDb.__requestTrackerDb);
-      globalForDb.__requestTrackerSchemaVersion = SCHEMA_VERSION;
-    }
-    return globalForDb.__requestTrackerDb;
-  }
-
-  fs.mkdirSync(DB_DIR, { recursive: true });
-  const db = new DatabaseSync(DB_PATH);
-  initSchema(db);
-
-  const countRow = db
-    .prepare("SELECT COUNT(*) as count FROM requests")
-    .get() as { count: number } | undefined;
-
-  if (shouldSeedDemoData() && (!countRow || countRow.count === 0)) {
-    seedData(db);
-  }
-
-  globalForDb.__requestTrackerDb = db;
-  globalForDb.__requestTrackerSchemaVersion = SCHEMA_VERSION;
-  return db;
-}
-
-export function getDemoDb(): DatabaseSync {
-  if (globalForDb.__requestTrackerDemoDb) {
+export async function getDemoDb(): Promise<DbClient> {
+  if (globalForDb.__requestTrackerDemoDbPromise) {
+    const db = await globalForDb.__requestTrackerDemoDbPromise;
     if (globalForDb.__requestTrackerDemoSchemaVersion !== SCHEMA_VERSION) {
-      initSchema(globalForDb.__requestTrackerDemoDb, { isDemo: true });
+      await initSchema(db, { isDemo: true });
       globalForDb.__requestTrackerDemoSchemaVersion = SCHEMA_VERSION;
     }
-    return globalForDb.__requestTrackerDemoDb;
+    return db;
   }
 
-  fs.mkdirSync(DB_DIR, { recursive: true });
-  const db = new DatabaseSync(DEMO_DB_PATH);
-  initSchema(db, { isDemo: true });
-
-  const countRow = db
-    .prepare("SELECT COUNT(*) as count FROM requests")
-    .get() as { count: number } | undefined;
-
-  if (!countRow || countRow.count === 0) {
-    seedData(db, { isDemo: true });
+  const promise = openDemoDb();
+  globalForDb.__requestTrackerDemoDbPromise = promise;
+  try {
+    const db = await promise;
+    globalForDb.__requestTrackerDemoSchemaVersion = SCHEMA_VERSION;
+    return db;
+  } catch (err) {
+    globalForDb.__requestTrackerDemoDbPromise = undefined;
+    throw err;
   }
-
-  globalForDb.__requestTrackerDemoDb = db;
-  globalForDb.__requestTrackerDemoSchemaVersion = SCHEMA_VERSION;
-  return db;
 }
 
-export function getDbForUser(
+export async function getDbForUser(
   user: { id: string } | null | undefined
-): DatabaseSync {
+): Promise<DbClient> {
   return isDemoUser(user) ? getDemoDb() : getDb();
 }
 
-export function resetDatabase(options?: { isDemo?: boolean }): void {
-  const isDemo = Boolean(options?.isDemo);
-  const db = isDemo ? getDemoDb() : getDb();
-  db.exec("BEGIN TRANSACTION;");
-  try {
-    db.exec("DELETE FROM conversation_messages;");
-    db.exec("DELETE FROM notifications;");
-    db.exec("DELETE FROM request_attachments;");
-    db.exec("DELETE FROM request_updates;");
-    db.exec("DELETE FROM requests;");
-    db.exec("DELETE FROM sqlite_sequence;");
-    db.exec("COMMIT;");
-  } catch (err) {
-    db.exec("ROLLBACK;");
-    throw err;
+export async function closeAllDbs(): Promise<void> {
+  const primaryPromise = globalForDb.__requestTrackerDbPromise;
+  const demoPromise = globalForDb.__requestTrackerDemoDbPromise;
+  globalForDb.__requestTrackerDbPromise = undefined;
+  globalForDb.__requestTrackerDbUrl = undefined;
+  globalForDb.__requestTrackerSchemaVersion = undefined;
+  globalForDb.__requestTrackerDemoDbPromise = undefined;
+  globalForDb.__requestTrackerDemoSchemaVersion = undefined;
+
+  if (primaryPromise) {
+    try {
+      const db = await primaryPromise;
+      await db.close();
+    } catch {
+      // ignore
+    }
   }
+  if (demoPromise) {
+    try {
+      const db = await demoPromise;
+      await db.close();
+    } catch {
+      // ignore
+    }
+  }
+}
+
+export async function resetDatabase(options?: {
+  isDemo?: boolean;
+}): Promise<void> {
+  const isDemo = Boolean(options?.isDemo);
+  const db = isDemo ? await getDemoDb() : await getDb();
+
+  await db.transaction(async (tx) => {
+    await tx.execRaw("DELETE FROM conversation_messages;");
+    await tx.execRaw("DELETE FROM notifications;");
+    await tx.execRaw("DELETE FROM request_attachments;");
+    await tx.execRaw("DELETE FROM request_updates;");
+    await tx.execRaw("DELETE FROM requests;");
+    if (tx.dialect === "sqlite") {
+      await tx.execRaw("DELETE FROM sqlite_sequence;");
+    }
+  });
+
   if (isDemo) {
     try {
       fs.rmSync(getUploadsDir(true), { recursive: true, force: true });
@@ -811,16 +919,26 @@ export function resetDatabase(options?: { isDemo?: boolean }): void {
       // ignore cleanup errors
     }
   }
+
   if (isDemo || shouldSeedDemoData()) {
-    seedData(db, { isDemo });
+    await seedData(db, { isDemo });
   }
 }
 
-export function generateNextId(db: DatabaseSync, team: TeamName): string {
+export async function generateNextId(
+  db: DbClient,
+  team: TeamName
+): Promise<string> {
   const prefix = getTeamPrefix(team);
-  const rows = db
-    .prepare("SELECT id FROM requests WHERE id LIKE ?")
-    .all(`${prefix}%`) as Array<{ id: string }>;
+  if (db.dialect === "postgres") {
+    await db.queryOne("SELECT pg_advisory_xact_lock(hashtext(?))", [
+      `req-id:${team}`,
+    ]);
+  }
+  const rows = await db.queryAll<{ id: string }>(
+    "SELECT id FROM requests WHERE id LIKE ?",
+    [`${prefix}%`]
+  );
 
   let maxNum = 0;
   for (const row of rows) {

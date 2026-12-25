@@ -235,7 +235,7 @@ export async function GET(
     }
 
     const { id } = await context.params;
-    const record = getRequestById(id, getDbForUser(user));
+    const record = await getRequestById(id, await getDbForUser(user));
     if (!record) {
       return NextResponse.json(
         { error: `Request "${id}" not found.` },
@@ -344,8 +344,8 @@ export async function PATCH(
       );
     }
 
-    const db = getDbForUser(user);
-    const existing = getRequestById(id, db);
+    const db = await getDbForUser(user);
+    const existing = await getRequestById(id, db);
     if (!existing) {
       return NextResponse.json(
         { error: `Request "${id}" not found.` },
@@ -558,9 +558,10 @@ export async function PATCH(
           { status: 400 }
         );
       }
-      const refExists = db
-        .prepare("SELECT id FROM requests WHERE id = ?")
-        .get(nextDisplacedById) as { id: string } | undefined;
+      const refExists = await db.queryOne<{ id: string }>(
+        "SELECT id FROM requests WHERE id = ?",
+        [nextDisplacedById]
+      );
       if (!refExists) {
         return NextResponse.json(
           { error: `Referenced request "${nextDisplacedById}" does not exist.` },
@@ -592,9 +593,8 @@ export async function PATCH(
           ? "withdrawn"
           : "updated";
 
-    db.exec("BEGIN TRANSACTION;");
-    try {
-      db.prepare(
+    await db.transaction(async (tx) => {
+      await tx.execute(
         `UPDATE requests SET
           status = ?,
           priority = ?,
@@ -615,46 +615,48 @@ export async function PATCH(
           latest_update_summary = ?,
           latest_update_at = ?,
           updated_at = ?
-        WHERE id = ?`
-      ).run(
-        nextStatus,
-        input.priority,
-        roadmapLink,
-        timingType,
-        timingLabel,
-        timingEndDate,
-        nextReviewLabel,
-        nextReviewDate,
-        input.complianceStatus,
-        complianceNote,
-        nextComplianceScreenedBy,
-        nextComplianceScreenedAt,
-        nextDevStage,
-        nextReleasedAt,
-        nextReleaseNote,
-        nextDisplacedById,
-        input.reason,
-        today,
-        today,
-        id
+        WHERE id = ?`,
+        [
+          nextStatus,
+          input.priority,
+          roadmapLink,
+          timingType,
+          timingLabel,
+          timingEndDate,
+          nextReviewLabel,
+          nextReviewDate,
+          input.complianceStatus,
+          complianceNote,
+          nextComplianceScreenedBy,
+          nextComplianceScreenedAt,
+          nextDevStage,
+          nextReleasedAt,
+          nextReleaseNote,
+          nextDisplacedById,
+          input.reason,
+          today,
+          today,
+          id,
+        ]
       );
 
-      db.prepare(
+      await tx.execute(
         `INSERT INTO request_updates (
           request_id, editor_name, editor_role, action_type, changes_json, reason, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?)`
-      ).run(
-        id,
-        input.actorName,
-        input.actorRoleLabel || "Product Team",
-        actionType,
-        JSON.stringify(
-          changes.length > 0
-            ? changes
-            : [{ field: "Update note", from: "—", to: "Added explanation" }]
-        ),
-        input.reason,
-        today
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [
+          id,
+          input.actorName,
+          input.actorRoleLabel || "Product Team",
+          actionType,
+          JSON.stringify(
+            changes.length > 0
+              ? changes
+              : [{ field: "Update note", from: "—", to: "Added explanation" }]
+          ),
+          input.reason,
+          today,
+        ]
       );
 
       if (hasMaterialChange) {
@@ -676,20 +678,16 @@ export async function PATCH(
             ? `${input.actorName}: ${nextReleaseNote}`
             : `${input.actorName}: ${input.reason}`;
 
-        db.prepare(
+        await tx.execute(
           `INSERT INTO notifications (
             request_id, recipient_id, title, message, is_read, created_at
-          ) VALUES (?, ?, ?, ?, 0, ?)`
-        ).run(id, existing.requesterId, titleSummary, messageBody, today);
+          ) VALUES (?, ?, ?, ?, 0, ?)`,
+          [id, existing.requesterId, titleSummary, messageBody, today]
+        );
       }
+    });
 
-      db.exec("COMMIT;");
-    } catch (txErr) {
-      db.exec("ROLLBACK;");
-      throw txErr;
-    }
-
-    const updated = getRequestById(id, db);
+    const updated = await getRequestById(id, db);
     if (updated && hasMaterialChange) {
       void dispatchEventNotificationWebhook({
         eventType: nextStatus === "Done" ? "live" : actionType,

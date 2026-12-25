@@ -386,30 +386,29 @@ export interface EmailRecipient {
   name: string;
 }
 
-export function resolveEmailRecipients(params: {
+export async function resolveEmailRecipients(params: {
   eventType: NotificationEventType;
   request: RequestRecord;
   actorUserId?: string | null;
-}): EmailRecipient[] {
+}): Promise<EmailRecipient[]> {
   // Email notifications are strictly for department requesters only
   // (Product Team receives submitted/withdrawn notifications in-app).
   if (params.eventType === "submitted" || params.eventType === "withdrawn") {
     return [];
   }
 
-  const db = getDb();
-  const rows = db
-    .prepare(
-      `SELECT id, email, name
-       FROM users
-       WHERE id = ?
-         AND role = 'requester'
-         AND is_active = 1
-         AND COALESCE(email_notifications_enabled, 1) = 1
-         AND id NOT LIKE 'demo-%'
-         AND email NOT LIKE 'demo+%'`
-    )
-    .all(params.request.requesterId) as unknown as EmailRecipient[];
+  const db = await getDb();
+  const rows = await db.queryAll<EmailRecipient>(
+    `SELECT id, email, name
+     FROM users
+     WHERE id = ?
+       AND role = 'requester'
+       AND is_active = 1
+       AND COALESCE(email_notifications_enabled, 1) = 1
+       AND id NOT LIKE 'demo-%'
+       AND email NOT LIKE 'demo+%'`,
+    [params.request.requesterId]
+  );
 
   return rows.filter((r) => {
     if (!r.email || !r.email.includes("@")) return false;
@@ -431,7 +430,7 @@ export async function dispatchEventEmailNotifications(params: {
 
   let recipients: EmailRecipient[] = [];
   try {
-    recipients = resolveEmailRecipients({
+    recipients = await resolveEmailRecipients({
       eventType: params.eventType,
       request: params.request,
       actorUserId: params.actorUserId,

@@ -52,12 +52,11 @@ export async function GET(
     const personaId = user.id;
     const personaRole = user.role;
 
-    const db = getDbForUser(user);
-    const msgs = db
-      .prepare(
-        "SELECT * FROM conversation_messages WHERE conversation_id = ? ORDER BY rowid ASC"
-      )
-      .all(conversationId) as unknown as RawMessageRow[];
+    const db = await getDbForUser(user);
+    const msgs = await db.queryAll<RawMessageRow>(
+      "SELECT * FROM conversation_messages WHERE conversation_id = ? ORDER BY seq ASC, created_at ASC",
+      [conversationId]
+    );
 
     if (!msgs.length) {
       return NextResponse.json(
@@ -113,9 +112,10 @@ export async function GET(
     }
 
     const last = msgs[msgs.length - 1];
-    const existingReq = db
-      .prepare("SELECT id FROM requests WHERE conversation_id = ? LIMIT 1")
-      .get(conversationId) as { id: string } | undefined;
+    const existingReq = await db.queryOne<{ id: string }>(
+      "SELECT id FROM requests WHERE conversation_id = ? LIMIT 1",
+      [conversationId]
+    );
 
     const aiInfo = getAiModeInfo();
     return NextResponse.json({

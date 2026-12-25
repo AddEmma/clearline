@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { DEFAULT_SUCCESS_TARGETS, type SuccessTargets } from "@/lib/analytics";
 import { getCurrentSession } from "@/lib/auth";
-import { getDbForUser } from "@/lib/db";
+import { getDbForUser, type DbClient } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
@@ -16,10 +16,11 @@ const targetsSchema = z.object({
   weeklyFollowupsTarget: z.number().int().min(0).max(500).nullable(),
 });
 
-function readTargets(db: ReturnType<typeof getDbForUser>): SuccessTargets {
-  const row = db
-    .prepare("SELECT value FROM app_meta WHERE key = ? LIMIT 1")
-    .get(META_KEY) as { value: string } | undefined;
+async function readTargets(db: DbClient): Promise<SuccessTargets> {
+  const row = await db.queryOne<{ value: string }>(
+    "SELECT value FROM app_meta WHERE key = ? LIMIT 1",
+    [META_KEY]
+  );
 
   if (!row?.value) return { ...DEFAULT_SUCCESS_TARGETS };
   try {
@@ -65,7 +66,7 @@ export async function GET() {
       );
     }
 
-    const targets = readTargets(getDbForUser(user));
+    const targets = await readTargets(await getDbForUser(user));
     return NextResponse.json({ targets });
   } catch (err) {
     console.error("GET /api/analytics/targets failed:", err);
@@ -110,10 +111,12 @@ export async function PATCH(request: Request) {
       updatedBy: user.name,
     };
 
-    const db = getDbForUser(user);
-    db.prepare(
-      "INSERT OR REPLACE INTO app_meta (key, value) VALUES (?, ?)"
-    ).run(META_KEY, JSON.stringify(nextTargets));
+    const db = await getDbForUser(user);
+    await db.execute(
+      `INSERT INTO app_meta (key, value) VALUES (?, ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+      [META_KEY, JSON.stringify(nextTargets)]
+    );
 
     return NextResponse.json({ targets: nextTargets });
   } catch (err) {

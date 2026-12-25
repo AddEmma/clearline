@@ -96,13 +96,14 @@ export async function GET(request: Request) {
       return redirectWithError(baseUrl, "org_domain_only");
     }
 
-    const db = getDb();
+    const db = await getDb();
     const nowIso = new Date().toISOString();
     const isAdminEmail = isProductAdminEmail(email);
     const showPickerForAdmin = email === "emmanuel@vitara.ag";
-    let userRow = db
-      .prepare("SELECT * FROM users WHERE email = ? LIMIT 1")
-      .get(email) as unknown as RawUserRow | undefined;
+    let userRow = await db.queryOne<RawUserRow>(
+      "SELECT * FROM users WHERE lower(email) = ? LIMIT 1",
+      [email]
+    );
 
     if (userRow) {
       if (userRow.is_active !== 1) {
@@ -112,56 +113,69 @@ export async function GET(request: Request) {
         return redirectWithError(baseUrl, "google_failed");
       }
       if ((!userRow.google_sub && profile.sub) || userRow.password_hash) {
-        db.prepare(
-          "UPDATE users SET google_sub = COALESCE(google_sub, ?), password_hash = NULL, updated_at = ? WHERE id = ?"
-        ).run(profile.sub || null, nowIso, userRow.id);
-        userRow = db
-          .prepare("SELECT * FROM users WHERE id = ? LIMIT 1")
-          .get(userRow.id) as unknown as RawUserRow;
+        await db.execute(
+          "UPDATE users SET google_sub = COALESCE(google_sub, ?), password_hash = NULL, updated_at = ? WHERE id = ?",
+          [profile.sub || null, nowIso, userRow.id]
+        );
+        userRow = await db.queryOne<RawUserRow>(
+          "SELECT * FROM users WHERE id = ? LIMIT 1",
+          [userRow.id]
+        );
       }
-      if (showPickerForAdmin) {
-        db.prepare(
-          "UPDATE users SET role = 'requester', team = 'Not stated', updated_at = ? WHERE id = ?"
-        ).run(nowIso, userRow.id);
-        userRow = db
-          .prepare("SELECT * FROM users WHERE id = ? LIMIT 1")
-          .get(userRow.id) as unknown as RawUserRow;
+      if (userRow && showPickerForAdmin) {
+        await db.execute(
+          "UPDATE users SET role = 'requester', team = 'Not stated', updated_at = ? WHERE id = ?",
+          [nowIso, userRow.id]
+        );
+        userRow = await db.queryOne<RawUserRow>(
+          "SELECT * FROM users WHERE id = ? LIMIT 1",
+          [userRow.id]
+        );
       } else if (
+        userRow &&
         isAdminEmail &&
         (userRow.role !== "product" || userRow.team !== "Product")
       ) {
-        db.prepare(
-          "UPDATE users SET role = 'product', team = 'Product', updated_at = ? WHERE id = ?"
-        ).run(nowIso, userRow.id);
-        userRow = db
-          .prepare("SELECT * FROM users WHERE id = ? LIMIT 1")
-          .get(userRow.id) as unknown as RawUserRow;
+        await db.execute(
+          "UPDATE users SET role = 'product', team = 'Product', updated_at = ? WHERE id = ?",
+          [nowIso, userRow.id]
+        );
+        userRow = await db.queryOne<RawUserRow>(
+          "SELECT * FROM users WHERE id = ? LIMIT 1",
+          [userRow.id]
+        );
       }
     } else {
       const id = `g-${crypto.randomUUID().slice(0, 12)}`;
       const displayName = profile.name?.trim() || email.split("@")[0];
       const initialRole = isAdminEmail && !showPickerForAdmin ? "product" : "requester";
       const initialTeam = isAdminEmail && !showPickerForAdmin ? "Product" : "Not stated";
-      db.prepare(
+      await db.execute(
         `INSERT INTO users (
           id, email, name, password_hash, role, team, google_sub, is_active, created_at, updated_at
-        ) VALUES (?, ?, ?, NULL, ?, ?, ?, 1, ?, ?)`
-      ).run(
-        id,
-        email,
-        displayName,
-        initialRole,
-        initialTeam,
-        profile.sub || null,
-        nowIso,
-        nowIso
+        ) VALUES (?, ?, ?, NULL, ?, ?, ?, 1, ?, ?)`,
+        [
+          id,
+          email,
+          displayName,
+          initialRole,
+          initialTeam,
+          profile.sub || null,
+          nowIso,
+          nowIso,
+        ]
       );
-      userRow = db
-        .prepare("SELECT * FROM users WHERE id = ? LIMIT 1")
-        .get(id) as unknown as RawUserRow;
+      userRow = await db.queryOne<RawUserRow>(
+        "SELECT * FROM users WHERE id = ? LIMIT 1",
+        [id]
+      );
     }
 
-    const { token } = createSession(userRow.id);
+    if (!userRow) {
+      return redirectWithError(baseUrl, "google_failed");
+    }
+
+    const { token } = await createSession(userRow.id);
     const safeNext = sanitizeRelativeNextPath(
       cookieStore.get(OAUTH_NEXT_COOKIE_NAME)?.value
     );

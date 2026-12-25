@@ -10,6 +10,7 @@ process.env.DATA_DIR = tmpDataDir;
 process.env.ALLOWED_EMAIL_DOMAIN = "vitara.ag";
 delete process.env.SEED_DEMO_DATA;
 delete process.env.ALLOW_PASSWORD_AUTH;
+delete process.env.DATABASE_URL;
 delete process.env.NOTIFICATION_WEBHOOK_URL;
 delete process.env.RESEND_API_KEY;
 delete process.env.SMTP_USER;
@@ -18,7 +19,7 @@ delete process.env.SMTP_PASS;
 const { SESSION_COOKIE_NAME, createSession } = await import(
   "../src/lib/auth.ts"
 );
-const { getDb, getDemoDb } = await import("../src/lib/db.ts");
+const { closeAllDbs, getDb, getDemoDb } = await import("../src/lib/db.ts");
 const requestsRoute = await import("../src/app/api/requests/route.ts");
 const requestByIdRoute = await import("../src/app/api/requests/[id]/route.ts");
 const withdrawRoute = await import(
@@ -27,6 +28,10 @@ const withdrawRoute = await import(
 const attachmentsRoute = await import(
   "../src/app/api/requests/[id]/attachments/route.ts"
 );
+const attachmentByIdRoute = await import(
+  "../src/app/api/requests/[id]/attachments/[attachmentId]/route.ts"
+);
+const adminBackupRoute = await import("../src/app/api/admin/backup/route.ts");
 const chatStartRoute = await import("../src/app/api/chat/start/route.ts");
 const chatSendRoute = await import("../src/app/api/chat/send/route.ts");
 const chatSubmitRoute = await import("../src/app/api/chat/submit/route.ts");
@@ -66,47 +71,37 @@ let stakeholderToken = "";
 let demoPmToken = "";
 let createdRequestId = "";
 
-before(() => {
-  const db = getDb();
+before(async () => {
+  const db = await getDb();
   const now = new Date().toISOString();
-  const insertUser = db.prepare(`
+  const insertUserSql = `
     INSERT INTO users (
       id, email, name, password_hash, role, team, google_sub, is_active, created_at, updated_at
     ) VALUES (?, ?, ?, NULL, ?, ?, NULL, 1, ?, ?)
-  `);
-  insertUser.run("u-ops-1", "ops1@vitara.ag", "Ops Owner", "requester", "Ops", now, now);
-  insertUser.run("u-ops-2", "ops2@vitara.ag", "Other Ops", "requester", "Ops", now, now);
-  insertUser.run("u-pm-1", "pm1@vitara.ag", "Prod PM", "product", "Product", now, now);
-  insertUser.run("u-stk-1", "stk1@vitara.ag", "Lead View", "stakeholder", "Leadership", now, now);
+  `;
+  await db.execute(insertUserSql, ["u-ops-1", "ops1@vitara.ag", "Ops Owner", "requester", "Ops", now, now]);
+  await db.execute(insertUserSql, ["u-ops-2", "ops2@vitara.ag", "Other Ops", "requester", "Ops", now, now]);
+  await db.execute(insertUserSql, ["u-pm-1", "pm1@vitara.ag", "Prod PM", "product", "Product", now, now]);
+  await db.execute(insertUserSql, ["u-stk-1", "stk1@vitara.ag", "Lead View", "stakeholder", "Leadership", now, now]);
 
-  const demoDb = getDemoDb();
-  demoDb
-    .prepare(
-      `INSERT INTO users (
-        id, email, name, password_hash, role, team, google_sub, is_active, created_at, updated_at
-      ) VALUES (?, ?, ?, NULL, ?, ?, NULL, 1, ?, ?)`
-    )
-    .run("demo-pm-1", "demo+pm@vitara.ag", "Demo PM", "product", "Product", now, now);
+  const demoDb = await getDemoDb();
+  await demoDb.execute(
+    `INSERT INTO users (
+      id, email, name, password_hash, role, team, google_sub, is_active, created_at, updated_at
+    ) VALUES (?, ?, ?, NULL, ?, ?, NULL, 1, ?, ?)`,
+    ["demo-pm-1", "demo+pm@vitara.ag", "Demo PM", "product", "Product", now, now]
+  );
 
-  reqOwnerToken = createSession("u-ops-1").token;
-  otherOpsToken = createSession("u-ops-2").token;
-  pmProdToken = createSession("u-pm-1").token;
-  stakeholderToken = createSession("u-stk-1").token;
-  demoPmToken = createSession("demo-pm-1").token;
+  reqOwnerToken = (await createSession("u-ops-1")).token;
+  otherOpsToken = (await createSession("u-ops-2")).token;
+  pmProdToken = (await createSession("u-pm-1")).token;
+  stakeholderToken = (await createSession("u-stk-1")).token;
+  demoPmToken = (await createSession("demo-pm-1")).token;
 });
 
-after(() => {
+after(async () => {
   setCookieToken(null);
-  try {
-    getDb().close();
-  } catch {
-    // ignore
-  }
-  try {
-    getDemoDb().close();
-  } catch {
-    // ignore
-  }
+  await closeAllDbs();
   fs.rmSync(tmpDataDir, { recursive: true, force: true });
 });
 
@@ -452,24 +447,28 @@ describe("API Route Integration Guards", () => {
     assert.equal(pmPatchRes.status, 403);
 
     // Fetch created request record for recipient/template checks
-    const reqRecord = getRequestById(createdRequestId, getDb());
+    const reqRecord = await getRequestById(createdRequestId, await getDb());
     assert.ok(reqRecord);
 
     // submitted / withdrawn never email Product Team (in-app only)
     assert.equal(
-      resolveEmailRecipients({
-        eventType: "submitted",
-        request: reqRecord,
-        actorUserId: "u-ops-1",
-      }).length,
+      (
+        await resolveEmailRecipients({
+          eventType: "submitted",
+          request: reqRecord,
+          actorUserId: "u-ops-1",
+        })
+      ).length,
       0
     );
     assert.equal(
-      resolveEmailRecipients({
-        eventType: "withdrawn",
-        request: reqRecord,
-        actorUserId: "u-ops-1",
-      }).length,
+      (
+        await resolveEmailRecipients({
+          eventType: "withdrawn",
+          request: reqRecord,
+          actorUserId: "u-ops-1",
+        })
+      ).length,
       0
     );
 
@@ -485,7 +484,7 @@ describe("API Route Integration Guards", () => {
     assert.equal(initialJson.emailNotificationsEnabled, true);
 
     // On updated/declined/live -> opted-in requester (actor excluded)
-    const requesterRecipients = resolveEmailRecipients({
+    const requesterRecipients = await resolveEmailRecipients({
       eventType: "live",
       request: reqRecord,
       actorUserId: "u-pm-1",
@@ -494,7 +493,7 @@ describe("API Route Integration Guards", () => {
       requesterRecipients.map((r) => r.id),
       ["u-ops-1"]
     );
-    const declinedRecipients = resolveEmailRecipients({
+    const declinedRecipients = await resolveEmailRecipients({
       eventType: "declined",
       request: reqRecord,
       actorUserId: "u-pm-1",
@@ -503,7 +502,7 @@ describe("API Route Integration Guards", () => {
       declinedRecipients.map((r) => r.id),
       ["u-ops-1"]
     );
-    const actorSelfExcluded = resolveEmailRecipients({
+    const actorSelfExcluded = await resolveEmailRecipients({
       eventType: "updated",
       request: reqRecord,
       actorUserId: "u-ops-1",
@@ -523,11 +522,13 @@ describe("API Route Integration Guards", () => {
     assert.equal(muteJson.emailNotificationsEnabled, false);
 
     assert.equal(
-      resolveEmailRecipients({
-        eventType: "updated",
-        request: reqRecord,
-        actorUserId: "u-pm-1",
-      }).length,
+      (
+        await resolveEmailRecipients({
+          eventType: "updated",
+          request: reqRecord,
+          actorUserId: "u-pm-1",
+        })
+      ).length,
       0
     );
 
@@ -653,13 +654,13 @@ describe("API Route Integration Guards", () => {
 
   it("isolates Demo users and sessions strictly inside the Demo DB", async () => {
     resetRateLimitsForTests();
-    const prodDb = getDb();
-    const beforeUsers = (
-      prodDb.prepare("SELECT COUNT(*) as c FROM users").get() as { c: number }
-    ).c;
-    const beforeSessions = (
-      prodDb.prepare("SELECT COUNT(*) as c FROM sessions").get() as { c: number }
-    ).c;
+    const prodDb = await getDb();
+    const beforeUsers = Number(
+      (await prodDb.queryOne<{ c: number | string }>("SELECT COUNT(*) as c FROM users"))?.c ?? 0
+    );
+    const beforeSessions = Number(
+      (await prodDb.queryOne<{ c: number | string }>("SELECT COUNT(*) as c FROM sessions"))?.c ?? 0
+    );
 
     const demoRes = await demoAuthRoute.POST(
       makeJsonRequest("http://localhost/api/auth/demo", "POST", {
@@ -673,12 +674,12 @@ describe("API Route Integration Guards", () => {
     const match = setCookie.match(/cl_session=([^;]+)/);
     assert.ok(match && match[1].startsWith("demo_"));
 
-    const afterUsers = (
-      prodDb.prepare("SELECT COUNT(*) as c FROM users").get() as { c: number }
-    ).c;
-    const afterSessions = (
-      prodDb.prepare("SELECT COUNT(*) as c FROM sessions").get() as { c: number }
-    ).c;
+    const afterUsers = Number(
+      (await prodDb.queryOne<{ c: number | string }>("SELECT COUNT(*) as c FROM users"))?.c ?? 0
+    );
+    const afterSessions = Number(
+      (await prodDb.queryOne<{ c: number | string }>("SELECT COUNT(*) as c FROM sessions"))?.c ?? 0
+    );
     assert.equal(afterUsers, beforeUsers);
     assert.equal(afterSessions, beforeSessions);
 
@@ -765,5 +766,105 @@ describe("API Route Integration Guards", () => {
       ctx
     );
     assert.equal(validRes.status, 201);
+    const validJson = (await validRes.json()) as {
+      attachments: Array<{ id: string; fileName: string }>;
+    };
+    const pngAtt = validJson.attachments.find((a) => a.fileName === "valid.png");
+    assert.ok(pngAtt);
+
+    // Confirm attachment bytes are stored inside DB and served identically
+    const db = await getDb();
+    const storedRow = await db.queryOne<{
+      stored_path: string;
+      file_data: Buffer | Uint8Array | null;
+    }>(
+      "SELECT stored_path, file_data FROM request_attachments WHERE id = ?",
+      [pngAtt.id]
+    );
+    assert.ok(storedRow?.stored_path.startsWith("db:"));
+    assert.ok(storedRow?.file_data);
+    assert.deepEqual(Buffer.from(storedRow.file_data), Buffer.from(validPngBytes));
+
+    const dlRes = await attachmentByIdRoute.GET(
+      new Request(
+        `http://localhost/api/requests/${newReq.id}/attachments/${pngAtt.id}`
+      ),
+      { params: Promise.resolve({ id: newReq.id, attachmentId: pngAtt.id }) }
+    );
+    assert.equal(dlRes.status, 200);
+    const dlBytes = new Uint8Array(await dlRes.arrayBuffer());
+    assert.deepEqual(dlBytes, validPngBytes);
+  });
+
+  it("exports Product-only JSON/CSV backups without credentials and escapes CSV formulas", async () => {
+    resetRateLimitsForTests();
+
+    // Unauthenticated -> 401
+    setCookieToken(null);
+    const unauthRes = await adminBackupRoute.GET(
+      new Request("http://localhost/api/admin/backup?format=json")
+    );
+    assert.equal(unauthRes.status, 401);
+
+    // Requester -> 403
+    setCookieToken(reqOwnerToken);
+    const reqRes = await adminBackupRoute.GET(
+      new Request("http://localhost/api/admin/backup?format=json")
+    );
+    assert.equal(reqRes.status, 403);
+
+    // Stakeholder -> 403
+    setCookieToken(stakeholderToken);
+    const stkRes = await adminBackupRoute.GET(
+      new Request("http://localhost/api/admin/backup?format=json")
+    );
+    assert.equal(stkRes.status, 403);
+
+    // Create a request with a formula-like title to test CSV injection escaping
+    setCookieToken(reqOwnerToken);
+    const formulaCreate = await requestsRoute.POST(
+      makeJsonRequest("http://localhost/api/requests", "POST", {
+        requestType: "feature",
+        title: "=SUM(A1:A10)",
+        problem: "Testing CSV formula-injection neutralization on backup export.",
+        team: "Ops",
+        requesterName: "Ops Owner",
+        requesterId: "u-ops-1",
+      })
+    );
+    assert.equal(formulaCreate.status, 201);
+
+    // Product Team JSON backup -> 200, excludes password_hash / google_sub / sessions
+    setCookieToken(pmProdToken);
+    const jsonRes = await adminBackupRoute.GET(
+      new Request("http://localhost/api/admin/backup?format=json")
+    );
+    assert.equal(jsonRes.status, 200);
+    const jsonText = await jsonRes.text();
+    assert.ok(!jsonText.includes('"password_hash"'));
+    assert.ok(!jsonText.includes('"google_sub"'));
+    const backup = JSON.parse(jsonText) as {
+      workspace: string;
+      databaseEngine: string;
+      requests: Array<{ title: string }>;
+      users: Array<Record<string, unknown>>;
+    };
+    assert.equal(backup.workspace, "production");
+    assert.equal(backup.databaseEngine, "sqlite");
+    assert.ok(backup.requests.length >= 2);
+    assert.ok(backup.users.length >= 4);
+    assert.ok(
+      backup.users.every((u) => !("password_hash" in u) && !("google_sub" in u))
+    );
+    assert.equal("sessions" in backup, false);
+
+    // Product Team CSV export -> 200, formula neutralized with leading single quote
+    const csvRes = await adminBackupRoute.GET(
+      new Request("http://localhost/api/admin/backup?format=csv")
+    );
+    assert.equal(csvRes.status, 200);
+    const csvText = await csvRes.text();
+    assert.ok(csvText.includes("'=SUM(A1:A10)"));
+    assert.ok(!csvText.includes(",=SUM(A1:A10)"));
   });
 });

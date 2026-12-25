@@ -23,7 +23,7 @@ export default async function HomePage({
     redirect("/login");
   }
 
-  const { requests, today } = getAllRequestsData(getDbForUser(user));
+  const { requests, today } = await getAllRequestsData(await getDbForUser(user));
   const visibleRequests = canViewAllTeams(user.role)
     ? requests
     : requests.filter((r) => isRequestVisibleToPersona(r, user));

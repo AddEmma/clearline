@@ -87,7 +87,9 @@ export async function POST(request: Request) {
         { status: 400 }
       );
     }
-    const { requests, today } = getAllRequestsData(getDbForUser(user));
+    const { requests, today } = await getAllRequestsData(
+      await getDbForUser(user)
+    );
     const digest = buildUpdateDigest(requests, {
       team: team as "All" | TeamName,
       windowDays,
