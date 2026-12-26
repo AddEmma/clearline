@@ -37,7 +37,10 @@ import {
 } from "@/lib/types";
 import { BrandLogo } from "./BrandLogo";
 import { FeatureChatAssistant } from "./FeatureChatAssistant";
-import { InsightsDashboardView } from "./InsightsDashboardView";
+import {
+  InsightsDashboardView,
+  type ScheduleStatusFilter,
+} from "./InsightsDashboardView";
 import { ProductTourOverlay } from "./ProductTourOverlay";
 import { RequestBoardView } from "./RequestBoardView";
 import { RequestDetailDrawer } from "./RequestDetailDrawer";
@@ -56,6 +59,9 @@ type StatusFilter =
   | "Open"
   | "Unscheduled"
   | "NeedsAttention"
+  | "FirmDate"
+  | "RoughEstimate"
+  | "WaitingReview"
   | "Compliance"
   | "ActiveChats"
   | RequestStatus
@@ -260,6 +266,9 @@ export function RequestTrackerApp({
       "Open",
       "Unscheduled",
       "NeedsAttention",
+      "FirmDate",
+      "RoughEstimate",
+      "WaitingReview",
       "Compliance",
       "ActiveChats",
       ...REQUEST_STATUSES,
@@ -871,6 +880,19 @@ export function RequestTrackerApp({
     [scopedRequests]
   );
 
+  const scheduleStatusCounts = useMemo(() => {
+    let committed = 0;
+    let estimate = 0;
+    let waiting = 0;
+    for (const r of scopedRequests) {
+      if (!isOpenStatus(r.status) || r.needsUpdate) continue;
+      if (r.timingType === "committed") committed += 1;
+      else if (r.timingType === "estimate") estimate += 1;
+      else if (r.timingType === "not_estimated") waiting += 1;
+    }
+    return { committed, estimate, waiting };
+  }, [scopedRequests]);
+
   const teamCounts = useMemo(() => {
     const map = {} as Record<TeamName, number>;
     for (const t of TEAMS) map[t] = 0;
@@ -909,6 +931,26 @@ export function RequestTrackerApp({
         return false;
       }
       if (
+        statusFilter === "FirmDate" &&
+        (!isOpenStatus(r.status) || r.needsUpdate || r.timingType !== "committed")
+      ) {
+        return false;
+      }
+      if (
+        statusFilter === "RoughEstimate" &&
+        (!isOpenStatus(r.status) || r.needsUpdate || r.timingType !== "estimate")
+      ) {
+        return false;
+      }
+      if (
+        statusFilter === "WaitingReview" &&
+        (!isOpenStatus(r.status) ||
+          r.needsUpdate ||
+          r.timingType !== "not_estimated")
+      ) {
+        return false;
+      }
+      if (
         statusFilter === "Compliance" &&
         r.complianceStatus !== "review" &&
         r.complianceStatus !== "blocked"
@@ -939,6 +981,9 @@ export function RequestTrackerApp({
         statusFilter !== "Open" &&
         statusFilter !== "Unscheduled" &&
         statusFilter !== "NeedsAttention" &&
+        statusFilter !== "FirmDate" &&
+        statusFilter !== "RoughEstimate" &&
+        statusFilter !== "WaitingReview" &&
         statusFilter !== "Compliance" &&
         statusFilter !== "ActiveChats"
       ) {
@@ -1304,7 +1349,8 @@ export function RequestTrackerApp({
           }`}
         >
           <main className="mx-auto w-full max-w-[1440px] space-y-5 px-4 py-6 sm:px-6">
-          {/* Page Heading */}
+          {/* Page Heading (InsightsDashboardView renders its own unified hero header) */}
+          {activeNav !== "insights" && (
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h1
               className="flex flex-wrap items-center gap-2 font-display text-2xl font-bold tracking-tight"
@@ -1338,8 +1384,7 @@ export function RequestTrackerApp({
                 )}
             </h1>
 
-            {activeNav !== "assistant" &&
-              activeNav !== "insights" && (
+            {activeNav !== "assistant" && (
               <div
                 className="inline-flex rounded-lg border p-0.5"
                 style={{
@@ -1380,6 +1425,7 @@ export function RequestTrackerApp({
               </div>
             )}
           </div>
+          )}
 
           {activeNav === "insights" ? (
             <InsightsDashboardView
@@ -1408,6 +1454,22 @@ export function RequestTrackerApp({
               onOpenTimeline={() => {
                 setActiveNav(defaultRequestsNav);
                 setStatusFilter("All");
+                setViewMode("timeline");
+              }}
+              onSelectDepartment={(team) => setSelectedTeam(team)}
+              onFilterStage={(stage) => {
+                setActiveNav(defaultRequestsNav);
+                setStatusFilter(stage);
+              }}
+              onFilterScheduleStatus={(scheduleStatus: ScheduleStatusFilter) => {
+                const filterMap: Record<ScheduleStatusFilter, StatusFilter> = {
+                  committed: "FirmDate",
+                  estimate: "RoughEstimate",
+                  waiting: "WaitingReview",
+                  needs_update: "NeedsAttention",
+                };
+                setActiveNav(defaultRequestsNav);
+                setStatusFilter(filterMap[scheduleStatus]);
                 setViewMode("timeline");
               }}
             />
@@ -1468,6 +1530,15 @@ export function RequestTrackerApp({
                       <option value="Open">Status: Open only</option>
                       <option value="NeedsAttention">
                         Needs attention ({scopedCounts.needsUpdate})
+                      </option>
+                      <option value="FirmDate">
+                        Schedule: Firm delivery date ({scheduleStatusCounts.committed})
+                      </option>
+                      <option value="RoughEstimate">
+                        Schedule: Rough estimate ({scheduleStatusCounts.estimate})
+                      </option>
+                      <option value="WaitingReview">
+                        Schedule: Waiting for next review ({scheduleStatusCounts.waiting})
                       </option>
                       <option value="Compliance">
                         Compliance check ({scopedCounts.compliance})

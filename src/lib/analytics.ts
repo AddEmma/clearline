@@ -42,6 +42,7 @@ export interface UpcomingReviewItem {
   status: RequestRecord["status"];
   nextReviewLabel: string;
   nextReviewDate: string;
+  daysUntilReview: number;
 }
 
 export interface SuccessTargets {
@@ -79,6 +80,7 @@ export interface WorkspaceAnalytics {
     notEstimatedReviewed: number;
     needsUpdate: number;
   };
+  overdueDatedCount: number;
   teamBreakdown: TeamBreakdownRow[];
   stageBreakdown: StageBreakdownRow[];
   pendingFollowUpCount: number;
@@ -225,10 +227,14 @@ export function computeWorkspaceAnalytics(
     notEstimatedReviewed: 0,
     needsUpdate: 0,
   };
+  let overdueDatedCount = 0;
 
   for (const r of openRequests) {
     if (r.needsUpdate) {
       timingBreakdown.needsUpdate += 1;
+      if (r.timingType === "committed" || r.timingType === "estimate") {
+        overdueDatedCount += 1;
+      }
     } else if (r.timingType === "committed") {
       timingBreakdown.committed += 1;
     } else if (r.timingType === "estimate") {
@@ -324,6 +330,7 @@ export function computeWorkspaceAnalytics(
       status: r.status,
       nextReviewLabel: r.nextReviewLabel || r.nextReviewDate || "Scheduled review",
       nextReviewDate: r.nextReviewDate as string,
+      daysUntilReview: diffDaysUtc(today, r.nextReviewDate as string) ?? 0,
     }));
 
   return {
@@ -336,6 +343,7 @@ export function computeWorkspaceAnalytics(
     explainedDecisionUpdates,
     totalDecisionUpdates,
     timingBreakdown,
+    overdueDatedCount,
     teamBreakdown,
     stageBreakdown,
     pendingFollowUpCount,

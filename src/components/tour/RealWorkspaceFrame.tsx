@@ -186,7 +186,8 @@ export function RealWorkspaceFrame({
           className="flex-1 overflow-y-auto [scrollbar-gutter:stable]"
         >
           <main className="mx-auto w-full max-w-[1440px] space-y-5 px-6 py-5">
-            {/* Exact Real Page Heading + View Switcher */}
+            {/* Exact Real Page Heading + View Switcher (InsightsDashboardView owns its unified hero header) */}
+            {activeNav !== "insights" && (
             <div className="flex flex-wrap items-center justify-between gap-3">
               <h1
                 className="flex flex-wrap items-center gap-2 font-display text-2xl font-bold tracking-tight"
@@ -251,6 +252,7 @@ export function RealWorkspaceFrame({
                 </div>
               )}
             </div>
+            )}
 
             {/* Exact Real Filter & Sort Toolbar */}
             {isRequestsView && (

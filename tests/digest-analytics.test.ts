@@ -170,10 +170,12 @@ describe("Analytics & Digest", () => {
     assert.equal(analytics.closedCount, 1);
     assert.equal(analytics.timingCoveragePct, 100);
     assert.equal(analytics.reasonCoveragePct, 100);
+    assert.equal(analytics.overdueDatedCount, 0);
     assert.equal(analytics.recentShifts.length, 1);
     assert.equal(analytics.recentShifts[0].requestId, "L10");
     assert.equal(analytics.upcomingReviews.length, 1);
     assert.equal(analytics.upcomingReviews[0].requestId, "L10");
+    assert.equal(analytics.upcomingReviews[0].daysUntilReview, 39);
     assert.equal(analytics.pendingFollowUpCount, 0);
     assert.ok(analytics.stageBreakdown.some((s) => s.stage === "Planned" && s.count === 1));
     assert.ok(analytics.stageBreakdown.some((s) => s.stage === "Backlog" && s.count === 1));
